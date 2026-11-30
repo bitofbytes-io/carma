@@ -161,10 +161,11 @@ for dependency monitoring.
 Prometheus metrics are served at `GET /metrics` on a separate internal listener,
 never on the public port, so the public Traefik routers cannot expose them.
 `METRICS_ADDR` sets its address (optional, default `:9464`; `off`, ignoring
-case and surrounding whitespace, disables it). Configuration rejects malformed
-host:port values and requires a numeric port in 0–65535; IPv6 must be bracketed.
-Validation performs no DNS lookup or bind. If a valid address cannot be bound at
-runtime, the error is logged and Carma keeps serving. The default listens on all
+case and surrounding whitespace, disables it). Configuration rejects values
+that are not host:port and requires a numeric port in 0–65535; IPv6 must be
+bracketed. The host itself is not validated at config load (no DNS lookup or
+bind). If the address cannot be bound at runtime, including an invalid host, the
+error is logged and Carma keeps serving. The default listens on all
 interfaces without authentication: **never publish port 9464** in Docker/Swarm
 or add a public Traefik route to it. The port is not in the Dockerfile's `EXPOSE`;
 Prometheus scrapes it over the private overlay network. The listener exports:
