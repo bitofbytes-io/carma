@@ -47,8 +47,9 @@ type Forecast struct {
 	Items      int
 	TotalCents int64
 	Unpriced   int
-	// Undated counts the mileage reminders whose due date cannot be estimated
-	// yet because the vehicle has too little mileage history.
+	// Undated counts the mileage reminders that have no date in the window and
+	// whose mileage date cannot be estimated yet because the vehicle has too
+	// little mileage history.
 	Undated int
 }
 
@@ -184,10 +185,12 @@ func nextOccurrence(r model.Reminder, prev time.Time) (time.Time, bool) {
 
 // undated reports whether result is a mileage reminder waiting on mileage
 // history for a date, as opposed to one that is just further out than the
-// forecast reaches.
+// forecast reaches. It is only asked about results with no date in the window,
+// so a month interval that falls outside the window does not rule out the
+// mileage interval bringing the service in.
 func undated(result Result) bool {
 	r := result.Reminder
-	if r.IntervalMiles == nil || result.DueDate != nil {
+	if r.IntervalMiles == nil {
 		return false
 	}
 	// Without a rate, or without a known distance to cover, there is nothing to project.

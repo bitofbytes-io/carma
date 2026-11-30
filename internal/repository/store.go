@@ -74,8 +74,9 @@ type Store interface {
 	VehicleSpend(ctx context.Context, vehicleID uuid.UUID, today time.Time) (model.SpendSummary, error)
 
 	// ServiceCostAverages returns the average cost of each service type's
-	// priced records for the vehicles, the basis of the dashboard forecast.
-	ServiceCostAverages(ctx context.Context, vehicleIDs []uuid.UUID) ([]model.ServiceCostAverage, error)
+	// priced records dated no later than today, for the vehicles; the basis of
+	// the dashboard forecast.
+	ServiceCostAverages(ctx context.Context, vehicleIDs []uuid.UUID, today time.Time) ([]model.ServiceCostAverage, error)
 
 	ListReminders(context.Context, *uuid.UUID, bool) ([]model.Reminder, error)
 	UpsertReminder(context.Context, model.Reminder) (model.Reminder, error)

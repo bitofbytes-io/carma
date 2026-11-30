@@ -38,7 +38,7 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 		s.fail(response, err)
 		return
 	}
-	if data.Reminders, err = s.evaluateReminders(request.Context(), reminders); err != nil {
+	if data.Reminders, err = s.evaluateReminders(request.Context(), reminders, s.today()); err != nil {
 		s.fail(response, err)
 		return
 	}

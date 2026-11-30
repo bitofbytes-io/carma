@@ -43,8 +43,9 @@ func (p *Postgres) VehicleSpend(ctx context.Context, vehicleID uuid.UUID, today 
 }
 
 // ServiceCostAverages averages the priced records of each vehicle's service
-// types, rounded to whole cents. Vehicles with no priced records are absent.
-func (p *Postgres) ServiceCostAverages(ctx context.Context, vehicleIDs []uuid.UUID) ([]model.ServiceCostAverage, error) {
+// types, rounded to whole cents. Records dated after today are not averaged in.
+// Vehicles with no priced records are absent.
+func (p *Postgres) ServiceCostAverages(ctx context.Context, vehicleIDs []uuid.UUID, today time.Time) ([]model.ServiceCostAverage, error) {
 	if len(vehicleIDs) == 0 {
 		return nil, nil
 	}
@@ -55,9 +56,9 @@ func (p *Postgres) ServiceCostAverages(ctx context.Context, vehicleIDs []uuid.UU
 	// avg() of bigint is numeric, so the mean cannot overflow int64.
 	rows, err := p.pool.Query(ctx, `SELECT vehicle_id,service_type_id,round(avg(cost_cents))::bigint,count(*)
 		FROM records
-		WHERE vehicle_id=ANY($1::uuid[]) AND cost_cents IS NOT NULL
+		WHERE vehicle_id=ANY($1::uuid[]) AND cost_cents IS NOT NULL AND occurred_on <= $2::date
 		GROUP BY vehicle_id,service_type_id
-		ORDER BY vehicle_id,service_type_id`, ids)
+		ORDER BY vehicle_id,service_type_id`, ids, dateOnly(today))
 	if err != nil {
 		return nil, err
 	}

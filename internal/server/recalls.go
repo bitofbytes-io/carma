@@ -98,7 +98,10 @@ func (s *Server) loadAttention(ctx context.Context, data *pageData) error {
 	if err != nil {
 		return err
 	}
-	evaluated, err := s.evaluateReminders(ctx, reminders)
+	// One date for the whole page, so a request that crosses midnight cannot
+	// evaluate the reminders and date the forecast on different days.
+	today := s.today()
+	evaluated, err := s.evaluateReminders(ctx, reminders, today)
 	if err != nil {
 		return err
 	}
@@ -116,11 +119,11 @@ func (s *Server) loadAttention(ctx context.Context, data *pageData) error {
 			vehicleIDs = append(vehicleIDs, schedule.VehicleID)
 		}
 	}
-	averages, err := s.store.ServiceCostAverages(ctx, vehicleIDs)
+	averages, err := s.store.ServiceCostAverages(ctx, vehicleIDs, today)
 	if err != nil {
 		return err
 	}
-	data.Forecast = reminder.BuildForecast(evaluated, averages, s.today())
+	data.Forecast = reminder.BuildForecast(evaluated, averages, today)
 	recalls, err := s.store.ListRecalls(ctx, nil, false)
 	if err != nil {
 		return err

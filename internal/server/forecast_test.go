@@ -82,15 +82,31 @@ func TestOdometerUpdateFromDashboardRefreshesForecast(t *testing.T) {
 	f := setup(t)
 	v := createVehicleWithOdometer(t, f, "Ranger", "1000")
 	types, _ := f.store.ListServiceTypes(t.Context())
-	months := 6
-	if _, err := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMonths: &months, Enabled: true, CreatedAt: f.s.today()}); err != nil {
+	today := f.s.today()
+	// The record 30 days ago at 400 mi is the baseline and, with 1,000 mi
+	// today, gives 20 mi a day. The 1,400 mi interval is due at 1,800 mi, 800 mi
+	// or 40 days away.
+	baseline := int64(400)
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, -30), OdometerMiles: &baseline, CreatedAt: time.Now()}, nil); err != nil {
 		t.Fatal(err)
 	}
+	interval := int64(1400)
+	if _, err := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMiles: &interval, Enabled: true, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	const layout = "Jan 2, 2006"
+	before := today.AddDate(0, 0, 40).Format(layout)
+	if page := f.do(t, http.MethodGet, "/", nil, "").Body.String(); !strings.Contains(page, before) {
+		t.Fatalf("dashboard missing %q: %s", before, page)
+	}
 
+	// The 1,000 and 1,200 mi readings are both today's, so the fitted rate rises
+	// to 700/30 mi a day and the 600 mi left take about 26 days.
 	response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"1200"}, "return": {"dashboard"}}, true)
 
 	body := response.Body.String()
-	if response.Code != http.StatusOK || !strings.Contains(body, `hx-swap-oob="innerHTML:#forecast"`) || !strings.Contains(body, types[0].Name) {
-		t.Fatalf("status=%d body=%s", response.Code, body)
+	after := today.AddDate(0, 0, 26).Format(layout)
+	if response.Code != http.StatusOK || !strings.Contains(body, `hx-swap-oob="innerHTML:#forecast"`) || !strings.Contains(body, types[0].Name) || !strings.Contains(body, after) || strings.Contains(body, before) {
+		t.Fatalf("want forecast dated %s, not %s; status=%d body=%s", after, before, response.Code, body)
 	}
 }

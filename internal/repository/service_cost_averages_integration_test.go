@@ -25,6 +25,8 @@ func TestServiceCostAveragesPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	// The 2026-09-01 oil record is after today, so it is not averaged in.
+	today := time.Date(2026, time.June, 1, 0, 0, 0, 0, time.UTC)
 	userID, wagonID, otherID, emptyID, oilID, washID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	for _, statement := range []struct {
 		query string
@@ -39,18 +41,19 @@ func TestServiceCostAveragesPostgresIntegration(t *testing.T) {
 			($1,$2,'2026-01-01',$5,NULL),
 			($1,$3,'2026-02-01',$5,0),
 			($1,$3,'2026-03-01',$5,NULL),
-			($4,$2,'2026-02-02',$5,99999)`, []any{wagonID, oilID, washID, otherID, userID}},
+			($4,$2,'2026-02-02',$5,99999),
+			($1,$2,'2026-09-01',$5,30000)`, []any{wagonID, oilID, washID, otherID, userID}},
 	} {
 		if _, err := connection.Exec(ctx, statement.query, statement.args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	if none, err := store.ServiceCostAverages(ctx, nil); err != nil || none != nil {
+	if none, err := store.ServiceCostAverages(ctx, nil, today); err != nil || none != nil {
 		t.Fatalf("no vehicles = %v, %v", none, err)
 	}
 
-	got, err := store.ServiceCostAverages(ctx, []uuid.UUID{wagonID, emptyID})
+	got, err := store.ServiceCostAverages(ctx, []uuid.UUID{wagonID, emptyID}, today)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +71,7 @@ func TestServiceCostAveragesPostgresIntegration(t *testing.T) {
 		t.Fatalf("averages = %+v", got)
 	}
 
-	both, err := store.ServiceCostAverages(ctx, []uuid.UUID{wagonID, otherID})
+	both, err := store.ServiceCostAverages(ctx, []uuid.UUID{wagonID, otherID}, today)
 	if err != nil || len(both) != 3 {
 		t.Fatalf("both vehicles = %+v, %v", both, err)
 	}

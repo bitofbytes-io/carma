@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/reminder"
@@ -218,14 +219,13 @@ func (s *Server) reminderPageData(request *http.Request, vehicle model.Vehicle) 
 	if err != nil {
 		return data, err
 	}
-	data.Reminders, err = s.evaluateReminders(request.Context(), rows)
+	data.Reminders, err = s.evaluateReminders(request.Context(), rows, s.today())
 	return data, err
 }
 
 // evaluateReminders evaluates reminders on today, projecting mileage intervals
 // from each vehicle's recent mileage history.
-func (s *Server) evaluateReminders(ctx context.Context, reminders []model.Reminder) ([]reminder.Result, error) {
-	today := s.today()
+func (s *Server) evaluateReminders(ctx context.Context, reminders []model.Reminder, today time.Time) ([]reminder.Result, error) {
 	points, err := s.store.ListMileagePoints(ctx, reminder.ProjectionVehicles(reminders), today.AddDate(0, -reminder.EstimateWindowMonths, 0))
 	if err != nil {
 		return nil, err

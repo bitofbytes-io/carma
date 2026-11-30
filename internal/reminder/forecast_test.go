@@ -193,6 +193,21 @@ func TestBuildForecastOrdersVehiclesAndItems(t *testing.T) {
 	}
 }
 
+func TestBuildForecastCountsFarMonthIntervalWithUnknownMileageAsUndated(t *testing.T) {
+	vehicle := uuid.New()
+	// The 24-month date is outside the window, and one mileage point gives no
+	// driving rate, so the mileage interval cannot say whether it falls inside.
+	reminders := []model.Reminder{{VehicleID: vehicle, ServiceTypeID: uuid.New(), VehicleName: "Wagon", ServiceTypeName: "Brakes", Enabled: true,
+		IntervalMonths: ip(24), IntervalMiles: i64p(20000), CreatedAt: day(2026, 7, 1), StartingOdometer: i64p(10000), LatestOdometer: i64p(11000)}}
+	points := []model.MileagePoint{{VehicleID: vehicle, On: forecastToday, Miles: 11000}}
+
+	got := BuildForecast(EvaluateAll(reminders, points, forecastToday), nil, forecastToday)
+
+	if got.Items != 0 || got.Undated != 1 || got.Empty() {
+		t.Fatalf("forecast = %+v", got)
+	}
+}
+
 func TestBuildForecastCapsRepeatsOfTinyIntervals(t *testing.T) {
 	vehicle, oil := uuid.New(), uuid.New()
 	points := []model.MileagePoint{
