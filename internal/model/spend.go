@@ -19,6 +19,9 @@ type SpendSummary struct {
 	YearToDateCents, LifetimeCents int64
 	// TrailingYearCents covers TrailingYearStart(today) through today.
 	TrailingYearCents int64
+	// TrailingYearRecords counts the priced records in that window, so a
+	// recorded $0.00 total differs from no cost data.
+	TrailingYearRecords int
 	// PricedRecords counts the records that have a cost.
 	PricedRecords int
 	// Types breaks the totals down by service type, highest lifetime cost first.
@@ -27,13 +30,20 @@ type SpendSummary struct {
 
 type ServiceTypeSpend struct {
 	Name                                              string
-	Records                                           int
+	Records, TrailingYearRecords                      int
 	YearToDateCents, LifetimeCents, TrailingYearCents int64
 }
 
-// TrailingYearStart is the first day of the twelve months ending today.
+// TrailingYearStart is the first day of the twelve months ending today. On
+// February 29 it is February 28 of the prior year, not the March 1 that
+// AddDate would normalize to.
 func TrailingYearStart(today time.Time) time.Time {
-	return today.AddDate(-1, 0, 0)
+	start := today.AddDate(-1, 0, 0)
+	if start.Month() != today.Month() {
+		// The day does not exist in the prior year: use its month's last day.
+		return start.AddDate(0, 0, -start.Day())
+	}
+	return start
 }
 
 // ErrInvalidCost is returned when a cost is empty, negative, has more than
@@ -140,6 +150,7 @@ func AggregateSpend(records []Record, today time.Time) SpendSummary {
 		}
 		if on := dateOrdinal(record.OccurredOn); on >= trailingStart && on <= end {
 			group.spend.TrailingYearCents = AddCents(group.spend.TrailingYearCents, cost)
+			group.spend.TrailingYearRecords++
 		}
 	}
 	if len(seen) == 0 {
@@ -164,6 +175,7 @@ func AggregateSpend(records []Record, today time.Time) SpendSummary {
 	for _, group := range ordered {
 		summary.Types = append(summary.Types, group.spend)
 		summary.PricedRecords += group.spend.Records
+		summary.TrailingYearRecords += group.spend.TrailingYearRecords
 		summary.YearToDateCents = AddCents(summary.YearToDateCents, group.spend.YearToDateCents)
 		summary.LifetimeCents = AddCents(summary.LifetimeCents, group.spend.LifetimeCents)
 		summary.TrailingYearCents = AddCents(summary.TrailingYearCents, group.spend.TrailingYearCents)

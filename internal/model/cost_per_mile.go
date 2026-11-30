@@ -23,8 +23,9 @@ type CostPerMileSummary struct {
 // the climb from its earliest-dated point to its latest-dated one, so the
 // window needs two points that differ in mileage. Lifetime uses every point.
 // The trailing year uses the points dated TrailingYearStart through today,
-// the same days as spend.TrailingYearCents. A window whose spend is zero
-// or negative has no figure either.
+// the same days as spend.TrailingYearCents. A window with no priced records
+// or with negative spend has no figure either. Priced records that total
+// $0.00 give a real rate of $0.00 per mile.
 //
 // Points are mileage readings, service record mileages, and the vehicle's
 // current mileage, in any order.
@@ -37,16 +38,16 @@ func ComputeCostPerMile(spend SpendSummary, points []MileagePoint, today time.Ti
 		}
 	}
 	return CostPerMileSummary{
-		Lifetime:     costPerMile(spend.LifetimeCents, points),
-		TrailingYear: costPerMile(spend.TrailingYearCents, trailing),
+		Lifetime:     costPerMile(spend.LifetimeCents, spend.PricedRecords, points),
+		TrailingYear: costPerMile(spend.TrailingYearCents, spend.TrailingYearRecords, trailing),
 	}
 }
 
 // costPerMile divides spend by the climb between the earliest and latest
 // points. Points on the same date count from the lowest to the highest
-// mileage.
-func costPerMile(spendCents int64, points []MileagePoint) *CostPerMile {
-	if spendCents <= 0 || len(points) < 2 {
+// mileage. pricedRecords is how many records in the window have a cost.
+func costPerMile(spendCents int64, pricedRecords int, points []MileagePoint) *CostPerMile {
+	if pricedRecords == 0 || spendCents < 0 || len(points) < 2 {
 		return nil
 	}
 	first, last := points[0], points[0]

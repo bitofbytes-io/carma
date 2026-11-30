@@ -55,17 +55,17 @@ func TestVehicleSpendPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary.YearToDateCents != 16250 || summary.TrailingYearCents != 76250 || summary.LifetimeCents != 84850 || summary.PricedRecords != 6 {
+	if summary.YearToDateCents != 16250 || summary.TrailingYearCents != 76250 || summary.TrailingYearRecords != 3 || summary.LifetimeCents != 84850 || summary.PricedRecords != 6 {
 		t.Fatalf("totals=%+v", summary)
 	}
 	if len(summary.Types) != 2 {
 		t.Fatalf("types=%+v (unpriced service types must be left out)", summary.Types)
 	}
 	tires, oil := summary.Types[0], summary.Types[1]
-	if tires.Name != "Spend tires" || tires.Records != 2 || tires.YearToDateCents != 0 || tires.TrailingYearCents != 60000 || tires.LifetimeCents != 60100 {
+	if tires.Name != "Spend tires" || tires.Records != 2 || tires.YearToDateCents != 0 || tires.TrailingYearCents != 60000 || tires.TrailingYearRecords != 1 || tires.LifetimeCents != 60100 {
 		t.Fatalf("tires=%+v", tires)
 	}
-	if oil.Name != "Spend oil" || oil.Records != 4 || oil.YearToDateCents != 16250 || oil.TrailingYearCents != 16250 || oil.LifetimeCents != 24750 {
+	if oil.Name != "Spend oil" || oil.Records != 4 || oil.YearToDateCents != 16250 || oil.TrailingYearCents != 16250 || oil.TrailingYearRecords != 2 || oil.LifetimeCents != 24750 {
 		t.Fatalf("oil=%+v", oil)
 	}
 
