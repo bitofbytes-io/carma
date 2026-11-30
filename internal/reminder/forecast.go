@@ -1,0 +1,188 @@
+package reminder
+
+import (
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/google/uuid"
+)
+
+const (
+	// ForecastMonths is how far ahead the forecast looks.
+	ForecastMonths = 12
+	// maxForecastRepeats caps how often one reminder is listed, so a tiny
+	// interval cannot flood the list.
+	maxForecastRepeats = 12
+)
+
+// ForecastItem is one expected service.
+type ForecastItem struct {
+	Reminder model.Reminder
+	// On is the estimated date. Services already due are dated today.
+	On      time.Time
+	Overdue bool
+	// CostCents is the average of the vehicle's past records of the service
+	// type, or nil when none of them has a cost.
+	CostCents *int64
+}
+
+// VehicleForecast is one vehicle's expected services, soonest first.
+type VehicleForecast struct {
+	VehicleID   uuid.UUID
+	VehicleName string
+	Items       []ForecastItem
+	// TotalCents sums the items that have a cost estimate.
+	TotalCents int64
+	// Unpriced counts the items without one.
+	Unpriced int
+}
+
+// Forecast is what the household's reminders say is coming up in the
+// ForecastMonths after today.
+type Forecast struct {
+	Vehicles   []VehicleForecast
+	Items      int
+	TotalCents int64
+	Unpriced   int
+	// Undated counts the mileage reminders whose due date cannot be estimated
+	// yet because the vehicle has too little mileage history.
+	Undated int
+}
+
+// Empty reports whether there is nothing to show.
+func (f Forecast) Empty() bool { return f.Items == 0 && f.Undated == 0 }
+
+// BuildForecast lists the services the results expect within ForecastMonths of
+// today, with their estimated dates and costs. Results come from EvaluateAll,
+// so mileage intervals are dated by the vehicle's projected driving rate.
+//
+// A service already due is listed once, dated today. A later one is dated by
+// whichever of its month and mileage intervals comes first. Each service is
+// assumed to be done on its estimated date, so the next one is counted from
+// there and a short interval can appear several times. Disabled and snoozed
+// reminders are left out.
+//
+// A service's cost is the average of its vehicle's past records of the same
+// service type that have a cost.
+func BuildForecast(results []Result, averages []model.ServiceCostAverage, today time.Time) Forecast {
+	type key struct{ vehicle, serviceType uuid.UUID }
+	costs := make(map[key]int64, len(averages))
+	for _, average := range averages {
+		costs[key{average.VehicleID, average.ServiceTypeID}] = average.AverageCents
+	}
+	horizon := today.AddDate(0, ForecastMonths, 0)
+	var forecast Forecast
+	byVehicle := map[uuid.UUID]int{}
+	for _, result := range results {
+		if result.Status == Disabled || result.Status == Snoozed {
+			continue
+		}
+		dates, overdue := forecastDates(result, today, horizon)
+		if len(dates) == 0 {
+			if undated(result) {
+				forecast.Undated++
+			}
+			continue
+		}
+		var cost *int64
+		if cents, ok := costs[key{result.Reminder.VehicleID, result.Reminder.ServiceTypeID}]; ok {
+			cost = &cents
+		}
+		index, ok := byVehicle[result.Reminder.VehicleID]
+		if !ok {
+			index = len(forecast.Vehicles)
+			byVehicle[result.Reminder.VehicleID] = index
+			forecast.Vehicles = append(forecast.Vehicles, VehicleForecast{VehicleID: result.Reminder.VehicleID, VehicleName: result.Reminder.VehicleName})
+		}
+		vehicle := &forecast.Vehicles[index]
+		for i, on := range dates {
+			vehicle.Items = append(vehicle.Items, ForecastItem{Reminder: result.Reminder, On: on, Overdue: overdue && i == 0, CostCents: cost})
+			forecast.Items++
+			if cost == nil {
+				vehicle.Unpriced++
+				forecast.Unpriced++
+				continue
+			}
+			vehicle.TotalCents = model.AddCents(vehicle.TotalCents, *cost)
+			forecast.TotalCents = model.AddCents(forecast.TotalCents, *cost)
+		}
+	}
+	for i := range forecast.Vehicles {
+		items := forecast.Vehicles[i].Items
+		sort.SliceStable(items, func(a, b int) bool {
+			if !items[a].On.Equal(items[b].On) {
+				return items[a].On.Before(items[b].On)
+			}
+			return strings.ToLower(items[a].Reminder.ServiceTypeName) < strings.ToLower(items[b].Reminder.ServiceTypeName)
+		})
+	}
+	sort.SliceStable(forecast.Vehicles, func(a, b int) bool {
+		return strings.ToLower(forecast.Vehicles[a].VehicleName) < strings.ToLower(forecast.Vehicles[b].VehicleName)
+	})
+	return forecast
+}
+
+// forecastDates returns the dates on or before horizon that result expects its
+// service, soonest first, and whether the first is because it is already due.
+func forecastDates(result Result, today, horizon time.Time) (dates []time.Time, overdue bool) {
+	var next time.Time
+	switch {
+	case result.Status == Due:
+		next, overdue = today, true
+	case result.DueDate != nil && result.ProjectedDueDate != nil:
+		next = *result.DueDate
+		if result.ProjectedDueDate.Before(next) {
+			next = *result.ProjectedDueDate
+		}
+	case result.DueDate != nil:
+		next = *result.DueDate
+	case result.ProjectedDueDate != nil:
+		next = *result.ProjectedDueDate
+	default:
+		return nil, false
+	}
+	for len(dates) < maxForecastRepeats && !next.After(horizon) {
+		dates = append(dates, next)
+		var ok bool
+		if next, ok = nextOccurrence(result.Reminder, next); !ok {
+			break
+		}
+	}
+	return dates, overdue
+}
+
+// nextOccurrence dates the service after the one done on prev, by the reminder's
+// month interval or by its mileage interval at the vehicle's driving rate,
+// whichever is sooner. It reports false when neither can date it.
+func nextOccurrence(r model.Reminder, prev time.Time) (time.Time, bool) {
+	var next time.Time
+	found := false
+	if r.IntervalMonths != nil {
+		next, found = prev.AddDate(0, *r.IntervalMonths, 0), true
+	}
+	if r.IntervalMiles != nil && r.MilesPerDay != nil && *r.MilesPerDay > 0 {
+		days := math.Round(float64(*r.IntervalMiles) / *r.MilesPerDay)
+		if days <= maxProjectionDays {
+			byMiles := prev.AddDate(0, 0, max(int(days), 1))
+			if !found || byMiles.Before(next) {
+				next, found = byMiles, true
+			}
+		}
+	}
+	return next, found
+}
+
+// undated reports whether result is a mileage reminder waiting on mileage
+// history for a date, as opposed to one that is just further out than the
+// forecast reaches.
+func undated(result Result) bool {
+	r := result.Reminder
+	if r.IntervalMiles == nil || result.DueDate != nil {
+		return false
+	}
+	// Without a rate, or without a known distance to cover, there is nothing to project.
+	return result.MilesLeft == nil || r.MilesPerDay == nil || !(*r.MilesPerDay > 0)
+}

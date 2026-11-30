@@ -208,6 +208,11 @@ Prometheus scrapes it over the private overlay network. The listener exports:
 - **Reminders** - time- and/or mileage-based intervals per vehicle and service
   type, with common starter presets offered when adding a vehicle; overdue and
   due-soon surfaced on the dashboard, with overdue email delivery.
+- **Forecast** - a dashboard section listing each vehicle's services expected in
+  the next 12 months. Mileage intervals are dated from the vehicle's driving rate
+  over the last 12 months, and each service is costed at the average of that
+  vehicle's past records of the same type. Services with no mileage history or no
+  priced records are noted rather than guessed. No configuration needed.
 - **Export** - filtered CSV and XLSX of any records view, including warranty
   limits; the printable history shows them too.
 

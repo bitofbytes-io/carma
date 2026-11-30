@@ -1,12 +1,10 @@
 package server
 
 import (
-	"context"
 	"net/http"
 
 	"github.com/bitofbytes-io/carma/internal/metrics"
 	"github.com/bitofbytes-io/carma/internal/model"
-	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/go-chi/chi/v5"
@@ -29,25 +27,6 @@ func (s *Server) dashboard(response http.ResponseWriter, request *http.Request) 
 		return
 	}
 	s.render(response, http.StatusOK, "dashboard", data)
-}
-
-// attention returns the dashboard's overdue and due-soon reminders.
-func (s *Server) attention(ctx context.Context) ([]reminder.Result, error) {
-	reminders, err := s.store.ListReminders(ctx, nil, false)
-	if err != nil {
-		return nil, err
-	}
-	evaluated, err := s.evaluateReminders(ctx, reminders)
-	if err != nil {
-		return nil, err
-	}
-	var results []reminder.Result
-	for _, result := range evaluated {
-		if result.Status == reminder.Due || result.Status == reminder.Soon {
-			results = append(results, result)
-		}
-	}
-	return results, nil
 }
 
 func (s *Server) archivedVehicles(response http.ResponseWriter, request *http.Request) {

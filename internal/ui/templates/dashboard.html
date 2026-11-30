@@ -22,6 +22,9 @@
     </div>
   {{end}}
 </section>
+<section class="card forecast" id="forecast">
+  {{template "forecast-body" .}}
+</section>
 {{end}}
 
 {{define "attention-body"}}
@@ -48,6 +51,42 @@
 {{else}}
   <p class="muted">Nothing needs attention right now.</p>
 {{end}}
+{{end}}
+
+{{/* The next 12 months of reminders, by vehicle, with dates and costs estimated from mileage and past records. */}}
+{{define "forecast-body"}}
+<div class="section-head">
+  <h2>Next 12 months</h2>
+  {{if .Forecast.Items}}<p class="forecast-total">{{if .Forecast.TotalCents}}≈ {{cents .Forecast.TotalCents}}{{else}}No costs estimated{{end}}</p>{{end}}
+</div>
+{{if .Forecast.Items}}
+  {{range .Forecast.Vehicles}}
+    <div class="forecast-vehicle">
+      <div class="forecast-vehicle-head">
+        <h3><a href="/vehicles/{{.VehicleID}}">{{.VehicleName}}</a></h3>
+        {{if .TotalCents}}<span class="muted">≈ {{cents .TotalCents}}</span>{{end}}
+      </div>
+      <ul class="forecast-list">
+        {{range .Items}}
+          <li class="forecast-row">
+            <span class="forecast-date">{{if .Overdue}}<strong class="status overdue">Overdue</strong>{{else}}{{date .On}}{{end}}</span>
+            <span class="forecast-service">{{.Reminder.ServiceTypeName}}</span>
+            <span class="forecast-cost">{{if .CostCents}}≈ {{money .CostCents}}{{else}}<span class="muted">No cost history</span>{{end}}</span>
+          </li>
+        {{end}}
+      </ul>
+    </div>
+  {{end}}
+{{else}}
+  <p class="muted">Nothing is expected in the next 12 months.</p>
+{{end}}
+{{if .Forecast.Unpriced}}
+  <p class="muted forecast-note">{{.Forecast.Unpriced}} {{if eq .Forecast.Unpriced 1}}service has{{else}}services have{{end}} no past cost to average, so {{if eq .Forecast.Unpriced 1}}it is{{else}}they are{{end}} left out of the totals.</p>
+{{end}}
+{{if .Forecast.Undated}}
+  <p class="muted forecast-note">{{.Forecast.Undated}} mileage {{if eq .Forecast.Undated 1}}reminder needs{{else}}reminders need{{end}} more mileage history before {{if eq .Forecast.Undated 1}}it{{else}}they{{end}} can be dated.</p>
+{{end}}
+{{if .Forecast.Items}}<p class="muted forecast-note">Dates follow each vehicle's recent driving. Costs are the average of its past records of the same service type.</p>{{end}}
 {{end}}
 
 {{/* Takes a ui.OdometerForm. The mileage form sits outside the card link so it can be used without navigating. */}}
@@ -81,5 +120,8 @@
 {{template "vehicle-card" .OdometerForm}}
 <div hx-swap-oob="innerHTML:#attention">
   {{template "attention-body" .}}
+</div>
+<div hx-swap-oob="innerHTML:#forecast">
+  {{template "forecast-body" .}}
 </div>
 {{end}}

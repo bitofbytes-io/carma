@@ -12,8 +12,10 @@ import (
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/nhtsa"
+	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 )
 
 // VINDecoder looks up a vehicle's make, model, and year from its VIN.
@@ -89,13 +91,36 @@ func (s *Server) DrainRecallChecks(ctx context.Context) {
 	}
 }
 
-// loadAttention fills the dashboard's "Needs attention" lists: overdue and
-// due-soon reminders, and vehicles with open recalls.
+// loadAttention fills the dashboard's "Needs attention" lists (overdue and
+// due-soon reminders, and vehicles with open recalls) and its 12-month forecast.
 func (s *Server) loadAttention(ctx context.Context, data *pageData) error {
-	var err error
-	if data.Attention, err = s.attention(ctx); err != nil {
+	reminders, err := s.store.ListReminders(ctx, nil, false)
+	if err != nil {
 		return err
 	}
+	evaluated, err := s.evaluateReminders(ctx, reminders)
+	if err != nil {
+		return err
+	}
+	data.Attention = nil
+	for _, result := range evaluated {
+		if result.Status == reminder.Due || result.Status == reminder.Soon {
+			data.Attention = append(data.Attention, result)
+		}
+	}
+	vehicleIDs := make([]uuid.UUID, 0, len(reminders))
+	seen := map[uuid.UUID]bool{}
+	for _, schedule := range reminders {
+		if !seen[schedule.VehicleID] {
+			seen[schedule.VehicleID] = true
+			vehicleIDs = append(vehicleIDs, schedule.VehicleID)
+		}
+	}
+	averages, err := s.store.ServiceCostAverages(ctx, vehicleIDs)
+	if err != nil {
+		return err
+	}
+	data.Forecast = reminder.BuildForecast(evaluated, averages, s.today())
 	recalls, err := s.store.ListRecalls(ctx, nil, false)
 	if err != nil {
 		return err

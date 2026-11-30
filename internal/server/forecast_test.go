@@ -1,0 +1,96 @@
+package server
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/google/uuid"
+)
+
+func TestDashboardForecastProjectsDatesAndCosts(t *testing.T) {
+	f := setup(t)
+	v := createVehicleWithOdometer(t, f, "Ranger", "1102")
+	types, _ := f.store.ListServiceTypes(t.Context())
+	oil, other := types[0], types[1]
+	today := f.s.today()
+
+	// The Oil change record 30 days ago is the baseline at 202 mi and, with the
+	// vehicle's 1,102 mi today, gives 30 mi a day. The older one is outside the
+	// mileage window but still part of the cost average: (4,000 + 6,000) / 2.
+	for _, record := range []struct {
+		on    time.Time
+		miles int64
+		cents int64
+	}{{today.AddDate(0, 0, -400), 100, 4000}, {today.AddDate(0, 0, -30), 202, 6000}} {
+		on, miles, cents := record.on, record.miles, record.cents
+		if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: on, OdometerMiles: &miles, CostCents: &cents, CreatedAt: time.Now()}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	interval := int64(10000)
+	if _, err := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: oil.ID, IntervalMiles: &interval, Enabled: true, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	// A reminder with no past records has a date but no cost to average.
+	months := 12
+	if _, err := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: other.ID, IntervalMonths: &months, Enabled: true, CreatedAt: today.AddDate(0, 0, -10)}); err != nil {
+		t.Fatal(err)
+	}
+
+	body := f.do(t, http.MethodGet, "/", nil, "").Body.String()
+
+	// 9,100 mi left at 30 mi a day is 303 days out.
+	for _, want := range []string{`id="forecast"`, "Next 12 months", ">Ranger</a>", oil.Name, today.AddDate(0, 0, 303).Format("Jan 2, 2006"), "≈ $50.00", other.Name, today.AddDate(0, 0, -10).AddDate(0, 12, 0).Format("Jan 2, 2006"), "No cost history", "1 service has no past cost to average"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("dashboard missing %q: %s", want, body)
+		}
+	}
+}
+
+func TestDashboardForecastWithoutHistory(t *testing.T) {
+	f := setup(t)
+	empty := f.do(t, http.MethodGet, "/", nil, "").Body.String()
+	if !strings.Contains(empty, "Nothing is expected in the next 12 months.") {
+		t.Fatalf("empty garage: %s", empty)
+	}
+
+	v := createVehicleWithOdometer(t, f, "New car", "1000")
+	types, _ := f.store.ListServiceTypes(t.Context())
+	interval := int64(5000)
+	if _, err := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMiles: &interval, StartingOdometer: v.LatestOdometer, Enabled: true, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	body := f.do(t, http.MethodGet, "/", nil, "").Body.String()
+
+	// One mileage point gives no driving rate, so the service cannot be dated.
+	for _, want := range []string{"Nothing is expected in the next 12 months.", "1 mileage reminder needs more mileage history before it can be dated."} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("dashboard missing %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "forecast-vehicle") {
+		t.Fatalf("undated reminder was listed: %s", body)
+	}
+}
+
+func TestOdometerUpdateFromDashboardRefreshesForecast(t *testing.T) {
+	f := setup(t)
+	v := createVehicleWithOdometer(t, f, "Ranger", "1000")
+	types, _ := f.store.ListServiceTypes(t.Context())
+	months := 6
+	if _, err := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMonths: &months, Enabled: true, CreatedAt: f.s.today()}); err != nil {
+		t.Fatal(err)
+	}
+
+	response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"1200"}, "return": {"dashboard"}}, true)
+
+	body := response.Body.String()
+	if response.Code != http.StatusOK || !strings.Contains(body, `hx-swap-oob="innerHTML:#forecast"`) || !strings.Contains(body, types[0].Name) {
+		t.Fatalf("status=%d body=%s", response.Code, body)
+	}
+}

@@ -108,6 +108,8 @@ type pageData struct {
 	OdometerForm     ui.OdometerForm
 	ReminderPresets  []ui.ReminderPreset
 	// Recalls are the vehicle page's NHTSA campaigns, open and dismissed;
+	// Forecast is the dashboard's expected services over the next 12 months.
+	Forecast reminder.Forecast
 	// RecallAlerts are the dashboard's vehicles with open ones.
 	Recalls, DismissedRecalls []model.Recall
 	// RecallsCheckedAt is when the vehicle's recalls were last checked, or nil
