@@ -2,6 +2,10 @@ package server
 
 import (
 	"net/http"
+	"time"
+
+	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/google/uuid"
 )
 
 func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
@@ -66,6 +70,14 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 	if err != nil {
 		s.fail(response, err)
 		return
+	}
+	if data.Spend.PricedRecords > 0 {
+		points, err := s.store.ListMileagePoints(request.Context(), []uuid.UUID{vehicle.ID}, time.Time{})
+		if err != nil {
+			s.fail(response, err)
+			return
+		}
+		data.CostPerMile = model.ComputeCostPerMile(data.Spend, points, today)
 	}
 	s.render(response, 200, "vehicle", data)
 }

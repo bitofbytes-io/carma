@@ -13,9 +13,15 @@ import (
 )
 
 // SpendSummary is what a vehicle's service records cost this year through
-// today, and over its whole history. Records without a cost are left out.
+// today, in the twelve months ending today, and over its whole history.
+// Records without a cost are left out.
 type SpendSummary struct {
 	YearToDateCents, LifetimeCents int64
+	// TrailingYearCents covers TrailingYearStart(today) through today.
+	TrailingYearCents int64
+	// TrailingYearRecords counts the priced records in that window, so a
+	// recorded $0.00 total differs from no cost data.
+	TrailingYearRecords int
 	// PricedRecords counts the records that have a cost.
 	PricedRecords int
 	// Types breaks the totals down by service type, highest lifetime cost first.
@@ -23,9 +29,21 @@ type SpendSummary struct {
 }
 
 type ServiceTypeSpend struct {
-	Name                           string
-	Records                        int
-	YearToDateCents, LifetimeCents int64
+	Name                                              string
+	Records, TrailingYearRecords                      int
+	YearToDateCents, LifetimeCents, TrailingYearCents int64
+}
+
+// TrailingYearStart is the first day of the twelve months ending today. On
+// February 29 it is February 28 of the prior year, not the March 1 that
+// AddDate would normalize to.
+func TrailingYearStart(today time.Time) time.Time {
+	start := today.AddDate(-1, 0, 0)
+	if start.Month() != today.Month() {
+		// The day does not exist in the prior year: use its month's last day.
+		return start.AddDate(0, 0, -start.Day())
+	}
+	return start
 }
 
 // ErrInvalidCost is returned when a cost is empty, negative, has more than
@@ -97,7 +115,8 @@ type spendGroup struct {
 // into this function.
 //
 // A nil cost is left out. Zero is a real cost and is counted. Year-to-date
-// is January 1 through today in today's calendar, compared as dates. Each
+// is January 1 through today in today's calendar, compared as dates. The
+// trailing year is TrailingYearStart through today, compared the same way. Each
 // record keeps its own calendar date, so it is not shifted into today's time
 // zone. Each service type's displayed total is capped with AddCents, then
 // those type totals are added. Types are ordered by the uncapped lifetime
@@ -106,6 +125,7 @@ func AggregateSpend(records []Record, today time.Time) SpendSummary {
 	year, _, _ := today.Date()
 	start := dateOrdinal(time.Date(year, time.January, 1, 0, 0, 0, 0, today.Location()))
 	end := dateOrdinal(today)
+	trailingStart := dateOrdinal(TrailingYearStart(today))
 	groups := make(map[uuid.UUID]*spendGroup)
 	var seen []uuid.UUID
 	var costInt big.Int
@@ -127,6 +147,10 @@ func AggregateSpend(records []Record, today time.Time) SpendSummary {
 		group.spend.LifetimeCents = AddCents(group.spend.LifetimeCents, cost)
 		if on := dateOrdinal(record.OccurredOn); on >= start && on <= end {
 			group.spend.YearToDateCents = AddCents(group.spend.YearToDateCents, cost)
+		}
+		if on := dateOrdinal(record.OccurredOn); on >= trailingStart && on <= end {
+			group.spend.TrailingYearCents = AddCents(group.spend.TrailingYearCents, cost)
+			group.spend.TrailingYearRecords++
 		}
 	}
 	if len(seen) == 0 {
@@ -151,8 +175,10 @@ func AggregateSpend(records []Record, today time.Time) SpendSummary {
 	for _, group := range ordered {
 		summary.Types = append(summary.Types, group.spend)
 		summary.PricedRecords += group.spend.Records
+		summary.TrailingYearRecords += group.spend.TrailingYearRecords
 		summary.YearToDateCents = AddCents(summary.YearToDateCents, group.spend.YearToDateCents)
 		summary.LifetimeCents = AddCents(summary.LifetimeCents, group.spend.LifetimeCents)
+		summary.TrailingYearCents = AddCents(summary.TrailingYearCents, group.spend.TrailingYearCents)
 	}
 	return summary
 }

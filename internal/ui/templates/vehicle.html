@@ -69,6 +69,12 @@
       <div><dt>All time</dt><dd>{{cents .Spend.LifetimeCents}}</dd></div>
       <div><dt>Records with a cost</dt><dd>{{.Spend.PricedRecords}}</dd></div>
     </dl>
+    {{with .CostPerMile}}{{if or .Lifetime .TrailingYear}}
+      <dl class="spend-totals" id="cost-per-mile">
+        {{with .TrailingYear}}<div><dt>Cost per mile, last 12 months</dt><dd>{{perMile .}}</dd><dd class="muted spend-basis">{{cents .SpendCents}} over {{.Miles}} mi</dd></div>{{end}}
+        {{with .Lifetime}}<div><dt>Cost per mile, all time</dt><dd>{{perMile .}}</dd><dd class="muted spend-basis">{{cents .SpendCents}} over {{.Miles}} mi</dd></div>{{end}}
+      </dl>
+    {{end}}{{end}}
     <div class="spend-table-wrap">
       <table class="spend-table">
         <thead>

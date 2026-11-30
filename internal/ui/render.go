@@ -60,6 +60,11 @@ func Dollars(cents int64) string {
 	return fmt.Sprintf("%s$%d.%02d", sign, magnitude/100, magnitude%100)
 }
 
+// PerMile formats a cost per mile as dollars to the cent, such as "$0.42".
+func PerMile(c *model.CostPerMile) string {
+	return fmt.Sprintf("$%.2f", c.PerMileCents()/100)
+}
+
 // New renders pages that link static files by their plain /static/ path.
 func New() (*Renderer, error) {
 	return NewWithAssets(func(name string) string { return "/static/" + name })
@@ -76,7 +81,7 @@ func NewWithAssets(assetURL func(name string) string) (*Renderer, error) {
 				return "—"
 			}
 			return Dollars(*v)
-		}, "cents": Dollars, "num": func(v *int64) string {
+		}, "cents": Dollars, "perMile": PerMile, "num": func(v *int64) string {
 			if v == nil {
 				return "—"
 			}

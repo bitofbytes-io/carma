@@ -34,3 +34,43 @@ func TestVehiclePageShowsSpendSummary(t *testing.T) {
 		}
 	}
 }
+
+func TestVehiclePageShowsCostPerMile(t *testing.T) {
+	f := setup(t)
+	v := createVehicle(t, f)
+	types, _ := f.store.ListServiceTypes(t.Context())
+	log := func(fields map[string]string) {
+		t.Helper()
+		fields["service_type_id"] = types[0].ID.String()
+		b, ct := formBody(t, fields, "", nil)
+		if w := f.do(t, "POST", "/vehicles/"+v.ID.String()+"/records", b, ct); w.Code != 303 {
+			t.Fatalf("record: %d %s", w.Code, w.Body.String())
+		}
+	}
+	page := func() string {
+		return f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "").Body.String()
+	}
+
+	// Spend without two mileage points has nothing to divide by.
+	log(map[string]string{"occurred_on": "2024-03-01", "cost": "3000.00", "odometer": "20000"})
+	if body := page(); !strings.Contains(body, `id="spending"`) || strings.Contains(body, "Cost per mile") {
+		t.Fatalf("cost per mile shown with one odometer point: %s", body)
+	}
+
+	// The fixture's today is Jul 31, 2026. The 2024 point only counts toward
+	// all time: 12000 miles and $3,160, against 4000 miles and $160 this year.
+	log(map[string]string{"occurred_on": "2025-09-01", "cost": "100.00", "odometer": "28000"})
+	log(map[string]string{"occurred_on": "2026-07-01", "cost": "60.00", "odometer": "32000"})
+	body := page()
+	for _, want := range []string{
+		`id="cost-per-mile"`,
+		"Cost per mile, last 12 months</dt><dd>$0.04</dd>",
+		"$160.00 over 4000 mi",
+		"Cost per mile, all time</dt><dd>$0.26</dd>",
+		"$3160.00 over 12000 mi",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("vehicle page missing %q: %s", want, body)
+		}
+	}
+}

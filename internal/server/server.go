@@ -127,6 +127,9 @@ type pageData struct {
 	// Spend is the vehicle page's cost summary for SpendYear and all time.
 	Spend     model.SpendSummary
 	SpendYear int
+	// CostPerMile relates Spend to the odometer. Its figures are nil when the
+	// vehicle has no two mileage points to measure by.
+	CostPerMile model.CostPerMileSummary
 	// WarrantyActive holds the IDs of the listed records whose warranty still
 	// covers the vehicle. Only pages that know one vehicle set it.
 	WarrantyActive map[uuid.UUID]bool
