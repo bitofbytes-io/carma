@@ -52,6 +52,13 @@ type Forecast struct {
 	Undated int
 }
 
+// Priced is how many of the vehicle's items have a cost estimate. A total of
+// $0.00 over priced items is a real figure, unlike no estimate at all.
+func (v VehicleForecast) Priced() int { return len(v.Items) - v.Unpriced }
+
+// Priced is how many items have a cost estimate.
+func (f Forecast) Priced() int { return f.Items - f.Unpriced }
+
 // Empty reports whether there is nothing to show.
 func (f Forecast) Empty() bool { return f.Items == 0 && f.Undated == 0 }
 

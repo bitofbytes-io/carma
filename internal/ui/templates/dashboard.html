@@ -57,14 +57,14 @@
 {{define "forecast-body"}}
 <div class="section-head">
   <h2>Next 12 months</h2>
-  {{if .Forecast.Items}}<p class="forecast-total">{{if .Forecast.TotalCents}}≈ {{cents .Forecast.TotalCents}}{{else}}No costs estimated{{end}}</p>{{end}}
+  {{if .Forecast.Items}}<p class="forecast-total">{{if .Forecast.Priced}}≈ {{cents .Forecast.TotalCents}}{{else}}No costs estimated{{end}}</p>{{end}}
 </div>
 {{if .Forecast.Items}}
   {{range .Forecast.Vehicles}}
     <div class="forecast-vehicle">
       <div class="forecast-vehicle-head">
         <h3><a href="/vehicles/{{.VehicleID}}">{{.VehicleName}}</a></h3>
-        {{if .TotalCents}}<span class="muted">≈ {{cents .TotalCents}}</span>{{end}}
+        {{if .Priced}}<span class="muted">≈ {{cents .TotalCents}}</span>{{end}}
       </div>
       <ul class="forecast-list">
         {{range .Items}}

@@ -103,6 +103,21 @@ func TestDashboardForecastSection(t *testing.T) {
 		}
 	})
 
+	t.Run("zero-dollar costs are a real total", func(t *testing.T) {
+		free := int64(0)
+		forecast := reminder.Forecast{
+			Items: 1,
+			Vehicles: []reminder.VehicleForecast{{
+				VehicleName: "Wagon",
+				Items:       []reminder.ForecastItem{{Reminder: model.Reminder{ServiceTypeName: "Inspection"}, On: time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC), CostCents: &free}},
+			}},
+		}
+		body := render(t, forecast)
+		if strings.Count(body, "≈ $0.00") != 3 || strings.Contains(body, "No costs estimated") {
+			t.Fatalf("zero total: %s", body)
+		}
+	})
+
 	t.Run("nothing expected", func(t *testing.T) {
 		body := render(t, reminder.Forecast{})
 		if !strings.Contains(body, "Nothing is expected in the next 12 months.") || strings.Contains(body, "forecast-total") || strings.Contains(body, "mileage history") {
