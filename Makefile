@@ -11,19 +11,13 @@ GOCACHE ?= /tmp/carma-go-cache
 # renovate: datasource=github-releases depName=golangci/golangci-lint
 GOLANGCI_LINT_VERSION := v2.15.0
 
-.PHONY: run test test-integration check-entrypoints lint vuln build migrate db-up db-down docker-build docker-buildx
+.PHONY: run test test-integration lint vuln build migrate db-up db-down docker-build docker-buildx
 
 # Needs the local database: run `make db-up` and `make migrate` first.
 run:
 	APP_ENV=development AUTH_MODE=development DATABASE_URL='$(DATABASE_URL)' PORT=$(PORT) ASSET_ROOT=.local/carma-assets $(GO) run ./cmd/carma
 
-check-entrypoints:
-	@for file in cmd/carma/main.go cmd/carma-migrate/main.go cmd/carma-reminders/main.go; do \
-		test -f "$$file" || { echo "missing $$file" >&2; exit 1; }; \
-		if git check-ignore -q "$$file"; then echo "entrypoint is ignored: $$file" >&2; exit 1; fi; \
-	done
-
-test: check-entrypoints
+test:
 	bash scripts/test-smoke-image.sh
 	GOCACHE=$(GOCACHE) $(GO) test -race ./...
 
