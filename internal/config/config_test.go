@@ -214,6 +214,7 @@ func TestMetricsAddrValidation(t *testing.T) {
 		{"", ":9464", false}, {" off ", "off", false}, {"OFF", "off", false}, {" Off ", "off", false},
 		{":0", ":0", false}, {":65535", ":65535", false}, {" 127.0.0.1:9464 ", "127.0.0.1:9464", false},
 		{"[::1]:9464", "[::1]:9464", false}, {"unresolved.invalid:9464", "unresolved.invalid:9464", false},
+		{"bad host:9464", "bad host:9464", false},
 		{" ", "", true}, {"9464", "", true}, {"localhost", "", true}, {"::1:9464", "", true},
 		{"localhost:", "", true}, {":http", "", true}, {":-1", "", true}, {":+1", "", true},
 		{":65536", "", true}, {":999999999999999999999999999", "", true}, {"[::1:9464", "", true},
