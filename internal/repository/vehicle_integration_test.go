@@ -28,6 +28,7 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 	}
 	defer store.Close()
 	userID, vehicleID, serviceTypeID := uuid.New(), uuid.New(), uuid.New()
+	recordOn := testToday.AddDate(0, 0, -1)
 	for _, statement := range []struct {
 		query string
 		args  []any
@@ -35,7 +36,7 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 		{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','vehicle','driver@example.com')`, []any{userID}},
 		{`INSERT INTO vehicles(id,nickname,photo_key) VALUES($1,'Original','old.jpg')`, []any{vehicleID}},
 		{`INSERT INTO service_types(id,name) VALUES($1,'Test service')`, []any{serviceTypeID}},
-		{`INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,odometer_miles) VALUES($1,$2,current_date,$3,1400)`, []any{vehicleID, serviceTypeID, userID}},
+		{`INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,odometer_miles) VALUES($1,$2,$3,$4,1400)`, []any{vehicleID, serviceTypeID, recordOn, userID}},
 		{`INSERT INTO reminders(vehicle_id,service_type_id,interval_miles,starting_odometer_pending) VALUES($1,$2,5000,true)`, []any{vehicleID, serviceTypeID}},
 	} {
 		if _, err = connection.Exec(ctx, statement.query, statement.args...); err != nil {
