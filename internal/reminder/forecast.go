@@ -107,7 +107,11 @@ func BuildForecast(results []Result, averages []model.ServiceCostAverage, today 
 		dates, occurrences, overdue := forecastDates(result, today, horizon, notBefore)
 		if occurrences == 0 || !snoozeDated {
 			// A service the window would hold is undated while its snooze
-			// mileage cannot be dated.
+			// mileage cannot be dated, unless the snooze date alone already
+			// defers it past the window.
+			if !snoozeDated && notBefore.After(utcDate(horizon)) {
+				continue
+			}
 			if undated(result) || occurrences > 0 {
 				forecast.Undated++
 			}
@@ -232,7 +236,9 @@ func mileageStep(r model.Reminder) (time.Duration, bool) {
 // reach its mileage at r.MilesPerDay, at midnight UTC and keeping fractions of
 // a day like projectedMileageDate. A threshold that has already passed does not
 // hold it back. It reports false when a mileage still to be reached cannot be
-// dated for want of a reading or a driving rate.
+// dated for want of a reading or a driving rate, along with the bound the
+// snooze date alone gives, so a snooze known to reach past a horizon can be told
+// from one that cannot be dated at all.
 func snoozeEnd(r model.Reminder, today time.Time) (time.Time, bool) {
 	start := utcDate(today)
 	end := start
@@ -243,7 +249,7 @@ func snoozeEnd(r model.Reminder, today time.Time) (time.Time, bool) {
 	}
 	if r.SnoozedUntilMiles != nil && (r.LatestOdometer == nil || *r.LatestOdometer < *r.SnoozedUntilMiles) {
 		if r.LatestOdometer == nil || r.MilesPerDay == nil || !(*r.MilesPerDay > 0) {
-			return time.Time{}, false
+			return end, false
 		}
 		// Past maxProjectionDays the date only needs to fall beyond any horizon.
 		days := min(float64(*r.SnoozedUntilMiles-*r.LatestOdometer) / *r.MilesPerDay, maxProjectionDays+1)
