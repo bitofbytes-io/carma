@@ -138,7 +138,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 
 	// A model change starts a new baseline.
 	outback.Model = "Forester"
-	if _, _, err := store.UpdateVehicle(ctx, outback); err != nil {
+	if _, _, err := store.UpdateVehicle(ctx, outback, testToday); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := testdb.SaveRecallCheckAt(ctx, store, outback, []model.Recall{{CampaignNumber: "18V001000"}}, now.Add(35*24*time.Hour)); err != nil {

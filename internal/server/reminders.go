@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/reminder"
@@ -49,16 +50,26 @@ func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Requ
 		return
 	}
 	now := s.now()
+	// Count from today's mileage. A record dated later must not move the
+	// starting point ahead of the household's current date.
+	startingOdometer, err := s.store.VehicleMileageAsOf(request.Context(), vehicle.ID, s.today())
+	if err != nil {
+		s.fail(response, err)
+		return
+	}
 	savedReminder := model.Reminder{
 		ID:               uuid.New(),
 		VehicleID:        vehicle.ID,
 		ServiceTypeID:    serviceTypeID,
 		IntervalMonths:   months,
 		IntervalMiles:    miles,
-		StartingOdometer: vehicle.LatestOdometer,
-		Enabled:          request.FormValue("enabled") == "true",
-		CreatedAt:        now,
-		UpdatedAt:        now,
+		StartingOdometer: startingOdometer,
+		// With no mileage reached yet, the first valid check-in becomes the
+		// baseline of a mileage reminder.
+		StartingOdometerPending: miles != nil && startingOdometer == nil,
+		Enabled:                 request.FormValue("enabled") == "true",
+		CreatedAt:               now,
+		UpdatedAt:               now,
 	}
 	if _, err = s.store.UpsertReminder(request.Context(), savedReminder); err != nil {
 		s.fail(response, err)
@@ -86,7 +97,10 @@ func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Requ
 		http.Error(response, "Invalid form", http.StatusBadRequest)
 		return
 	}
-	rows, err := s.store.ListReminders(request.Context(), &vehicle.ID, true)
+	// A mileage snooze counts from today's mileage, the same reading the
+	// reminder is evaluated against, not from a record dated later.
+	today := s.today()
+	rows, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, true, today)
 	if err != nil {
 		s.fail(response, err)
 		return
@@ -102,7 +116,7 @@ func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Requ
 		http.NotFound(response, request)
 		return
 	}
-	window, err := reminder.ResolveSnooze(request.FormValue("preset"), request.FormValue("until_on"), request.FormValue("until_miles"), s.today(), current.LatestOdometer)
+	window, err := reminder.ResolveSnooze(request.FormValue("preset"), request.FormValue("until_on"), request.FormValue("until_miles"), today, current.LatestOdometer)
 	if err != nil {
 		message, ok := snoozeFormError(err)
 		if !ok {
@@ -112,7 +126,7 @@ func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Requ
 		s.writeReminders(response, request, vehicle, message, id)
 		return
 	}
-	if err = s.store.SetReminderSnooze(request.Context(), vehicle.ID, id, window.UntilOn, window.UntilMiles, s.now()); err != nil {
+	if err = s.store.SetReminderSnooze(request.Context(), vehicle.ID, id, window.UntilOn, window.UntilMiles, s.now(), today); err != nil {
 		s.notFound(response, err)
 		return
 	}
@@ -153,7 +167,7 @@ func (s *Server) deleteReminder(response http.ResponseWriter, request *http.Requ
 		http.NotFound(response, request)
 		return
 	}
-	rows, err := s.store.ListReminders(request.Context(), &vehicle.ID, true)
+	rows, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, true, s.today())
 	if err != nil {
 		s.fail(response, err)
 		return
@@ -214,18 +228,18 @@ func (s *Server) reminderPageData(request *http.Request, vehicle model.Vehicle) 
 	if err != nil {
 		return data, err
 	}
-	rows, err := s.store.ListReminders(request.Context(), &vehicle.ID, true)
+	today := s.today()
+	rows, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, true, today)
 	if err != nil {
 		return data, err
 	}
-	data.Reminders, err = s.evaluateReminders(request.Context(), rows)
+	data.Reminders, err = s.evaluateReminders(request.Context(), rows, today)
 	return data, err
 }
 
 // evaluateReminders evaluates reminders on today, projecting mileage intervals
 // from each vehicle's recent mileage history.
-func (s *Server) evaluateReminders(ctx context.Context, reminders []model.Reminder) ([]reminder.Result, error) {
-	today := s.today()
+func (s *Server) evaluateReminders(ctx context.Context, reminders []model.Reminder, today time.Time) ([]reminder.Result, error) {
 	points, err := s.store.ListMileagePoints(ctx, reminder.ProjectionVehicles(reminders), today.AddDate(0, -reminder.EstimateWindowMonths, 0))
 	if err != nil {
 		return nil, err

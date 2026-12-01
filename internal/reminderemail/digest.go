@@ -112,7 +112,7 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 		}
 	}
 
-	reminders, err := r.store.ListReminders(ctx, nil, false)
+	reminders, err := r.store.ListRemindersAsOf(ctx, nil, false, today)
 	if err != nil {
 		return report, fmt.Errorf("list reminders: %w", err)
 	}

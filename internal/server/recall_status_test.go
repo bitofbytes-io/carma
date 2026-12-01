@@ -60,7 +60,7 @@ func TestSavingAVehiclePersistsTrimAndChecksRecallsInTheBackground(t *testing.T)
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
 	}
 	f.s.recallChecks.Wait()
-	vehicles, err := f.store.ListVehicles(t.Context(), false)
+	vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today())
 	if err != nil || len(vehicles) != 1 || vehicles[0].Trim != "E450 4MATIC" {
 		t.Fatalf("stored vehicles=%+v err=%v", vehicles, err)
 	}
@@ -149,7 +149,7 @@ func TestCloseRecallChecksStopsNewChecks(t *testing.T) {
 	if len(checker.vehicles) != 0 {
 		t.Fatalf("a check started after close: %+v", checker.vehicles)
 	}
-	if vehicles, err := f.store.ListVehicles(t.Context(), false); err != nil || len(vehicles) != 1 {
+	if vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today()); err != nil || len(vehicles) != 1 {
 		t.Fatalf("stored vehicles=%+v err=%v", vehicles, err)
 	}
 }

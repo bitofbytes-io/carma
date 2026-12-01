@@ -136,13 +136,14 @@ func Evaluate(r model.Reminder, today time.Time) Result {
 	return res
 }
 
-// ProjectionVehicles returns the vehicles with enabled mileage reminders, whose
-// mileage history EvaluateAll uses to project due dates.
+// ProjectionVehicles returns the vehicles with enabled mileage reminders or
+// mileage snoozes, whose mileage history EvaluateAll uses to project due dates
+// and BuildForecast uses to date the end of a snooze.
 func ProjectionVehicles(reminders []model.Reminder) []uuid.UUID {
 	var vehicleIDs []uuid.UUID
 	seen := map[uuid.UUID]bool{}
 	for _, schedule := range reminders {
-		if schedule.Enabled && schedule.IntervalMiles != nil && !seen[schedule.VehicleID] {
+		if schedule.Enabled && (schedule.IntervalMiles != nil || schedule.SnoozedUntilMiles != nil) && !seen[schedule.VehicleID] {
 			seen[schedule.VehicleID] = true
 			vehicleIDs = append(vehicleIDs, schedule.VehicleID)
 		}

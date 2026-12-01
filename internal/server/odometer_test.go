@@ -56,7 +56,7 @@ func TestOdometerUpdateFromDashboardSwapsCardAndAttention(t *testing.T) {
 			t.Fatalf("htmx response missing %s: %s", want, body)
 		}
 	}
-	updated, _ := f.store.GetVehicle(t.Context(), v.ID)
+	updated, _ := f.store.GetVehicle(t.Context(), v.ID, f.s.today())
 	if updated.LatestOdometer == nil || *updated.LatestOdometer != 15200 {
 		t.Fatalf("vehicle mileage=%v, want 15200", updated.LatestOdometer)
 	}
@@ -89,7 +89,7 @@ func TestMileageProjectionOnDashboardAndReminders(t *testing.T) {
 	// 1000 mi are about 18 days away: due soon by date.
 	recordMiles := int64(13000)
 	other := model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[1].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, -45), OdometerMiles: &recordMiles, CreatedAt: time.Now()}
-	if _, err := f.store.CreateRecord(t.Context(), other, nil); err != nil {
+	if _, err := f.store.CreateRecord(t.Context(), other, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
 	addReading(today, 14000)
@@ -114,7 +114,7 @@ func TestVehicleMileageFeedsProjection(t *testing.T) {
 		}
 	}
 	saveVehicle("/vehicles", "1102")
-	vehicles, _ := f.store.ListVehicles(t.Context(), false)
+	vehicles, _ := f.store.ListVehicles(t.Context(), false, f.s.today())
 	v := vehicles[0]
 	types, _ := f.store.ListServiceTypes(t.Context())
 	miles := int64(10000)
@@ -137,7 +137,7 @@ func TestVehicleMileageFeedsProjection(t *testing.T) {
 	// days is 30 mi a day, so 10,000 mi are about 333 days away.
 	recordMiles := int64(202)
 	record := model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[1].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, -30), OdometerMiles: &recordMiles, CreatedAt: time.Now()}
-	if _, err := f.store.CreateRecord(t.Context(), record, nil); err != nil {
+	if _, err := f.store.CreateRecord(t.Context(), record, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
 	want = "~10,000 mi left, est. " + today.AddDate(0, 0, 333).Format("Jan 2, 2006")
@@ -186,7 +186,7 @@ func TestVehicleMileageCorrectionReplacesPoint(t *testing.T) {
 			if response := f.do(t, http.MethodPost, "/vehicles", b, ct); response.Code != http.StatusSeeOther {
 				t.Fatalf("create status=%d body=%s", response.Code, response.Body.String())
 			}
-			vehicles, _ := f.store.ListVehicles(t.Context(), false)
+			vehicles, _ := f.store.ListVehicles(t.Context(), false, f.s.today())
 			v := vehicles[0]
 			created := f.s.today()
 			now := f.s.now
@@ -213,7 +213,7 @@ func TestCheckInAfterVehicleMileageGivesProjection(t *testing.T) {
 	if response := f.do(t, http.MethodPost, "/vehicles", b, ct); response.Code != http.StatusSeeOther {
 		t.Fatalf("create status=%d body=%s", response.Code, response.Body.String())
 	}
-	vehicles, _ := f.store.ListVehicles(t.Context(), false)
+	vehicles, _ := f.store.ListVehicles(t.Context(), false, f.s.today())
 	v := vehicles[0]
 	types, _ := f.store.ListServiceTypes(t.Context())
 	miles := int64(10000)
@@ -253,13 +253,13 @@ func TestVehicleSaveDatesMileageCopiedFromRecord(t *testing.T) {
 		}
 	}
 	saveVehicle("/vehicles", "1000")
-	vehicles, _ := f.store.ListVehicles(t.Context(), false)
+	vehicles, _ := f.store.ListVehicles(t.Context(), false, f.s.today())
 	v := vehicles[0]
 	today := f.s.today()
 	types, _ := f.store.ListServiceTypes(t.Context())
 	recordMiles := int64(1500)
 	recordOn := today.AddDate(0, 0, 20)
-	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: recordOn, OdometerMiles: &recordMiles, CreatedAt: time.Now()}, nil); err != nil {
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: recordOn, OdometerMiles: &recordMiles, CreatedAt: time.Now()}, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
 	// The edit form shows the record's higher mileage; saving it a week later
@@ -299,7 +299,7 @@ func TestOdometerUpdateRejectsLowerReadingUntilConfirmed(t *testing.T) {
 	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/vehicles/"+v.ID.String() {
 		t.Fatalf("confirmed reading status=%d location=%q", response.Code, response.Header().Get("Location"))
 	}
-	updated, _ := f.store.GetVehicle(t.Context(), v.ID)
+	updated, _ := f.store.GetVehicle(t.Context(), v.ID, f.s.today())
 	if updated.LatestOdometer == nil || *updated.LatestOdometer != 62410 {
 		t.Fatalf("confirmed lower reading changed mileage to %v", updated.LatestOdometer)
 	}

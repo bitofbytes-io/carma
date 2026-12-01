@@ -39,7 +39,7 @@ func (s *Server) createRecord(response http.ResponseWriter, request *http.Reques
 		s.recordFormError(response, request, vehicle, record, false, err.Error())
 		return
 	}
-	if _, err = s.store.CreateRecord(request.Context(), record, attachments); err != nil {
+	if _, err = s.store.CreateRecord(request.Context(), record, attachments, s.today()); err != nil {
 		s.countUploads(uploadReceipt, metrics.ResultFailure, keys)
 		deferUploadCleanup(record.ID, keys, err)
 		s.fail(response, err)
@@ -65,7 +65,7 @@ func (s *Server) updateRecord(response http.ResponseWriter, request *http.Reques
 	record.CreatedBy = old.CreatedBy
 	record.CreatedAt = old.CreatedAt
 	record.UpdatedAt = s.now()
-	vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID)
+	vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID, s.today())
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -74,7 +74,7 @@ func (s *Server) updateRecord(response http.ResponseWriter, request *http.Reques
 		s.recordFormError(response, request, vehicle, record, true, msg)
 		return
 	}
-	if _, err = s.store.UpdateRecord(request.Context(), record); err != nil {
+	if _, err = s.store.UpdateRecord(request.Context(), record, s.today()); err != nil {
 		s.fail(response, err)
 		return
 	}
@@ -87,7 +87,7 @@ func (s *Server) record(response http.ResponseWriter, request *http.Request) {
 		s.notFound(response, err)
 		return
 	}
-	vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID)
+	vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID, s.today())
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -109,7 +109,7 @@ func (s *Server) deleteRecord(response http.ResponseWriter, request *http.Reques
 		s.notFound(response, err)
 		return
 	}
-	keys, err := s.store.DeleteRecord(request.Context(), record.ID)
+	keys, err := s.store.DeleteRecord(request.Context(), record.ID, s.today())
 	if err != nil {
 		s.notFound(response, err)
 		return

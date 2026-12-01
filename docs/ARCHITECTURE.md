@@ -131,11 +131,29 @@ flowchart TD
 ```
 
 One SQL query joins reminders to the latest matching record and the vehicle's
-effective odometer (the greater of its manually maintained current odometer and all
+effective odometer (the greater of its manually maintained current odometer and
 record readings); the handler classifies each row as overdue / due soon / ok. A
 reminder snapshots that effective odometer when first created. Edits preserve its
 creation date and snapshot, while logging a matching record naturally replaces both
 first-cycle baselines.
+
+Every read of current state uses the household date (`APP_TIMEZONE`) as an
+inclusive as-of boundary, so a record dated after today counts only once its date
+arrives. The repository's `mileageAsOfExpr` is the one definition of a vehicle's
+mileage through a date: records and check-ins dated after it are ignored, and so is
+a saved vehicle mileage dated after it. Reminder lists, service baselines, vehicle
+cards and pages, the record form's default mileage, warranty checks, check-in
+validation, the starting mileage of a new or pending reminder, mileage snoozes, the
+dashboard forecast, and both email runners all read through it. Snoozes follow the
+same rule. A matching service dated through today clears a snooze when it is saved.
+A service dated later leaves the snooze in place, and `reminder.Evaluate` ends it
+once the service date passes the date the snooze was set (`reminders.snoozed_on`).
+Editing or deleting a record first clears any snooze that such a service has
+already ended by today, so a later change to that service cannot revive it. The
+forecast treats a snooze as a deferral: the reminder's next service is dated no
+earlier than the snooze ends, and its repeats are counted from there.
+The vehicle spend card is the exception: its all-time totals include records
+dated ahead, as they did before.
 
 Mileage intervals are also projected to a date. A second query loads the last 12
 months of each vehicle's `odometer_readings` and record mileages, and

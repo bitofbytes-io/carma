@@ -42,7 +42,10 @@ func (p *Postgres) AddOdometerReading(ctx context.Context, reading model.Odomete
 	if err != nil {
 		return model.Vehicle{}, err
 	}
-	vehicle, err := scanVehicle(tx.QueryRow(ctx, selectVehicleSQL, reading.VehicleID))
+	// A check-in is read on the household date, so compare it with the mileage
+	// through that date; a record dated later has not been driven yet.
+	asOf := dateOnly(reading.ReadOn)
+	vehicle, err := scanVehicle(tx.QueryRow(ctx, selectVehicleSQL, reading.VehicleID, asOf))
 	if err != nil {
 		return vehicle, err
 	}
@@ -66,20 +69,18 @@ func (p *Postgres) AddOdometerReading(ctx context.Context, reading model.Odomete
 	}
 	// A confirmed lower reading stays in the history but never lowers the
 	// vehicle's mileage. A higher one also dates it.
-	var current int64
-	if err = tx.QueryRow(
+	if _, err = tx.Exec(
 		ctx, `UPDATE vehicles SET current_odometer_miles=GREATEST(current_odometer_miles,$2::bigint),
 			current_odometer_on=CASE WHEN current_odometer_miles IS NULL OR $2::bigint>current_odometer_miles
 				THEN $3::date ELSE current_odometer_on END
-		WHERE id=$1
-		RETURNING current_odometer_miles`, reading.VehicleID, reading.OdometerMiles, reading.ReadOn,
-	).Scan(&current); err != nil {
+		WHERE id=$1`, reading.VehicleID, reading.OdometerMiles, reading.ReadOn,
+	); err != nil {
 		return vehicle, err
 	}
-	if _, err = tx.Exec(ctx, initializeReminderOdometerSQL, reading.VehicleID, current); err != nil {
+	if _, err = tx.Exec(ctx, initializeReminderOdometerSQL, reading.VehicleID, asOf); err != nil {
 		return vehicle, err
 	}
-	updated, err := scanVehicle(tx.QueryRow(ctx, selectVehicleSQL, reading.VehicleID))
+	updated, err := scanVehicle(tx.QueryRow(ctx, selectVehicleSQL, reading.VehicleID, asOf))
 	if err != nil {
 		return vehicle, err
 	}

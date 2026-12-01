@@ -71,7 +71,7 @@ func TestLeaderLocksLeavePoolForQueries(t *testing.T) {
 			return err
 		},
 		"reminder email": func(ctx context.Context) error {
-			_, err := store.ListReminders(ctx, nil, false)
+			_, err := store.ListRemindersAsOf(ctx, nil, false, testToday)
 			return err
 		},
 		"reminder digest": func(ctx context.Context) error {

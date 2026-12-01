@@ -10,11 +10,14 @@ import (
 func TestPostgresLegacySnapshotUsesEffectiveOdometerQuery(t *testing.T) {
 	query := strings.ToLower(initializeReminderOdometerSQL)
 	for _, want := range []string{
-		"starting_odometer_miles=greatest($2::bigint",
-		"select max(odometer_miles) from records where vehicle_id=$1",
+		"starting_odometer_miles=m.miles",
+		strings.ToLower(mileageAsOfSQL("$2")),
+		"x.occurred_on <= $2::date",
+		"o.read_on <= $2::date",
 		"starting_odometer_pending=false",
-		"and starting_odometer_pending",
-		"starting_odometer_miles is null",
+		"and rm.starting_odometer_pending",
+		"rm.starting_odometer_miles is null",
+		"m.miles is not null",
 	} {
 		if !strings.Contains(query, want) {
 			t.Fatalf("legacy snapshot query missing %q: %s", want, query)

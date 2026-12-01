@@ -41,7 +41,7 @@ func TestRecallCheckedAtIgnoresEmptyCheckAfterTrimOrVINEdit(t *testing.T) {
 		edited := vehicle
 		tc.edit(&edited)
 		edited.UpdatedAt = now.Add(time.Minute)
-		if _, _, err = store.UpdateVehicle(ctx, edited); err != nil {
+		if _, _, err = store.UpdateVehicle(ctx, edited, testToday); err != nil {
 			t.Fatal(err)
 		}
 		// No SaveRecallCheck: the lookup for the edited vehicle failed.
@@ -52,7 +52,7 @@ func TestRecallCheckedAtIgnoresEmptyCheckAfterTrimOrVINEdit(t *testing.T) {
 			t.Fatalf("%s edit: recalls = %+v err=%v", tc.name, recalls, err)
 		}
 		// Putting the vehicle back makes the original empty check current again.
-		if _, _, err = store.UpdateVehicle(ctx, vehicle); err != nil {
+		if _, _, err = store.UpdateVehicle(ctx, vehicle, testToday); err != nil {
 			t.Fatal(err)
 		}
 		if checkedAt, err := store.RecallCheckedAt(ctx, vehicle.ID); err != nil || checkedAt == nil || !checkedAt.Equal(now) {

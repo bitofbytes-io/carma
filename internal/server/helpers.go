@@ -13,7 +13,7 @@ import (
 )
 
 func (s *Server) base(request *http.Request, title string) (pageData, error) {
-	vehicles, err := s.store.ListVehicles(request.Context(), false)
+	vehicles, err := s.store.ListVehicles(request.Context(), false, s.today())
 	return pageData{
 		Title:         title,
 		Authenticated: true,

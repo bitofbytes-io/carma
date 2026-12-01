@@ -33,10 +33,10 @@ func TestVehicleTrimAndRecallCheckStatusPostgresIntegration(t *testing.T) {
 	if err != nil || vehicle.Trim != "E450 4MATIC" {
 		t.Fatalf("created vehicle = %+v err=%v", vehicle, err)
 	}
-	if got, err := store.GetVehicle(ctx, vehicle.ID); err != nil || got.Trim != "E450 4MATIC" {
+	if got, err := store.GetVehicle(ctx, vehicle.ID, testToday); err != nil || got.Trim != "E450 4MATIC" {
 		t.Fatalf("loaded vehicle trim = %q err=%v", got.Trim, err)
 	}
-	if listed, err := store.ListVehicles(ctx, false); err != nil || len(listed) != 1 || listed[0].Trim != "E450 4MATIC" {
+	if listed, err := store.ListVehicles(ctx, false, testToday); err != nil || len(listed) != 1 || listed[0].Trim != "E450 4MATIC" {
 		t.Fatalf("listed vehicles = %+v err=%v", listed, err)
 	}
 	checkedAt, err := store.RecallCheckedAt(ctx, vehicle.ID)
@@ -68,7 +68,7 @@ func TestVehicleTrimAndRecallCheckStatusPostgresIntegration(t *testing.T) {
 	// A trim change is due again and keeps the recalls shown, but the check no
 	// longer counts as done until a lookup for the edited vehicle is saved.
 	vehicle.Trim, vehicle.UpdatedAt = "E 450 4MATIC", now.Add(time.Minute)
-	if _, _, err = store.UpdateVehicle(ctx, vehicle); err != nil {
+	if _, _, err = store.UpdateVehicle(ctx, vehicle, testToday); err != nil {
 		t.Fatal(err)
 	}
 	if vehicles := due(); len(vehicles) != 1 || vehicles[0].Trim != "E 450 4MATIC" {
@@ -88,7 +88,7 @@ func TestVehicleTrimAndRecallCheckStatusPostgresIntegration(t *testing.T) {
 		t.Fatalf("checked at after checking the new trim = %v err=%v", checkedAt, err)
 	}
 	vehicle.Trim = "E450 4MATIC"
-	if _, _, err = store.UpdateVehicle(ctx, vehicle); err != nil {
+	if _, _, err = store.UpdateVehicle(ctx, vehicle, testToday); err != nil {
 		t.Fatal(err)
 	}
 	if vehicles := due(); len(vehicles) != 1 {
@@ -104,7 +104,7 @@ func TestVehicleTrimAndRecallCheckStatusPostgresIntegration(t *testing.T) {
 	// A VIN change is due again too, since the VIN supplies the trim when none
 	// is saved.
 	vehicle.VIN, vehicle.UpdatedAt = "W1KLF6BB7VA343747", now.Add(90*time.Second)
-	if _, _, err = store.UpdateVehicle(ctx, vehicle); err != nil {
+	if _, _, err = store.UpdateVehicle(ctx, vehicle, testToday); err != nil {
 		t.Fatal(err)
 	}
 	if vehicles := due(); len(vehicles) != 1 || vehicles[0].VIN != "W1KLF6BB7VA343747" {
@@ -146,7 +146,7 @@ func TestVehicleTrimAndRecallCheckStatusPostgresIntegration(t *testing.T) {
 
 	// A changed model hides the check, so the page says it is not checked.
 	vehicle.Model, vehicle.UpdatedAt = "CLS-Class", now.Add(2*time.Minute)
-	if _, _, err = store.UpdateVehicle(ctx, vehicle); err != nil {
+	if _, _, err = store.UpdateVehicle(ctx, vehicle, testToday); err != nil {
 		t.Fatal(err)
 	}
 	if checkedAt, err = store.RecallCheckedAt(ctx, vehicle.ID); err != nil || checkedAt != nil {

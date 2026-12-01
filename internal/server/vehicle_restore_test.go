@@ -14,7 +14,7 @@ import (
 func TestRestoreVehicleReturnsArchivedVehicleToGarageWithHistory(t *testing.T) {
 	f := setup(t)
 	record, _ := createAttachment(t, f)
-	v, err := f.store.GetVehicle(t.Context(), record.VehicleID)
+	v, err := f.store.GetVehicle(t.Context(), record.VehicleID, f.s.today())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestRestoreVehicleReturnsArchivedVehicleToGarageWithHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	remindersBefore, err := f.store.ListReminders(t.Context(), &v.ID, true)
+	remindersBefore, err := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if err != nil || len(remindersBefore) != 1 || remindersBefore[0].ID != seeded.ID {
 		t.Fatalf("reminders=%v err=%v, want only %s", remindersBefore, err, seeded.ID)
 	}
@@ -49,11 +49,11 @@ func TestRestoreVehicleReturnsArchivedVehicleToGarageWithHistory(t *testing.T) {
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
 		t.Fatalf("restore: %d location=%q", w.Code, w.Header().Get("Location"))
 	}
-	garage, err := f.store.ListVehicles(t.Context(), false)
+	garage, err := f.store.ListVehicles(t.Context(), false, f.s.today())
 	if err != nil || len(garage) != 1 || garage[0].ID != v.ID || garage[0].ArchivedAt != nil {
 		t.Fatalf("garage after restore = %+v err=%v", garage, err)
 	}
-	if archived, err := f.store.ListVehicles(t.Context(), true); err != nil || len(archived) != 0 {
+	if archived, err := f.store.ListVehicles(t.Context(), true, f.s.today()); err != nil || len(archived) != 0 {
 		t.Fatalf("still archived: %+v err=%v", archived, err)
 	}
 	if body := f.do(t, "GET", "/", nil, "").Body.String(); !strings.Contains(body, `href="/vehicles/`+v.ID.String()+`"`) {
@@ -67,7 +67,7 @@ func TestRestoreVehicleReturnsArchivedVehicleToGarageWithHistory(t *testing.T) {
 	if err != nil || len(records) != 1 || records[0].ID != record.ID {
 		t.Fatalf("records after restore = %+v err=%v", records, err)
 	}
-	remindersAfter, err := f.store.ListReminders(t.Context(), &v.ID, true)
+	remindersAfter, err := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if err != nil || len(remindersAfter) != 1 || remindersAfter[0].ID != seeded.ID {
 		t.Fatalf("reminders after restore = %+v err=%v, want only %s", remindersAfter, err, seeded.ID)
 	}
@@ -90,7 +90,7 @@ func TestRestoreVehicleHTMXRedirectsAndIsIdempotent(t *testing.T) {
 			t.Fatalf("restore: status=%d hx-redirect=%q location=%q", response.Code, response.Header().Get("HX-Redirect"), response.Header().Get("Location"))
 		}
 	}
-	if garage, _ := f.store.ListVehicles(t.Context(), false); len(garage) != 1 {
+	if garage, _ := f.store.ListVehicles(t.Context(), false, f.s.today()); len(garage) != 1 {
 		t.Fatalf("garage = %+v", garage)
 	}
 }

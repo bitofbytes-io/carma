@@ -1,12 +1,10 @@
 package server
 
 import (
-	"context"
 	"net/http"
 
 	"github.com/bitofbytes-io/carma/internal/metrics"
 	"github.com/bitofbytes-io/carma/internal/model"
-	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/go-chi/chi/v5"
@@ -19,35 +17,18 @@ func (s *Server) dashboard(response http.ResponseWriter, request *http.Request) 
 		s.fail(response, err)
 		return
 	}
-	data.Vehicles, err = s.store.ListVehicles(request.Context(), false)
+	// The garage cards, attention list, and forecast share one household date.
+	today := s.today()
+	data.Vehicles, err = s.store.ListVehicles(request.Context(), false, today)
 	if err != nil {
 		s.fail(response, err)
 		return
 	}
-	if err = s.loadAttention(request.Context(), &data); err != nil {
+	if err = s.loadAttention(request.Context(), &data, today); err != nil {
 		s.fail(response, err)
 		return
 	}
 	s.render(response, http.StatusOK, "dashboard", data)
-}
-
-// attention returns the dashboard's overdue and due-soon reminders.
-func (s *Server) attention(ctx context.Context) ([]reminder.Result, error) {
-	reminders, err := s.store.ListReminders(ctx, nil, false)
-	if err != nil {
-		return nil, err
-	}
-	evaluated, err := s.evaluateReminders(ctx, reminders)
-	if err != nil {
-		return nil, err
-	}
-	var results []reminder.Result
-	for _, result := range evaluated {
-		if result.Status == reminder.Due || result.Status == reminder.Soon {
-			results = append(results, result)
-		}
-	}
-	return results, nil
 }
 
 func (s *Server) archivedVehicles(response http.ResponseWriter, request *http.Request) {
@@ -56,7 +37,7 @@ func (s *Server) archivedVehicles(response http.ResponseWriter, request *http.Re
 		s.fail(response, err)
 		return
 	}
-	data.Vehicles, err = s.store.ListVehicles(request.Context(), true)
+	data.Vehicles, err = s.store.ListVehicles(request.Context(), true, s.today())
 	if err != nil {
 		s.fail(response, err)
 		return
@@ -152,7 +133,7 @@ func (s *Server) updateVehicle(response http.ResponseWriter, request *http.Reque
 	// An empty key keeps whatever photo is stored now, which may be newer than
 	// the one loaded above.
 	vehicle.PhotoKey = photoKey
-	updated, replacedKey, err := s.store.UpdateVehicle(request.Context(), vehicle)
+	updated, replacedKey, err := s.store.UpdateVehicle(request.Context(), vehicle, today)
 	if err != nil {
 		s.countUploads(uploadVehiclePhoto, metrics.ResultFailure, []string{photoKey})
 		deferPhotoCleanup(vehicle.ID, photoKey, err)
@@ -198,5 +179,5 @@ func (s *Server) getVehicle(request *http.Request) (model.Vehicle, error) {
 	if err != nil {
 		return model.Vehicle{}, repository.ErrNotFound
 	}
-	return s.store.GetVehicle(request.Context(), id)
+	return s.store.GetVehicle(request.Context(), id, s.today())
 }

@@ -80,7 +80,11 @@ func (r *Runner) Run(ctx context.Context, options Options) (report Report, runEr
 		}()
 	}
 
-	reminders, err := r.store.ListReminders(ctx, nil, false)
+	runTime := r.now().UTC()
+	today := reminder.Today(runTime, r.location)
+	// Load and evaluate on the same date so a record dated ahead of today
+	// cannot make a new reminder overdue.
+	reminders, err := r.store.ListRemindersAsOf(ctx, nil, false, today)
 	if err != nil {
 		return report, fmt.Errorf("list reminders: %w", err)
 	}
@@ -100,7 +104,6 @@ func (r *Runner) Run(ctx context.Context, options Options) (report Report, runEr
 		report.TargetFound = true
 	}
 
-	runTime := r.now().UTC()
 	var sendErrors []error
 	var recipients []string
 	recipientsLoaded := false
@@ -125,7 +128,7 @@ func (r *Runner) Run(ctx context.Context, options Options) (report Report, runEr
 			return report, errors.Join(err, errors.Join(sendErrors...))
 		}
 		report.Evaluated++
-		result := reminder.Evaluate(candidate, reminder.Today(runTime, r.location))
+		result := reminder.Evaluate(candidate, today)
 		if result.Status == reminder.Due {
 			report.Due++
 		}

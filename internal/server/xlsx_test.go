@@ -42,7 +42,7 @@ func TestXLSXDownloadReadsBackTypedServiceHistory(t *testing.T) {
 		{ID: uuid.New(), VehicleID: outback.ID, ServiceTypeID: tires.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC), Vendor: "Driveway", CreatedAt: now, UpdatedAt: now},
 		{ID: uuid.New(), VehicleID: tacoma.ID, ServiceTypeID: tires.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC), OdometerMiles: &later, CostCents: &tireCost, Vendor: "Tire Barn", CreatedAt: now, UpdatedAt: now},
 	} {
-		if _, err = f.store.CreateRecord(t.Context(), record, nil); err != nil {
+		if _, err = f.store.CreateRecord(t.Context(), record, nil, f.s.today()); err != nil {
 			t.Fatal(err)
 		}
 	}

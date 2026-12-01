@@ -33,12 +33,13 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 		s.fail(response, err)
 		return
 	}
-	reminders, err := s.store.ListReminders(request.Context(), &vehicle.ID, false)
+	today := s.today()
+	reminders, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, false, today)
 	if err != nil {
 		s.fail(response, err)
 		return
 	}
-	if data.Reminders, err = s.evaluateReminders(request.Context(), reminders); err != nil {
+	if data.Reminders, err = s.evaluateReminders(request.Context(), reminders, today); err != nil {
 		s.fail(response, err)
 		return
 	}
@@ -64,7 +65,6 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 	// The spend card is outside the records section, so filter requests skip it.
-	today := s.today()
 	data.SpendYear = today.Year()
 	data.Spend, err = s.store.VehicleSpend(request.Context(), vehicle.ID, today)
 	if err != nil {

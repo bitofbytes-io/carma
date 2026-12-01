@@ -60,7 +60,7 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		if r.ID == percent.ID {
 			attachments = receipts
 		}
-		if _, err := postgres.CreateRecord(ctx, r, attachments); err != nil {
+		if _, err := postgres.CreateRecord(ctx, r, attachments, testToday); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -129,7 +129,7 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		failed := record("00000000-0000-0000-0000-000000000005", car, oil, date(6, 1), nil, nil, "Rolled back", "")
 		duplicate := receipts[0]
 		duplicate.ID, duplicate.RecordID = uuid.New(), failed.ID
-		if _, err := postgres.CreateRecord(ctx, failed, []model.Attachment{duplicate}); err == nil {
+		if _, err := postgres.CreateRecord(ctx, failed, []model.Attachment{duplicate}, testToday); err == nil {
 			t.Fatal("duplicate storage key was accepted")
 		}
 		if _, _, err := postgres.GetRecord(ctx, failed.ID); !errors.Is(err, repository.ErrNotFound) {
@@ -159,7 +159,7 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		moved := plain
 		moved.VehicleID = truck.ID
 		moved.Notes = "updated"
-		if _, err := postgres.UpdateRecord(ctx, moved); err != nil {
+		if _, err := postgres.UpdateRecord(ctx, moved, testToday); err != nil {
 			t.Fatal(err)
 		}
 		stored, _, err := postgres.GetRecord(ctx, plain.ID)
@@ -168,7 +168,7 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		}
 		missing := plain
 		missing.ID = uuid.New()
-		if _, err = postgres.UpdateRecord(ctx, missing); !errors.Is(err, repository.ErrNotFound) {
+		if _, err = postgres.UpdateRecord(ctx, missing, testToday); !errors.Is(err, repository.ErrNotFound) {
 			t.Fatalf("missing record update error=%v", err)
 		}
 	})
@@ -180,7 +180,7 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("delete record returns attachment keys", func(t *testing.T) {
-		keys, err := postgres.DeleteRecord(ctx, percent.ID)
+		keys, err := postgres.DeleteRecord(ctx, percent.ID, testToday)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -193,10 +193,10 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		if _, _, err = postgres.GetAttachment(ctx, receipts[0].ID); !errors.Is(err, repository.ErrNotFound) {
 			t.Fatalf("attachment survived record delete: %v", err)
 		}
-		if keys, err = postgres.DeleteRecord(ctx, percent.ID); !errors.Is(err, repository.ErrNotFound) || keys != nil {
+		if keys, err = postgres.DeleteRecord(ctx, percent.ID, testToday); !errors.Is(err, repository.ErrNotFound) || keys != nil {
 			t.Fatalf("missing record keys=%v err=%v", keys, err)
 		}
-		if keys, err = postgres.DeleteRecord(ctx, plain.ID); err != nil || len(keys) != 0 {
+		if keys, err = postgres.DeleteRecord(ctx, plain.ID, testToday); err != nil || len(keys) != 0 {
 			t.Fatalf("record without receipts keys=%v err=%v", keys, err)
 		}
 	})

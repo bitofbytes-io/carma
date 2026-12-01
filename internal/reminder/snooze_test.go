@@ -172,6 +172,33 @@ func TestEvaluateSnoozeDefersDueAndDueSoon(t *testing.T) {
 	}
 }
 
+func TestServiceDatedAfterSnoozeEndsItOnlyOnceItsDateArrives(t *testing.T) {
+	today := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
+	snoozedOn, until := today.AddDate(0, 0, -1), today.AddDate(0, 1, 0)
+	// An eight-month-old service makes the six-month reminder overdue.
+	stale := &model.Record{OccurredOn: today.AddDate(0, -8, 0)}
+	for _, tc := range []struct {
+		name      string
+		baseline  *model.Record
+		snoozedOn *time.Time
+		want      Status
+	}{
+		{name: "service before the snooze", baseline: stale, snoozedOn: &snoozedOn, want: Snoozed},
+		{name: "service on the snooze date", baseline: &model.Record{OccurredOn: snoozedOn}, snoozedOn: &snoozedOn, want: Snoozed},
+		{name: "service today, after the snooze", baseline: &model.Record{OccurredOn: today}, snoozedOn: &snoozedOn, want: OK},
+		{name: "service dated after today", baseline: &model.Record{OccurredOn: today.AddDate(0, 0, 1)}, snoozedOn: &snoozedOn, want: Snoozed},
+		{name: "snooze date unknown", baseline: &model.Record{OccurredOn: today}, want: Snoozed},
+		{name: "no service", snoozedOn: &snoozedOn, want: Snoozed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := model.Reminder{Enabled: true, IntervalMonths: ip(6), CreatedAt: today.AddDate(0, -8, 0), SnoozedUntilOn: &until, SnoozedOn: tc.snoozedOn, Baseline: tc.baseline}
+			if got := Evaluate(r, today); got.Status != tc.want {
+				t.Fatalf("status = %s, want %s", got.Status, tc.want)
+			}
+		})
+	}
+}
+
 func TestSnoozeUsesCalendarDate(t *testing.T) {
 	newYork, err := time.LoadLocation("America/New_York")
 	if err != nil {

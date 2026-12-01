@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/bitofbytes-io/carma/internal/middleware"
 	"github.com/bitofbytes-io/carma/internal/model"
@@ -33,7 +34,7 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 	}
 	miles, err := model.ParseOdometerMiles(form.Value)
 	if err != nil {
-		if form.Vehicle, err = s.store.GetVehicle(request.Context(), id); err != nil {
+		if form.Vehicle, err = s.store.GetVehicle(request.Context(), id, s.today()); err != nil {
 			s.notFound(response, err)
 			return
 		}
@@ -41,10 +42,12 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 		s.odometerFormError(response, request, form, http.StatusBadRequest)
 		return
 	}
+	// The reading, the refreshed card, and the forecast share one household date.
+	today := s.today()
 	vehicle, err := s.store.AddOdometerReading(request.Context(), model.OdometerReading{
 		ID:            uuid.New(),
 		VehicleID:     id,
-		ReadOn:        s.today(),
+		ReadOn:        today,
 		OdometerMiles: miles,
 		CreatedBy:     middleware.User(request).ID,
 		CreatedAt:     s.now(),
@@ -69,12 +72,12 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 		return
 	}
 	var data pageData
-	if data.OdometerForm.Vehicle, err = s.dashboardVehicle(request.Context(), vehicle); err != nil {
+	if data.OdometerForm.Vehicle, err = s.dashboardVehicle(request.Context(), vehicle, today); err != nil {
 		s.fail(response, err)
 		return
 	}
 	data.OdometerForm.Return = "dashboard"
-	if err = s.loadAttention(request.Context(), &data); err != nil {
+	if err = s.loadAttention(request.Context(), &data, today); err != nil {
 		s.fail(response, err)
 		return
 	}
@@ -89,7 +92,7 @@ func (s *Server) odometerFormError(response http.ResponseWriter, request *http.R
 			s.renderNamed(response, "vehicle", "odometer-form", form)
 			return
 		}
-		vehicle, err := s.dashboardVehicle(request.Context(), form.Vehicle)
+		vehicle, err := s.dashboardVehicle(request.Context(), form.Vehicle, s.today())
 		if err != nil {
 			s.fail(response, err)
 			return
@@ -108,9 +111,9 @@ func (s *Server) odometerFormError(response http.ResponseWriter, request *http.R
 }
 
 // dashboardVehicle reloads vehicle as the dashboard lists it, with its last
-// record, falling back to vehicle when it is not listed there.
-func (s *Server) dashboardVehicle(ctx context.Context, vehicle model.Vehicle) (model.Vehicle, error) {
-	vehicles, err := s.store.ListVehicles(ctx, false)
+// record through today, falling back to vehicle when it is not listed there.
+func (s *Server) dashboardVehicle(ctx context.Context, vehicle model.Vehicle, today time.Time) (model.Vehicle, error) {
+	vehicles, err := s.store.ListVehicles(ctx, false, today)
 	if err != nil {
 		return vehicle, err
 	}

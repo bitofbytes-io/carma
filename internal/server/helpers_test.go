@@ -119,7 +119,7 @@ func createVehicle(t *testing.T, f fixture) model.Vehicle {
 	if w.Code != 303 {
 		t.Fatalf("create vehicle: %d %s", w.Code, w.Body.String())
 	}
-	vs, e := f.store.ListVehicles(t.Context(), false)
+	vs, e := f.store.ListVehicles(t.Context(), false, f.s.today())
 	if e != nil || len(vs) != 1 {
 		t.Fatalf("vehicles=%v err=%v", vs, e)
 	}

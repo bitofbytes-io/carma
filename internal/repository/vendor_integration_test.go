@@ -62,7 +62,7 @@ func TestListVendorsDistinctAndMostRecentFirst(t *testing.T) {
 		record(truck, tires, date(2026, 5, 1), now, "Tire Barn"),
 	}
 	for _, row := range rows {
-		if _, err := postgres.CreateRecord(ctx, row, nil); err != nil {
+		if _, err := postgres.CreateRecord(ctx, row, nil, testToday); err != nil {
 			t.Fatal(err)
 		}
 	}

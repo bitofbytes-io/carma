@@ -38,10 +38,10 @@ func (s *vehicleWriteErrorStore) CreateVehicle(ctx context.Context, vehicle mode
 	return vehicle, s.err
 }
 
-func (s *vehicleWriteErrorStore) UpdateVehicle(ctx context.Context, vehicle model.Vehicle) (model.Vehicle, string, error) {
+func (s *vehicleWriteErrorStore) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, today time.Time) (model.Vehicle, string, error) {
 	s.called = true
 	if s.persist {
-		if _, _, err := s.Store.UpdateVehicle(ctx, vehicle); err != nil {
+		if _, _, err := s.Store.UpdateVehicle(ctx, vehicle, today); err != nil {
 			return vehicle, "", err
 		}
 	}
@@ -79,7 +79,7 @@ func TestVehiclePhotoRetainedAfterPersistenceError(t *testing.T) {
 							t.Fatal(err)
 						}
 						old.PhotoKey = photo.Key
-						if _, _, err = f.store.UpdateVehicle(t.Context(), old); err != nil {
+						if _, _, err = f.store.UpdateVehicle(t.Context(), old, f.s.today()); err != nil {
 							t.Fatal(err)
 						}
 						path += "/" + old.ID.String()
@@ -115,7 +115,7 @@ func TestVehiclePhotoRetainedAfterPersistenceError(t *testing.T) {
 					if editing {
 						assertPhotoExists(t, tracker, old.PhotoKey)
 					}
-					vehicles, err := f.store.ListVehicles(t.Context(), false)
+					vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today())
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -194,13 +194,13 @@ type concurrentPhotoStore struct {
 	concurrentKey string
 }
 
-func (s *concurrentPhotoStore) UpdateVehicle(ctx context.Context, vehicle model.Vehicle) (model.Vehicle, string, error) {
+func (s *concurrentPhotoStore) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, today time.Time) (model.Vehicle, string, error) {
 	concurrent := vehicle
 	concurrent.PhotoKey = s.concurrentKey
-	if _, _, err := s.Store.UpdateVehicle(ctx, concurrent); err != nil {
+	if _, _, err := s.Store.UpdateVehicle(ctx, concurrent, today); err != nil {
 		return vehicle, "", err
 	}
-	return s.Store.UpdateVehicle(ctx, vehicle)
+	return s.Store.UpdateVehicle(ctx, vehicle, today)
 }
 
 func TestVehicleEditWithoutUploadKeepsConcurrentlyReplacedPhoto(t *testing.T) {
@@ -213,7 +213,7 @@ func TestVehicleEditWithoutUploadKeepsConcurrentlyReplacedPhoto(t *testing.T) {
 		t.Fatal(err)
 	}
 	vehicle.PhotoKey = original.Key
-	if _, _, err = f.store.UpdateVehicle(t.Context(), vehicle); err != nil {
+	if _, _, err = f.store.UpdateVehicle(t.Context(), vehicle, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
 	concurrent, err := f.s.assets.Save(t.Context(), strings.NewReader("\x89PNG\r\n\x1a\nconcurrent"), 1024)
@@ -229,7 +229,7 @@ func TestVehicleEditWithoutUploadKeepsConcurrentlyReplacedPhoto(t *testing.T) {
 	if response.Code != http.StatusSeeOther {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	persisted, err := f.store.GetVehicle(t.Context(), vehicle.ID)
+	persisted, err := f.store.GetVehicle(t.Context(), vehicle.ID, f.s.today())
 	if err != nil || persisted.PhotoKey != concurrent.Key || persisted.Nickname != "Renamed" {
 		t.Fatalf("stale edit changed photo: vehicle=%+v err=%v", persisted, err)
 	}

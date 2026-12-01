@@ -149,3 +149,21 @@
   .snooze-presets button,
   .snooze-custom button { width: 100%; }
 }
+
+.forecast-total { margin: 0; font-size: 1.3rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.forecast-vehicle + .forecast-vehicle { margin-top: 22px; }
+.forecast-vehicle-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.forecast-vehicle-head h3 { margin: 0; font-size: 1.1rem; }
+.forecast-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.forecast-row { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) auto; gap: 12px; align-items: baseline; padding: 11px 14px; border-top: 1px solid var(--line); }
+.forecast-row:first-child { border-top: 0; }
+.forecast-date, .forecast-cost { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.forecast-cost { text-align: right; }
+.forecast-note { margin: 14px 0 0; font-size: .88rem; }
+
+@media (max-width: 760px) {
+  .forecast-row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 12px; }
+  .forecast-date { grid-column: 1; grid-row: 1; color: var(--muted); font-size: .85rem; }
+  .forecast-service { grid-column: 1; grid-row: 2; font-weight: 650; }
+  .forecast-cost { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+}

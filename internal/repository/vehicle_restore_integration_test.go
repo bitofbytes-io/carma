@@ -49,7 +49,7 @@ func TestRestoreVehiclePostgresIntegration(t *testing.T) {
 	if _, err = connection.Exec(ctx, `UPDATE vehicles SET updated_at=$2 WHERE id=$1`, vehicleID, time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
-	archived, err := store.GetVehicle(ctx, vehicleID)
+	archived, err := store.GetVehicle(ctx, vehicleID, testToday)
 	if err != nil || archived.ArchivedAt == nil {
 		t.Fatalf("vehicle not archived: %+v err=%v", archived, err)
 	}
@@ -57,20 +57,20 @@ func TestRestoreVehiclePostgresIntegration(t *testing.T) {
 	if err = store.RestoreVehicle(ctx, vehicleID); err != nil {
 		t.Fatal(err)
 	}
-	restored, err := store.GetVehicle(ctx, vehicleID)
+	restored, err := store.GetVehicle(ctx, vehicleID, testToday)
 	if err != nil || restored.ArchivedAt != nil || !restored.UpdatedAt.After(archived.UpdatedAt) {
 		t.Fatalf("vehicle not restored: %+v err=%v", restored, err)
 	}
-	if garage, err := store.ListVehicles(ctx, false); err != nil || len(garage) != 1 || garage[0].ID != vehicleID {
+	if garage, err := store.ListVehicles(ctx, false, testToday); err != nil || len(garage) != 1 || garage[0].ID != vehicleID {
 		t.Fatalf("garage = %+v err=%v", garage, err)
 	}
-	if archivedList, err := store.ListVehicles(ctx, true); err != nil || len(archivedList) != 0 {
+	if archivedList, err := store.ListVehicles(ctx, true, testToday); err != nil || len(archivedList) != 0 {
 		t.Fatalf("archived = %+v err=%v", archivedList, err)
 	}
 	if records, err := store.ListRecords(ctx, model.RecordQuery{VehicleID: &vehicleID}); err != nil || len(records) != 1 {
 		t.Fatalf("records = %+v err=%v", records, err)
 	}
-	if reminders, err := store.ListReminders(ctx, &vehicleID, true); err != nil || len(reminders) != 1 {
+	if reminders, err := store.ListRemindersAsOf(ctx, &vehicleID, true, testToday); err != nil || len(reminders) != 1 {
 		t.Fatalf("reminders = %+v err=%v", reminders, err)
 	}
 
@@ -78,7 +78,7 @@ func TestRestoreVehiclePostgresIntegration(t *testing.T) {
 		if err := store.RestoreVehicle(ctx, vehicleID); err != nil {
 			t.Fatal(err)
 		}
-		again, err := store.GetVehicle(ctx, vehicleID)
+		again, err := store.GetVehicle(ctx, vehicleID, testToday)
 		if err != nil || again.ArchivedAt != nil || !again.UpdatedAt.Equal(restored.UpdatedAt) {
 			t.Fatalf("no-op restore changed vehicle: %+v err=%v", again, err)
 		}

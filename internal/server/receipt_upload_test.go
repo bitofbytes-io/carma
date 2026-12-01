@@ -26,10 +26,10 @@ type receiptWriteErrorStore struct {
 	called  bool
 }
 
-func (s *receiptWriteErrorStore) CreateRecord(ctx context.Context, record model.Record, attachments []model.Attachment) (model.Record, error) {
+func (s *receiptWriteErrorStore) CreateRecord(ctx context.Context, record model.Record, attachments []model.Attachment, today time.Time) (model.Record, error) {
 	s.called = true
 	if s.persist {
-		if _, err := s.Store.CreateRecord(ctx, record, attachments); err != nil {
+		if _, err := s.Store.CreateRecord(ctx, record, attachments, today); err != nil {
 			return record, err
 		}
 	}
@@ -78,7 +78,7 @@ func TestReceiptRetainedAfterPersistenceError(t *testing.T) {
 						fields = map[string]string{"occurred_on": "2026-07-30", "service_type_id": types[0].ID.String()}
 					} else {
 						existing := model.Record{ID: uuid.New(), VehicleID: vehicle.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 7, 30, 0, 0, 0, 0, time.UTC), CreatedAt: time.Now()}
-						if _, err = f.store.CreateRecord(t.Context(), existing, nil); err != nil {
+						if _, err = f.store.CreateRecord(t.Context(), existing, nil, f.s.today()); err != nil {
 							t.Fatal(err)
 						}
 						path = "/records/" + existing.ID.String() + "/attachments"

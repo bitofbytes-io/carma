@@ -38,9 +38,16 @@ type fakeDigestStore struct {
 	// claimOnCheck makes the week look unclaimed to the first check and
 	// claimed on reservation, as if another writer raced it.
 	claimOnCheck bool
+	// remindersAsOf, when set, loads the reminders as of the requested date.
+	remindersAsOf func(time.Time) []model.Reminder
+	listedAsOf    []time.Time
 }
 
-func (f *fakeDigestStore) ListReminders(context.Context, *uuid.UUID, bool) ([]model.Reminder, error) {
+func (f *fakeDigestStore) ListRemindersAsOf(_ context.Context, _ *uuid.UUID, _ bool, asOf time.Time) ([]model.Reminder, error) {
+	f.listedAsOf = append(f.listedAsOf, asOf)
+	if f.remindersAsOf != nil {
+		return f.remindersAsOf(asOf), nil
+	}
 	return append([]model.Reminder(nil), f.reminders...), nil
 }
 func (f *fakeDigestStore) ListMileagePoints(context.Context, []uuid.UUID, time.Time) ([]model.MileagePoint, error) {
@@ -195,6 +202,27 @@ func TestDigestSendsOncePerWeekGroupedByVehicle(t *testing.T) {
 	report, err = runner.Run(context.Background(), DigestOptions{})
 	if err != nil || !report.Sent || len(sender.messages) != 2 || !report.WeekStart.Equal(monday.AddDate(0, 0, 7)) {
 		t.Fatalf("next week: report=%+v err=%v messages=%d", report, err, len(sender.messages))
+	}
+}
+
+func TestDigestLoadsRemindersAsOfToday(t *testing.T) {
+	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
+	today := time.Date(2026, time.March, 18, 0, 0, 0, 0, time.UTC)
+	store := &fakeDigestStore{lockAvailable: true, emails: []string{"user@example.com"}}
+	store.remindersAsOf = func(asOf time.Time) []model.Reminder {
+		return []model.Reminder{futureMileageReminder(today, asOf)}
+	}
+	sender := &fakeSender{}
+	runner := newTestDigestRunner(store, sender, now)
+	report, err := runner.Run(context.Background(), DigestOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Overdue != 0 || report.DueSoon != 0 || report.Sent || len(sender.messages) != 0 {
+		t.Fatalf("future mileage made a new reminder due: report=%+v messages=%d", report, len(sender.messages))
+	}
+	if len(store.listedAsOf) != 1 || !store.listedAsOf[0].Equal(today) {
+		t.Fatalf("reminders loaded as of %v, want %v", store.listedAsOf, today)
 	}
 }
 
