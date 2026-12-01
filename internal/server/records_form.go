@@ -82,7 +82,7 @@ func (s *Server) editRecord(response http.ResponseWriter, request *http.Request)
 		s.notFound(response, err)
 		return
 	}
-	vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID)
+	vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID, s.today())
 	if err != nil {
 		s.notFound(response, err)
 		return

@@ -172,7 +172,7 @@ func (p *Postgres) GetRecord(ctx context.Context, id uuid.UUID) (model.Record, [
 	return record, attachments, rows.Err()
 }
 
-func (p *Postgres) CreateRecord(ctx context.Context, record model.Record, attachments []model.Attachment) (model.Record, error) {
+func (p *Postgres) CreateRecord(ctx context.Context, record model.Record, attachments []model.Attachment, today time.Time) (model.Record, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return record, err
@@ -200,8 +200,9 @@ func (p *Postgres) CreateRecord(ctx context.Context, record model.Record, attach
 			return record, err
 		}
 	}
-	// Logging the latest match for this service ends that reminder's deferral.
-	if _, err = tx.Exec(ctx, clearReminderSnoozeSQL, record.VehicleID, record.ServiceTypeID, record.UpdatedAt, record.ID); err != nil {
+	// Logging the latest match for this service through today ends that
+	// reminder's deferral. A service dated later ends it on that date instead.
+	if _, err = tx.Exec(ctx, clearReminderSnoozeSQL, record.VehicleID, record.ServiceTypeID, record.UpdatedAt, record.ID, dateOnly(today)); err != nil {
 		return record, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -210,7 +211,7 @@ func (p *Postgres) CreateRecord(ctx context.Context, record model.Record, attach
 	return record, nil
 }
 
-func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record) (model.Record, error) {
+func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record, today time.Time) (model.Record, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return record, err
@@ -239,7 +240,7 @@ func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record) (model
 	if _, err = tx.Exec(
 		ctx, clearReminderSnoozeOnEditSQL, vehicleID, record.ServiceTypeID,
 		record.ID, previousType, previousOccurred.UTC().Format(time.DateOnly),
-		record.UpdatedAt,
+		record.UpdatedAt, dateOnly(today),
 	); err != nil {
 		return record, err
 	}

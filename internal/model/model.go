@@ -63,10 +63,13 @@ type Reminder struct {
 	StartingOdometerPending      bool
 	Enabled                      bool
 	// SnoozedUntilOn and SnoozedUntilMiles defer the reminder until every set
-	// threshold has passed. The snooze clears when a record becomes the latest
-	// match for this reminder.
-	SnoozedUntilOn       *time.Time
-	SnoozedUntilMiles    *int64
+	// threshold has passed. The snooze clears when a record dated through the
+	// household date becomes the latest match for this reminder.
+	SnoozedUntilOn    *time.Time
+	SnoozedUntilMiles *int64
+	// SnoozedOn is the household date the snooze was set. A matching service
+	// dated after it ends the snooze once that date arrives.
+	SnoozedOn            *time.Time
 	CreatedAt, UpdatedAt time.Time
 	Baseline             *Record
 	LatestOdometer       *int64

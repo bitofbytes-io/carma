@@ -42,7 +42,7 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	vehicle, err := store.GetVehicle(ctx, vehicleID)
+	vehicle, err := store.GetVehicle(ctx, vehicleID, testToday)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,10 +67,10 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 				t.Errorf("remove reminder failure trigger: %v", err)
 			}
 		})
-		if _, _, err := store.UpdateVehicle(ctx, vehicle); err == nil {
+		if _, _, err := store.UpdateVehicle(ctx, vehicle, testToday); err == nil {
 			t.Fatal("expected reminder initialization failure")
 		}
-		persisted, err := store.GetVehicle(ctx, vehicleID)
+		persisted, err := store.GetVehicle(ctx, vehicleID, testToday)
 		if err != nil || persisted.PhotoKey != "old.jpg" || persisted.CurrentOdometer != nil || persisted.Nickname != "Original" {
 			t.Fatalf("failed transaction changed vehicle: %+v err=%v", persisted, err)
 		}
@@ -91,10 +91,10 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 				t.Errorf("remove vehicle commit failure trigger: %v", err)
 			}
 		})
-		if _, _, err := store.UpdateVehicle(ctx, vehicle); err == nil {
+		if _, _, err := store.UpdateVehicle(ctx, vehicle, testToday); err == nil {
 			t.Fatal("expected commit failure")
 		}
-		persisted, err := store.GetVehicle(ctx, vehicleID)
+		persisted, err := store.GetVehicle(ctx, vehicleID, testToday)
 		if err != nil || persisted.PhotoKey != "old.jpg" || persisted.CurrentOdometer != nil {
 			t.Fatalf("failed commit changed vehicle: %+v err=%v", persisted, err)
 		}
@@ -109,7 +109,7 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("returns persisted photo and effective odometer", func(t *testing.T) {
-		updated, replaced, err := store.UpdateVehicle(ctx, vehicle)
+		updated, replaced, err := store.UpdateVehicle(ctx, vehicle, testToday)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -138,7 +138,7 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 		withoutUpload := vehicle
 		withoutUpload.PhotoKey = ""
 		withoutUpload.Nickname = "Renamed"
-		updated, replaced, err := store.UpdateVehicle(ctx, withoutUpload)
+		updated, replaced, err := store.UpdateVehicle(ctx, withoutUpload, testToday)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -151,7 +151,7 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("resaving the current photo key replaces nothing", func(t *testing.T) {
-		updated, replaced, err := store.UpdateVehicle(ctx, vehicle)
+		updated, replaced, err := store.UpdateVehicle(ctx, vehicle, testToday)
 		if err != nil || updated.PhotoKey != "new.jpg" || replaced != "" {
 			t.Fatalf("photo=%q replaced=%q err=%v", updated.PhotoKey, replaced, err)
 		}
@@ -161,10 +161,10 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 		canceled, stop := context.WithCancel(ctx)
 		stop()
 		vehicle.PhotoKey = "canceled.jpg"
-		if _, _, err := store.UpdateVehicle(canceled, vehicle); !errors.Is(err, context.Canceled) {
+		if _, _, err := store.UpdateVehicle(canceled, vehicle, testToday); !errors.Is(err, context.Canceled) {
 			t.Fatalf("canceled update error=%v", err)
 		}
-		persisted, err := store.GetVehicle(ctx, vehicleID)
+		persisted, err := store.GetVehicle(ctx, vehicleID, testToday)
 		if err != nil || persisted.PhotoKey != "new.jpg" {
 			t.Fatalf("canceled update changed vehicle: %+v err=%v", persisted, err)
 		}
@@ -172,7 +172,7 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 
 	t.Run("missing vehicle", func(t *testing.T) {
 		vehicle.ID = uuid.New()
-		if _, _, err := store.UpdateVehicle(ctx, vehicle); !errors.Is(err, repository.ErrNotFound) {
+		if _, _, err := store.UpdateVehicle(ctx, vehicle, testToday); !errors.Is(err, repository.ErrNotFound) {
 			t.Fatalf("missing vehicle error=%v", err)
 		}
 	})
@@ -196,7 +196,7 @@ func TestCreateVehicleWithRemindersIsAtomicPostgresIntegration(t *testing.T) {
 	if _, err := store.CreateVehicle(ctx, vehicle, []model.Reminder{valid, invalid}); err == nil {
 		t.Fatal("reminder with an unknown service type was accepted")
 	}
-	if _, err := store.GetVehicle(ctx, vehicle.ID); !errors.Is(err, repository.ErrNotFound) {
+	if _, err := store.GetVehicle(ctx, vehicle.ID, testToday); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("failed reminder insert left the vehicle behind: err=%v", err)
 	}
 
@@ -204,7 +204,7 @@ func TestCreateVehicleWithRemindersIsAtomicPostgresIntegration(t *testing.T) {
 	if err != nil || created.ID != vehicle.ID {
 		t.Fatalf("created=%+v err=%v", created, err)
 	}
-	rows, err := store.ListReminders(ctx, &vehicle.ID, true)
+	rows, err := store.ListRemindersAsOf(ctx, &vehicle.ID, true, testToday)
 	if err != nil || len(rows) != 1 || rows[0].VehicleID != vehicle.ID || rows[0].StartingOdometer == nil || *rows[0].StartingOdometer != 1200 {
 		t.Fatalf("reminders=%+v err=%v", rows, err)
 	}

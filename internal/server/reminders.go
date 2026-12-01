@@ -97,7 +97,10 @@ func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Requ
 		http.Error(response, "Invalid form", http.StatusBadRequest)
 		return
 	}
-	rows, err := s.store.ListReminders(request.Context(), &vehicle.ID, true)
+	// A mileage snooze counts from today's mileage, the same reading the
+	// reminder is evaluated against, not from a record dated later.
+	today := s.today()
+	rows, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, true, today)
 	if err != nil {
 		s.fail(response, err)
 		return
@@ -113,7 +116,7 @@ func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Requ
 		http.NotFound(response, request)
 		return
 	}
-	window, err := reminder.ResolveSnooze(request.FormValue("preset"), request.FormValue("until_on"), request.FormValue("until_miles"), s.today(), current.LatestOdometer)
+	window, err := reminder.ResolveSnooze(request.FormValue("preset"), request.FormValue("until_on"), request.FormValue("until_miles"), today, current.LatestOdometer)
 	if err != nil {
 		message, ok := snoozeFormError(err)
 		if !ok {
@@ -123,7 +126,7 @@ func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Requ
 		s.writeReminders(response, request, vehicle, message, id)
 		return
 	}
-	if err = s.store.SetReminderSnooze(request.Context(), vehicle.ID, id, window.UntilOn, window.UntilMiles, s.now()); err != nil {
+	if err = s.store.SetReminderSnooze(request.Context(), vehicle.ID, id, window.UntilOn, window.UntilMiles, s.now(), today); err != nil {
 		s.notFound(response, err)
 		return
 	}
@@ -164,7 +167,7 @@ func (s *Server) deleteReminder(response http.ResponseWriter, request *http.Requ
 		http.NotFound(response, request)
 		return
 	}
-	rows, err := s.store.ListReminders(request.Context(), &vehicle.ID, true)
+	rows, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, true, s.today())
 	if err != nil {
 		s.fail(response, err)
 		return

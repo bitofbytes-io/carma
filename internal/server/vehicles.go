@@ -17,12 +17,14 @@ func (s *Server) dashboard(response http.ResponseWriter, request *http.Request) 
 		s.fail(response, err)
 		return
 	}
-	data.Vehicles, err = s.store.ListVehicles(request.Context(), false)
+	// The garage cards, attention list, and forecast share one household date.
+	today := s.today()
+	data.Vehicles, err = s.store.ListVehicles(request.Context(), false, today)
 	if err != nil {
 		s.fail(response, err)
 		return
 	}
-	if err = s.loadAttention(request.Context(), &data); err != nil {
+	if err = s.loadAttention(request.Context(), &data, today); err != nil {
 		s.fail(response, err)
 		return
 	}
@@ -35,7 +37,7 @@ func (s *Server) archivedVehicles(response http.ResponseWriter, request *http.Re
 		s.fail(response, err)
 		return
 	}
-	data.Vehicles, err = s.store.ListVehicles(request.Context(), true)
+	data.Vehicles, err = s.store.ListVehicles(request.Context(), true, s.today())
 	if err != nil {
 		s.fail(response, err)
 		return
@@ -131,7 +133,7 @@ func (s *Server) updateVehicle(response http.ResponseWriter, request *http.Reque
 	// An empty key keeps whatever photo is stored now, which may be newer than
 	// the one loaded above.
 	vehicle.PhotoKey = photoKey
-	updated, replacedKey, err := s.store.UpdateVehicle(request.Context(), vehicle)
+	updated, replacedKey, err := s.store.UpdateVehicle(request.Context(), vehicle, today)
 	if err != nil {
 		s.countUploads(uploadVehiclePhoto, metrics.ResultFailure, []string{photoKey})
 		deferPhotoCleanup(vehicle.ID, photoKey, err)
@@ -177,5 +179,5 @@ func (s *Server) getVehicle(request *http.Request) (model.Vehicle, error) {
 	if err != nil {
 		return model.Vehicle{}, repository.ErrNotFound
 	}
-	return s.store.GetVehicle(request.Context(), id)
+	return s.store.GetVehicle(request.Context(), id, s.today())
 }

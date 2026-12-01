@@ -153,7 +153,7 @@ func TestReminderEmailPostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cycleReminders, err := storeOne.ListReminders(context.Background(), &cycleVehicleID, false)
+	cycleReminders, err := storeOne.ListRemindersAsOf(context.Background(), &cycleVehicleID, false, testToday)
 	if err != nil || len(cycleReminders) != 1 || cycleReminders[0].Baseline == nil {
 		t.Fatalf("cycle reminders=%+v err=%v", cycleReminders, err)
 	}
@@ -208,7 +208,7 @@ func TestReminderEmailPostgresIntegration(t *testing.T) {
 		t.Fatalf("limited-pool lock acquired=%t err=%v", acquired, err)
 	}
 	// The lock has its own connection, so the only pool slot stays free.
-	if _, err = limitedStore.ListReminders(context.Background(), nil, false); err != nil {
+	if _, err = limitedStore.ListRemindersAsOf(context.Background(), nil, false, testToday); err != nil {
 		t.Fatalf("pool unusable while the lock is held: %v", err)
 	}
 	if _, acquired, err = limitedStore.TryReminderEmailLock(context.Background()); err != nil || acquired {
@@ -239,7 +239,7 @@ func TestReminderEmailPostgresIntegration(t *testing.T) {
 	if err = relockLimited(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = limitedStore.ListReminders(context.Background(), nil, false); err != nil {
+	if _, err = limitedStore.ListRemindersAsOf(context.Background(), nil, false, testToday); err != nil {
 		t.Fatalf("pool unusable after unlock: %v", err)
 	}
 }

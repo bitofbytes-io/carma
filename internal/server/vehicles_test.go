@@ -24,7 +24,7 @@ func TestVehicleCurrentOdometerCreateEditAndValidation(t *testing.T) {
 	if response.Code != http.StatusSeeOther {
 		t.Fatalf("create status=%d body=%s", response.Code, response.Body.String())
 	}
-	vehicles, _ := f.store.ListVehicles(t.Context(), false)
+	vehicles, _ := f.store.ListVehicles(t.Context(), false, f.s.today())
 	if len(vehicles) != 1 || vehicles[0].CurrentOdometer == nil || *vehicles[0].CurrentOdometer != 842 || vehicles[0].LatestOdometer == nil || *vehicles[0].LatestOdometer != 842 {
 		t.Fatalf("vehicle mileage not persisted: %+v", vehicles)
 	}
@@ -43,7 +43,7 @@ func TestVehicleCurrentOdometerCreateEditAndValidation(t *testing.T) {
 	if response.Code != http.StatusSeeOther {
 		t.Fatalf("edit status=%d body=%s", response.Code, response.Body.String())
 	}
-	updated, _ := f.store.GetVehicle(t.Context(), v.ID)
+	updated, _ := f.store.GetVehicle(t.Context(), v.ID, f.s.today())
 	if updated.CurrentOdometer == nil || *updated.CurrentOdometer != 910 || updated.LatestOdometer == nil || *updated.LatestOdometer != 910 {
 		t.Fatalf("updated vehicle=%+v", updated)
 	}
@@ -54,7 +54,7 @@ func TestVehicleEditShowsEffectiveRecordMileage(t *testing.T) {
 	v := createVehicle(t, f)
 	types, _ := f.store.ListServiceTypes(t.Context())
 	odometer := int64(45123)
-	_, _ = f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 7, 30, 0, 0, 0, 0, time.UTC), OdometerMiles: &odometer, CreatedAt: time.Now()}, nil)
+	_, _ = f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 7, 30, 0, 0, 0, 0, time.UTC), OdometerMiles: &odometer, CreatedAt: time.Now()}, nil, f.s.today())
 
 	response := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/edit", nil, "")
 	body := response.Body.String()
@@ -71,7 +71,7 @@ func TestVehiclePhotoIsPreservedWithoutUploadAndReplacedWithUpload(t *testing.T)
 	if response.Code != http.StatusSeeOther {
 		t.Fatalf("create status=%d body=%s", response.Code, response.Body.String())
 	}
-	vehicles, err := f.store.ListVehicles(t.Context(), false)
+	vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today())
 	if err != nil || len(vehicles) != 1 || vehicles[0].PhotoKey == "" {
 		t.Fatalf("created vehicle photo not persisted: vehicles=%+v err=%v", vehicles, err)
 	}
@@ -83,7 +83,7 @@ func TestVehiclePhotoIsPreservedWithoutUploadAndReplacedWithUpload(t *testing.T)
 	if response.Code != http.StatusSeeOther {
 		t.Fatalf("no-upload update status=%d body=%s", response.Code, response.Body.String())
 	}
-	updated, err := f.store.GetVehicle(t.Context(), vehicle.ID)
+	updated, err := f.store.GetVehicle(t.Context(), vehicle.ID, f.s.today())
 	if err != nil || updated.PhotoKey != originalKey || updated.Nickname != "Updated Outback" {
 		t.Fatalf("no-upload update did not preserve photo: vehicle=%+v err=%v", updated, err)
 	}
@@ -109,7 +109,7 @@ func TestVehiclePhotoIsPreservedWithoutUploadAndReplacedWithUpload(t *testing.T)
 	if response.Code != http.StatusSeeOther {
 		t.Fatalf("replacement update status=%d body=%s", response.Code, response.Body.String())
 	}
-	updated, err = f.store.GetVehicle(t.Context(), vehicle.ID)
+	updated, err = f.store.GetVehicle(t.Context(), vehicle.ID, f.s.today())
 	if err != nil || updated.PhotoKey == "" || updated.PhotoKey == originalKey {
 		t.Fatalf("replacement photo not persisted: vehicle=%+v err=%v", updated, err)
 	}
@@ -153,7 +153,7 @@ func TestVehiclePhotoValidationRerenderUsesPersistedPhoto(t *testing.T) {
 		if !strings.Contains(body, "Optional. Add a photo of your vehicle.") {
 			t.Fatalf("validation rerender is missing no-photo guidance: %s", body)
 		}
-		persisted, err := f.store.GetVehicle(t.Context(), vehicle.ID)
+		persisted, err := f.store.GetVehicle(t.Context(), vehicle.ID, f.s.today())
 		if err != nil || persisted.PhotoKey != "" {
 			t.Fatalf("validation changed persisted photo: vehicle=%+v err=%v", persisted, err)
 		}
@@ -176,7 +176,7 @@ func TestVehiclePhotoValidationRerenderUsesPersistedPhoto(t *testing.T) {
 		if response.Code != http.StatusSeeOther {
 			t.Fatalf("create status=%d body=%s", response.Code, response.Body.String())
 		}
-		vehicles, err := f.store.ListVehicles(t.Context(), false)
+		vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today())
 		if err != nil || len(vehicles) != 1 || vehicles[0].PhotoKey == "" {
 			t.Fatalf("created vehicle photo not persisted: vehicles=%+v err=%v", vehicles, err)
 		}
@@ -195,7 +195,7 @@ func TestVehiclePhotoValidationRerenderUsesPersistedPhoto(t *testing.T) {
 				t.Fatalf("validation rerender is missing persisted photo marker %q: %s", current, body)
 			}
 		}
-		persisted, err := f.store.GetVehicle(t.Context(), vehicle.ID)
+		persisted, err := f.store.GetVehicle(t.Context(), vehicle.ID, f.s.today())
 		if err != nil || persisted.PhotoKey != vehicle.PhotoKey {
 			t.Fatalf("validation changed persisted photo: vehicle=%+v err=%v", persisted, err)
 		}

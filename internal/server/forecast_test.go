@@ -27,7 +27,7 @@ func TestDashboardForecastProjectsDatesAndCosts(t *testing.T) {
 		cents int64
 	}{{today.AddDate(0, 0, -400), 100, 4000}, {today.AddDate(0, 0, -30), 202, 6000}} {
 		on, miles, cents := record.on, record.miles, record.cents
-		if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: on, OdometerMiles: &miles, CostCents: &cents, CreatedAt: time.Now()}, nil); err != nil {
+		if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: on, OdometerMiles: &miles, CostCents: &cents, CreatedAt: time.Now()}, nil, f.s.today()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -87,7 +87,7 @@ func TestOdometerUpdateFromDashboardRefreshesForecast(t *testing.T) {
 	// today, gives 20 mi a day. The 1,400 mi interval is due at 1,800 mi, 800 mi
 	// or 40 days away.
 	baseline := int64(400)
-	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, -30), OdometerMiles: &baseline, CreatedAt: time.Now()}, nil); err != nil {
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, -30), OdometerMiles: &baseline, CreatedAt: time.Now()}, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
 	interval := int64(1400)
@@ -123,7 +123,7 @@ func TestDashboardForecastIgnoresFutureDatedServiceRecords(t *testing.T) {
 	// The six-month service done eight months ago is overdue. The record dated
 	// eleven months ahead must not stand in as its latest service.
 	for _, on := range []time.Time{today.AddDate(0, -8, 0), today.AddDate(0, 11, 0)} {
-		if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: on, CreatedAt: time.Now()}, nil); err != nil {
+		if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: on, CreatedAt: time.Now()}, nil, f.s.today()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -149,7 +149,7 @@ func TestDashboardForecastIgnoresFutureDatedMileage(t *testing.T) {
 	}
 	today := f.s.today()
 	baseline := int64(10000)
-	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, -20), OdometerMiles: &baseline, CreatedAt: time.Now()}, nil); err != nil {
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, -20), OdometerMiles: &baseline, CreatedAt: time.Now()}, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
 	if response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"11000"}}, false); response.Code != http.StatusSeeOther {
@@ -160,7 +160,7 @@ func TestDashboardForecastIgnoresFutureDatedMileage(t *testing.T) {
 		t.Fatal(err)
 	}
 	futureMileage := int64(20000)
-	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, 60), OdometerMiles: &futureMileage, CreatedAt: time.Now()}, nil); err != nil {
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, 60), OdometerMiles: &futureMileage, CreatedAt: time.Now()}, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -176,13 +176,17 @@ func TestDashboardForecastIgnoresFutureDatedMileage(t *testing.T) {
 		}
 	}
 	t.Run("future service record", assertForecast)
-	// Saving the effective mileage from the edit form copies the record's date.
-	// The forecast can still use today's check-in from the odometer history.
-	form, contentType := formBody(t, map[string]string{"nickname": v.Nickname, "current_odometer": "20000"}, "", nil)
+	// The edit form shows the mileage as of today, so saving it unchanged does
+	// not copy the future record's mileage onto the vehicle.
+	edit := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/edit", nil, "").Body.String()
+	if !strings.Contains(edit, `value="11000"`) || strings.Contains(edit, `value="20000"`) {
+		t.Fatalf("edit form should show 11000 mi as of today: %s", edit)
+	}
+	form, contentType := formBody(t, map[string]string{"nickname": v.Nickname, "current_odometer": "11000"}, "", nil)
 	if response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String(), form, contentType); response.Code != http.StatusSeeOther {
 		t.Fatalf("vehicle edit status = %d: %s", response.Code, response.Body.String())
 	}
-	t.Run("future mileage copied to vehicle", assertForecast)
+	t.Run("edit form saved as shown", assertForecast)
 }
 
 func TestNewReminderStartsFromMileageAsOfToday(t *testing.T) {
@@ -194,7 +198,7 @@ func TestNewReminderStartsFromMileageAsOfToday(t *testing.T) {
 	}
 	today := f.s.today()
 	baseline := int64(10000)
-	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, -20), OdometerMiles: &baseline, CreatedAt: time.Now()}, nil); err != nil {
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, -20), OdometerMiles: &baseline, CreatedAt: time.Now()}, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
 	if response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"11000"}}, false); response.Code != http.StatusSeeOther {
@@ -203,7 +207,7 @@ func TestNewReminderStartsFromMileageAsOfToday(t *testing.T) {
 	// A record dated ahead of today lifts the vehicle's latest mileage, but not
 	// the mileage reached so far.
 	futureMileage := int64(20000)
-	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, 60), OdometerMiles: &futureMileage, CreatedAt: time.Now()}, nil); err != nil {
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, 60), OdometerMiles: &futureMileage, CreatedAt: time.Now()}, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -212,7 +216,7 @@ func TestNewReminderStartsFromMileageAsOfToday(t *testing.T) {
 	if response.Code != http.StatusSeeOther {
 		t.Fatalf("create reminder: %d %s", response.Code, response.Body.String())
 	}
-	rows, err := f.store.ListReminders(t.Context(), &v.ID, true)
+	rows, err := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if err != nil || len(rows) != 1 || rows[0].StartingOdometer == nil || *rows[0].StartingOdometer != 11000 {
 		t.Fatalf("want a reminder starting at 11000 mi, got %+v, err = %v", rows, err)
 	}
@@ -238,6 +242,91 @@ func TestNewReminderStartsFromMileageAsOfToday(t *testing.T) {
 }
 
 func TestNewReminderWithOnlyFutureMileageStartsAtNextCheckIn(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		checkIn url.Values
+		want    int64
+	}{
+		// The future record's 20,000 mi has not been driven yet, so a lower
+		// check-in is accepted and becomes the baseline: due at 16,000, not 25,000.
+		{name: "below the future record", checkIn: url.Values{"odometer_miles": {"11000"}}, want: 11000},
+		{name: "below the future record, confirmed", checkIn: url.Values{"odometer_miles": {"11000"}, "confirm": {"1"}}, want: 11000},
+		{name: "above the future record", checkIn: url.Values{"odometer_miles": {"21000"}}, want: 21000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t)
+			v := createVehicle(t, f)
+			types, err := f.store.ListServiceTypes(t.Context())
+			if err != nil || len(types) < 2 {
+				t.Fatalf("service types = %v, err = %v", types, err)
+			}
+			today := f.s.today()
+			// The only mileage is dated ahead of today, so none has been reached yet.
+			futureMileage := int64(20000)
+			if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[1].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, 60), OdometerMiles: &futureMileage, CreatedAt: time.Now()}, nil, today); err != nil {
+				t.Fatal(err)
+			}
+
+			values := url.Values{"service_type_id": {types[0].ID.String()}, "miles": {"5000"}, "enabled": {"true"}}
+			response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String()+"/reminders", strings.NewReader(values.Encode()), "application/x-www-form-urlencoded")
+			if response.Code != http.StatusSeeOther {
+				t.Fatalf("create reminder: %d %s", response.Code, response.Body.String())
+			}
+			rows, err := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, today)
+			if err != nil || len(rows) != 1 || rows[0].StartingOdometer != nil || !rows[0].StartingOdometerPending {
+				t.Fatalf("want a pending reminder without a starting odometer, got %+v, err = %v", rows, err)
+			}
+
+			if response := postOdometer(t, f, v.ID, tc.checkIn, false); response.Code != http.StatusSeeOther {
+				t.Fatalf("check-in status = %d: %s", response.Code, response.Body.String())
+			}
+			rows, err = f.store.ListRemindersAsOf(t.Context(), &v.ID, true, today)
+			if err != nil || len(rows) != 1 || rows[0].StartingOdometerPending || rows[0].StartingOdometer == nil || *rows[0].StartingOdometer != tc.want {
+				t.Fatalf("want the check-in to start the reminder at %d mi, got %+v, err = %v", tc.want, rows, err)
+			}
+			// The reminders page shows the target counted from that check-in.
+			page := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
+			if left := "~5,000 mi left"; !strings.Contains(page, left) || strings.Contains(page, `class="status overdue"`) {
+				t.Fatalf("reminders page should show %q and nothing overdue: %s", left, page)
+			}
+		})
+	}
+}
+
+func TestMileageSnoozeCountsFromMileageAsOfToday(t *testing.T) {
+	f := setup(t)
+	v := createVehicle(t, f)
+	types, err := f.store.ListServiceTypes(t.Context())
+	if err != nil || len(types) < 2 {
+		t.Fatalf("service types = %v, err = %v", types, err)
+	}
+	today := f.s.today()
+	if response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"11000"}}, false); response.Code != http.StatusSeeOther {
+		t.Fatalf("check-in status = %d: %s", response.Code, response.Body.String())
+	}
+	futureMileage := int64(20000)
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[1].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, 60), OdometerMiles: &futureMileage, CreatedAt: time.Now()}, nil, today); err != nil {
+		t.Fatal(err)
+	}
+	months := 1
+	rm, err := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMonths: &months, Enabled: true, CreatedAt: today.AddDate(0, -2, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snooze := url.Values{"preset": {"500mi"}}
+	response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String()+"/reminders/"+rm.ID.String()+"/snooze", strings.NewReader(snooze.Encode()), "application/x-www-form-urlencoded")
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("snooze: %d %s", response.Code, response.Body.String())
+	}
+	// 500 miles past today's 11,000, not past the future record's 20,000.
+	page := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
+	if !strings.Contains(page, "snoozed until 11,500 mi") {
+		t.Fatalf("want a snooze until 11,500 mi: %s", page)
+	}
+}
+
+func TestServiceLoggedAheadKeepsReminderSnoozedOnDashboard(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
 	types, err := f.store.ListServiceTypes(t.Context())
@@ -245,29 +334,29 @@ func TestNewReminderWithOnlyFutureMileageStartsAtNextCheckIn(t *testing.T) {
 		t.Fatalf("service types = %v, err = %v", types, err)
 	}
 	today := f.s.today()
-	// The only mileage is dated ahead of today, so none has been reached yet.
-	futureMileage := int64(20000)
-	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, 60), OdometerMiles: &futureMileage, CreatedAt: time.Now()}, nil); err != nil {
+	months := 1
+	rm, err := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMonths: &months, Enabled: true, CreatedAt: today.AddDate(0, -2, 0)})
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	values := url.Values{"service_type_id": {types[0].ID.String()}, "miles": {"5000"}, "enabled": {"true"}}
-	response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String()+"/reminders", strings.NewReader(values.Encode()), "application/x-www-form-urlencoded")
-	if response.Code != http.StatusSeeOther {
-		t.Fatalf("create reminder: %d %s", response.Code, response.Body.String())
-	}
-	rows, err := f.store.ListReminders(t.Context(), &v.ID, true)
-	if err != nil || len(rows) != 1 || rows[0].StartingOdometer != nil || !rows[0].StartingOdometerPending {
-		t.Fatalf("want a pending reminder without a starting odometer, got %+v, err = %v", rows, err)
+	snooze := url.Values{"preset": {"2w"}}
+	if response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String()+"/reminders/"+rm.ID.String()+"/snooze", strings.NewReader(snooze.Encode()), "application/x-www-form-urlencoded"); response.Code != http.StatusSeeOther {
+		t.Fatalf("snooze: %d %s", response.Code, response.Body.String())
 	}
 
-	// A check-in is valid without confirmation once it reaches the latest known
-	// mileage, which includes the future record.
-	if response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"21000"}}, false); response.Code != http.StatusSeeOther {
-		t.Fatalf("check-in status = %d: %s", response.Code, response.Body.String())
+	// Book the service for next week through the record form.
+	ahead := today.AddDate(0, 0, 7).Format(time.DateOnly)
+	body, contentType := formBody(t, map[string]string{"service_type_id": types[0].ID.String(), "occurred_on": ahead}, "", nil)
+	if response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String()+"/records", body, contentType); response.Code != http.StatusSeeOther {
+		t.Fatalf("create record: %d %s", response.Code, response.Body.String())
 	}
-	rows, err = f.store.ListReminders(t.Context(), &v.ID, true)
-	if err != nil || len(rows) != 1 || rows[0].StartingOdometerPending || rows[0].StartingOdometer == nil || *rows[0].StartingOdometer != 21000 {
-		t.Fatalf("want the check-in to start the reminder at 21000 mi, got %+v, err = %v", rows, err)
+
+	dashboard := f.do(t, http.MethodGet, "/", nil, "").Body.String()
+	if strings.Contains(dashboard, "OVERDUE") || !strings.Contains(dashboard, "Nothing needs attention right now") {
+		t.Fatalf("a service dated ahead ended the snooze today: %s", dashboard)
+	}
+	page := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
+	if !strings.Contains(page, "snoozed until Aug 14, 2026") {
+		t.Fatalf("reminder should stay snoozed: %s", page)
 	}
 }

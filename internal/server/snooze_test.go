@@ -72,25 +72,25 @@ func TestSnoozeHidesOverdueReminderUntilMatchingRecord(t *testing.T) {
 	updateReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	updateW := httptest.NewRecorder()
 	f.router.ServeHTTP(updateW, updateReq)
-	rows, err := f.store.ListReminders(t.Context(), &v.ID, true)
+	rows, err := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if err != nil || updateW.Code != http.StatusOK || len(rows) != 1 || rows[0].IntervalMonths == nil || *rows[0].IntervalMonths != 2 || rows[0].SnoozedUntilOn == nil || rows[0].SnoozedUntilOn.Format(time.DateOnly) != "2026-08-14" {
 		t.Fatalf("saving the interval cleared the snooze: code=%d rows=%+v err=%v body=%s", updateW.Code, rows, err, updateW.Body.String())
 	}
 
 	other := model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: tires.ID, CreatedBy: f.user.ID, OccurredOn: created, CreatedAt: f.s.now(), UpdatedAt: f.s.now()}
-	if _, err = f.store.CreateRecord(t.Context(), other, nil); err != nil {
+	if _, err = f.store.CreateRecord(t.Context(), other, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
-	rows, _ = f.store.ListReminders(t.Context(), &v.ID, true)
+	rows, _ = f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if len(rows) != 1 || rows[0].SnoozedUntilOn == nil {
 		t.Fatalf("unrelated record cleared the snooze: %+v", rows)
 	}
 
 	match := model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: created, CreatedAt: f.s.now().Add(time.Second), UpdatedAt: f.s.now().Add(time.Second)}
-	if _, err = f.store.CreateRecord(t.Context(), match, nil); err != nil {
+	if _, err = f.store.CreateRecord(t.Context(), match, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
-	rows, _ = f.store.ListReminders(t.Context(), &v.ID, true)
+	rows, _ = f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if len(rows) != 1 || rows[0].SnoozedUntilOn != nil || rows[0].SnoozedUntilMiles != nil {
 		t.Fatalf("matching record left the snooze in place: %+v", rows)
 	}
@@ -164,7 +164,7 @@ func TestSnoozePresetsCustomAndValidation(t *testing.T) {
 	if custom.Code != http.StatusSeeOther {
 		t.Fatalf("custom: %d %s", custom.Code, custom.Body.String())
 	}
-	rows, _ := f.store.ListReminders(t.Context(), &v.ID, true)
+	rows, _ := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if len(rows) != 1 || rows[0].SnoozedUntilOn == nil || rows[0].SnoozedUntilOn.Format(time.DateOnly) != "2026-11-13" || rows[0].SnoozedUntilMiles == nil || *rows[0].SnoozedUntilMiles != 15500 {
 		t.Fatalf("custom snooze stored %+v", rows)
 	}
@@ -177,7 +177,7 @@ func TestSnoozePresetsCustomAndValidation(t *testing.T) {
 	if cleared.Code != http.StatusOK || strings.Contains(cleared.Body.String(), "snoozed until") {
 		t.Fatalf("clear: %d %s", cleared.Code, cleared.Body.String())
 	}
-	rows, _ = f.store.ListReminders(t.Context(), &v.ID, true)
+	rows, _ = f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if len(rows) != 1 || rows[0].SnoozedUntilOn != nil || rows[0].SnoozedUntilMiles != nil {
 		t.Fatalf("clear left %+v", rows)
 	}

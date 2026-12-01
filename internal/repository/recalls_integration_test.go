@@ -113,7 +113,7 @@ func TestRecallsPostgresIntegration(t *testing.T) {
 
 	// Editing the model hides the old campaigns and makes the vehicle due again.
 	outback.Model = "Forester"
-	if _, _, err = store.UpdateVehicle(ctx, outback); err != nil {
+	if _, _, err = store.UpdateVehicle(ctx, outback, testToday); err != nil {
 		t.Fatal(err)
 	}
 	if open, err = store.ListRecalls(ctx, nil, false); err != nil || len(open) != 0 {

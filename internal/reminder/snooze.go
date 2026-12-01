@@ -115,11 +115,19 @@ func customSnooze(untilOn, untilMiles string, today time.Time, latest *int64) (S
 // that describes it ("snoozed until …"). A date passes on that calendar day.
 // A mileage passes once the latest reading reaches it; an unknown mileage has
 // not passed. With both set, the reminder stays deferred until each has passed.
+// A matching service dated after the snooze was set ends it once that date
+// arrives; saving a service dated ahead of today leaves the snooze in place
+// until then.
 func activeSnooze(r model.Reminder, today time.Time) (string, bool) {
+	if r.SnoozedOn != nil && r.Baseline != nil {
+		snoozedOn, serviced := calendarDate(*r.SnoozedOn, today), calendarDate(r.Baseline.OccurredOn, today)
+		if serviced.After(snoozedOn) && !serviced.After(today) {
+			return "", false
+		}
+	}
 	var parts []string
 	if r.SnoozedUntilOn != nil {
-		year, month, day := r.SnoozedUntilOn.Date()
-		until := time.Date(year, month, day, 0, 0, 0, 0, today.Location())
+		until := calendarDate(*r.SnoozedUntilOn, today)
 		if today.Before(until) {
 			parts = append(parts, until.Format("Jan 2, 2006"))
 		}
@@ -131,4 +139,11 @@ func activeSnooze(r model.Reminder, today time.Time) (string, bool) {
 		return "", false
 	}
 	return "snoozed until " + strings.Join(parts, " and "), true
+}
+
+// calendarDate is a stored DATE value t as midnight in today's location, so it
+// compares with today by calendar date.
+func calendarDate(t, today time.Time) time.Time {
+	year, month, day := t.Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, today.Location())
 }

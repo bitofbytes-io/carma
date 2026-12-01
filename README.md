@@ -211,11 +211,14 @@ Prometheus scrapes it over the private overlay network. The listener exports:
 - **Forecast** - a dashboard section listing each vehicle's services expected in
   the next 12 months. Mileage intervals are dated from the vehicle's driving rate
   over the last 12 months, and each service is costed at the average of that
-  vehicle's records of the same type. Both service baselines and cost averages
-  use records dated through today. The dashboard lists up to 12 services per
-  reminder and estimates the cost of every occurrence in the year. Services
-  with insufficient mileage history or no priced records are noted rather
-  than guessed. No configuration needed.
+  vehicle's records of the same type. Service baselines, mileage and cost
+  averages all use records dated through today, so a service logged ahead of
+  time counts once its date arrives. The dashboard lists up to 12 services per
+  reminder, estimates the cost of every occurrence in the year (including
+  several a day for a short mileage interval on a vehicle driven far enough),
+  and notes when a total includes services that aren't listed. Services with
+  insufficient mileage history or no priced records are noted rather than
+  guessed. No configuration needed.
 - **Export** - filtered CSV and XLSX of any records view, including warranty
   limits; the printable history shows them too.
 

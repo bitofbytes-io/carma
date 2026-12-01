@@ -118,6 +118,36 @@ func TestDashboardForecastSection(t *testing.T) {
 		}
 	})
 
+	t.Run("totals say when they include services not listed", func(t *testing.T) {
+		cost := int64(1000)
+		item := reminder.ForecastItem{Reminder: model.Reminder{ServiceTypeName: "Wash"}, On: time.Date(2026, 8, 5, 0, 0, 0, 0, time.UTC), CostCents: &cost}
+		for _, tc := range []struct {
+			name     string
+			unlisted int
+			want     []string
+		}{
+			{name: "none left out", unlisted: 0},
+			{name: "one left out", unlisted: 1, want: []string{"≈ $20.00 · includes 1 more not listed", "The totals also include 1 later repeat of frequent services that isn't listed."}},
+			{name: "several left out", unlisted: 5, want: []string{"≈ $60.00 · includes 5 more not listed", "The totals also include 5 later repeats of frequent services that aren't listed."}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				total := int64(1+tc.unlisted) * cost
+				body := render(t, reminder.Forecast{
+					Items: 1, TotalCents: total, Unlisted: tc.unlisted,
+					Vehicles: []reminder.VehicleForecast{{VehicleName: "Wagon", TotalCents: total, Unlisted: tc.unlisted, Items: []reminder.ForecastItem{item}}},
+				})
+				for _, want := range tc.want {
+					if !strings.Contains(body, want) {
+						t.Fatalf("forecast missing %q: %s", want, body)
+					}
+				}
+				if tc.unlisted == 0 && (strings.Contains(body, "not listed") || strings.Contains(body, "isn't listed")) {
+					t.Fatalf("complete list says rows were left out: %s", body)
+				}
+			})
+		}
+	})
+
 	t.Run("nothing expected", func(t *testing.T) {
 		body := render(t, reminder.Forecast{})
 		if !strings.Contains(body, "Nothing is expected in the next 12 months.") || strings.Contains(body, "forecast-total") || strings.Contains(body, "mileage history") {

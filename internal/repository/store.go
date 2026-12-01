@@ -30,24 +30,31 @@ type Store interface {
 	// DeleteExpiredSessions removes sessions whose expiry is at or before now.
 	DeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error)
 
-	ListVehicles(context.Context, bool) ([]model.Vehicle, error)
-	GetVehicle(context.Context, uuid.UUID) (model.Vehicle, error)
+	// ListVehicles and GetVehicle report each vehicle's mileage, and its last
+	// record, through the household date asOf. Records and mileage dated
+	// later are left out.
+	ListVehicles(ctx context.Context, archived bool, asOf time.Time) ([]model.Vehicle, error)
+	GetVehicle(ctx context.Context, id uuid.UUID, asOf time.Time) (model.Vehicle, error)
 	// CreateVehicle saves a new vehicle and its starter reminders in one
 	// transaction; each reminder is attached to the vehicle's ID.
 	CreateVehicle(ctx context.Context, vehicle model.Vehicle, reminders []model.Reminder) (model.Vehicle, error)
 	// UpdateVehicle saves the vehicle's fields. Its PhotoKey is a newly uploaded
 	// photo, or empty to keep the current one; when a new photo replaces an
 	// existing one, the replaced key is returned so its object can be deleted.
-	UpdateVehicle(context.Context, model.Vehicle) (updated model.Vehicle, replacedPhotoKey string, err error)
+	// today is the household date that pending reminders and the returned
+	// vehicle's mileage are read through.
+	UpdateVehicle(ctx context.Context, vehicle model.Vehicle, today time.Time) (updated model.Vehicle, replacedPhotoKey string, err error)
 	ArchiveVehicle(context.Context, uuid.UUID) error
 	// RestoreVehicle clears the archived flag; the vehicle's records and
 	// reminders were never removed. Restoring a vehicle that is not archived
 	// is a no-op.
 	RestoreVehicle(context.Context, uuid.UUID) error
 	// AddOdometerReading stores a mileage check-in and raises the vehicle's
-	// current odometer to it, returning the updated vehicle. A reading below the
-	// latest known mileage fails with ErrOdometerBelowLatest unless allowLower
-	// is set; it is then kept in the history without lowering the mileage.
+	// current odometer to it, returning the updated vehicle. ReadOn is the
+	// household date, and the mileage it is compared with is read through it.
+	// A reading below that mileage fails with ErrOdometerBelowLatest unless
+	// allowLower is set; it is then kept in the history without lowering the
+	// mileage. Pending mileage reminders start at the mileage through ReadOn.
 	AddOdometerReading(ctx context.Context, reading model.OdometerReading, allowLower bool) (model.Vehicle, error)
 	// ListMileagePoints returns the vehicles' odometer readings, service record
 	// mileages, and current mileages dated on or after since, ordered by vehicle
@@ -63,8 +70,12 @@ type Store interface {
 	ListVendors(context.Context) ([]string, error)
 	GetRecord(context.Context, uuid.UUID) (model.Record, []model.Attachment, error)
 	GetAttachment(context.Context, uuid.UUID) (model.Record, model.Attachment, error)
-	CreateRecord(context.Context, model.Record, []model.Attachment) (model.Record, error)
-	UpdateRecord(context.Context, model.Record) (model.Record, error)
+	// CreateRecord and UpdateRecord clear the matching reminder's snooze when
+	// the record becomes its latest service dated through the household date
+	// today. A record dated later leaves the snooze for Evaluate to end on
+	// that date.
+	CreateRecord(ctx context.Context, record model.Record, attachments []model.Attachment, today time.Time) (model.Record, error)
+	UpdateRecord(ctx context.Context, record model.Record, today time.Time) (model.Record, error)
 	DeleteRecord(context.Context, uuid.UUID) ([]string, error)
 	AddAttachments(context.Context, uuid.UUID, []model.Attachment) error
 	DeleteAttachment(context.Context, uuid.UUID) (string, error)
@@ -78,8 +89,8 @@ type Store interface {
 	// the dashboard forecast.
 	ServiceCostAverages(ctx context.Context, vehicleIDs []uuid.UUID, today time.Time) ([]model.ServiceCostAverage, error)
 
-	ListReminders(context.Context, *uuid.UUID, bool) ([]model.Reminder, error)
-	// ListRemindersAsOf loads service baselines and mileage through asOf.
+	// ListRemindersAsOf loads service baselines and mileage through the
+	// household date asOf.
 	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
 	// VehicleMileageAsOf returns the vehicle's mileage through asOf, ignoring
 	// later readings and records. Nil means none is known by then.
@@ -88,8 +99,9 @@ type Store interface {
 	DeleteReminder(context.Context, uuid.UUID) error
 	// SetReminderSnooze defers the reminder until untilOn, untilMiles, or both.
 	// A nil threshold clears that side. Both nil clears the snooze. The reminder
-	// must belong to vehicleID.
-	SetReminderSnooze(ctx context.Context, vehicleID, id uuid.UUID, untilOn *time.Time, untilMiles *int64, updatedAt time.Time) error
+	// must belong to vehicleID. today is the household date, stored as when
+	// the snooze was set.
+	SetReminderSnooze(ctx context.Context, vehicleID, id uuid.UUID, untilOn *time.Time, untilMiles *int64, updatedAt, today time.Time) error
 
 	// ListRecalls returns NHTSA recall campaigns for active vehicles, or for one
 	// vehicle when vehicleID is set, skipping dismissed ones unless asked.

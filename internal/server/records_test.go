@@ -41,7 +41,7 @@ func TestRecordEditUsesBrowserFormEncoding(t *testing.T) {
 	odo := int64(100)
 	cost := int64(500)
 	rec := model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), OdometerMiles: &odo, CostCents: &cost, Vendor: "Before", CreatedAt: time.Now(), UpdatedAt: time.Now()}
-	_, _ = f.store.CreateRecord(t.Context(), rec, nil)
+	_, _ = f.store.CreateRecord(t.Context(), rec, nil, f.s.today())
 	form := f.do(t, "GET", "/records/"+rec.ID.String()+"/edit", nil, "")
 	if form.Code != 200 || strings.Contains(form.Body.String(), `enctype="multipart/form-data"`) {
 		t.Fatalf("edit form must be urlencoded: %d %s", form.Code, form.Body.String())
@@ -86,7 +86,7 @@ func TestHTMXRecordPartialAndFilterAttributes(t *testing.T) {
 	types, _ := f.store.ListServiceTypes(t.Context())
 	now := time.Now()
 	for i, vendor := range []string{"Alpha Shop", "Beta Garage"} {
-		_, _ = f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[i].ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC), Vendor: vendor, CreatedAt: now.Add(time.Duration(i) * time.Second)}, nil)
+		_, _ = f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[i].ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC), Vendor: vendor, CreatedAt: now.Add(time.Duration(i) * time.Second)}, nil, f.s.today())
 	}
 	full := f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "")
 	body := full.Body.String()
@@ -138,7 +138,7 @@ func TestConfirmedDestructivePostsRedirectHTMXRequests(t *testing.T) {
 	if _, _, err := f.store.GetRecord(t.Context(), record.ID); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("record not deleted: %v", err)
 	}
-	if archived, _ := f.store.ListVehicles(t.Context(), true); len(archived) != 1 {
+	if archived, _ := f.store.ListVehicles(t.Context(), true, f.s.today()); len(archived) != 1 {
 		t.Fatalf("vehicle not archived: %+v", archived)
 	}
 }
@@ -167,7 +167,7 @@ func TestRecordFormSuggestsPreviousVendors(t *testing.T) {
 		{ID: uuid.New(), VehicleID: outback.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), Vendor: "   ", CreatedAt: now.Add(5 * time.Hour)},
 		{ID: uuid.New(), VehicleID: outback.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), Vendor: quoted, CreatedAt: now},
 	} {
-		if _, err := f.store.CreateRecord(t.Context(), row, nil); err != nil {
+		if _, err := f.store.CreateRecord(t.Context(), row, nil, f.s.today()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -247,7 +247,7 @@ func TestLogAgainPrefillsNewRecordAndLeavesSourceUnchanged(t *testing.T) {
 	if err != nil || len(beforeFiles) != 1 || beforeFiles[0].OriginalFilename != "receipt.pdf" {
 		t.Fatalf("source=%+v files=%+v err=%v", before, beforeFiles, err)
 	}
-	if current, err := f.store.GetVehicle(t.Context(), vehicle.ID); err != nil || current.CurrentOdometer == nil || *current.CurrentOdometer != 70100 {
+	if current, err := f.store.GetVehicle(t.Context(), vehicle.ID, f.s.today()); err != nil || current.CurrentOdometer == nil || *current.CurrentOdometer != 70100 {
 		t.Fatalf("vehicle current odometer=%v err=%v", current.CurrentOdometer, err)
 	}
 
@@ -359,7 +359,7 @@ func TestLogAgainPrefillsLatestKnownMileage(t *testing.T) {
 	fromRecord := func(vehicleID uuid.UUID, odometer *int64) model.Record {
 		t.Helper()
 		record := model.Record{ID: uuid.New(), VehicleID: vehicleID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 6, 12, 0, 0, 0, 0, time.UTC), OdometerMiles: odometer, Vendor: "Jiffy Lube", CreatedAt: now, UpdatedAt: now}
-		if _, err := f.store.CreateRecord(t.Context(), record, nil); err != nil {
+		if _, err := f.store.CreateRecord(t.Context(), record, nil, f.s.today()); err != nil {
 			t.Fatal(err)
 		}
 		return record
@@ -381,7 +381,7 @@ func TestLogAgainPrefillsLatestKnownMileage(t *testing.T) {
 	}
 	none := createVehicleWithOdometer(t, f, "Unknown", "")
 	source := model.Record{ID: uuid.New(), VehicleID: none.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 6, 12, 0, 0, 0, 0, time.UTC), Vendor: "Shop", CreatedAt: now, UpdatedAt: now}
-	if _, err := f.store.CreateRecord(t.Context(), source, nil); err != nil {
+	if _, err := f.store.CreateRecord(t.Context(), source, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
 	form := f.do(t, http.MethodGet, "/vehicles/"+none.ID.String()+"/records/new?from="+source.ID.String(), nil, "")
@@ -400,13 +400,13 @@ func TestLogAgainPrefillsOdometerFromLaterRecordAboveColumn(t *testing.T) {
 	laterMiles := int64(71000)
 	source := model.Record{ID: uuid.New(), VehicleID: vehicle.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 6, 12, 0, 0, 0, 0, time.UTC), OdometerMiles: &sourceMiles, Vendor: "Jiffy Lube", CreatedAt: now, UpdatedAt: now}
 	later := model.Record{ID: uuid.New(), VehicleID: vehicle.ID, ServiceTypeID: tires.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 7, 20, 0, 0, 0, 0, time.UTC), OdometerMiles: &laterMiles, Vendor: "Discount Tire", CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(time.Second)}
-	if _, err := f.store.CreateRecord(t.Context(), source, nil); err != nil {
+	if _, err := f.store.CreateRecord(t.Context(), source, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.CreateRecord(t.Context(), later, nil); err != nil {
+	if _, err := f.store.CreateRecord(t.Context(), later, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
-	current, err := f.store.GetVehicle(t.Context(), vehicle.ID)
+	current, err := f.store.GetVehicle(t.Context(), vehicle.ID, f.s.today())
 	if err != nil || current.CurrentOdometer == nil || *current.CurrentOdometer != 60000 || current.LatestOdometer == nil || *current.LatestOdometer != laterMiles {
 		t.Fatalf("vehicle current=%v latest=%v err=%v", current.CurrentOdometer, current.LatestOdometer, err)
 	}
@@ -425,7 +425,7 @@ func TestLogAgainValidationErrorKeepsReturnToSource(t *testing.T) {
 	miles := int64(62410)
 	cost := int64(8900)
 	source := model.Record{ID: uuid.New(), VehicleID: vehicle.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 6, 12, 0, 0, 0, 0, time.UTC), OdometerMiles: &miles, CostCents: &cost, Vendor: "Jiffy Lube", Notes: notes, CreatedAt: time.Now(), UpdatedAt: time.Now()}
-	if _, err := f.store.CreateRecord(t.Context(), source, nil); err != nil {
+	if _, err := f.store.CreateRecord(t.Context(), source, nil, f.s.today()); err != nil {
 		t.Fatal(err)
 	}
 	before, beforeFiles, err := f.store.GetRecord(t.Context(), source.ID)
@@ -464,7 +464,7 @@ func createVehicleWithOdometer(t *testing.T, f fixture, nickname, miles string) 
 	if response.Code != http.StatusSeeOther {
 		t.Fatalf("create vehicle: %d %s", response.Code, response.Body.String())
 	}
-	vehicles, err := f.store.ListVehicles(t.Context(), false)
+	vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today())
 	if err != nil {
 		t.Fatal(err)
 	}

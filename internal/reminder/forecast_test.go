@@ -220,9 +220,16 @@ func TestBuildForecastCapsRepeatsOfTinyIntervals(t *testing.T) {
 	if got.Items != maxForecastRepeats || !got.Vehicles[0].Items[0].Overdue {
 		t.Fatalf("forecast = %+v", got)
 	}
+	// At 10 miles a day a 1-mile interval comes up ten times a day, so the
+	// listed repeats share dates but never go backwards.
 	items := got.Vehicles[0].Items
-	if !items[1].On.After(items[0].On) {
-		t.Fatalf("repeats do not advance: %v then %v", items[0].On, items[1].On)
+	for i := 1; i < len(items); i++ {
+		if items[i].On.Before(items[i-1].On) {
+			t.Fatalf("repeat %d dated %v before %v", i, items[i].On, items[i-1].On)
+		}
+	}
+	if last := items[len(items)-1].On; last.After(forecastToday.AddDate(0, 0, 2)) {
+		t.Fatalf("12 repeats at 10 a day reach %v", last)
 	}
 }
 
@@ -246,6 +253,52 @@ func TestBuildForecastTotalsCountRepeatsBeyondTheListedOnes(t *testing.T) {
 	}
 	if want := int64(18 * 5000); got.TotalCents != want || got.Vehicles[0].TotalCents != want {
 		t.Fatalf("totals = %d and %d, want %d", got.TotalCents, got.Vehicles[0].TotalCents, want)
+	}
+	if got.Unlisted != 6 || got.Vehicles[0].Unlisted != 6 {
+		t.Fatalf("unlisted = %d and %d, want 6", got.Unlisted, got.Vehicles[0].Unlisted)
+	}
+}
+
+func TestBuildForecastCountsEveryOccurrenceIndependentlyOfTheListCap(t *testing.T) {
+	vehicle, oil := uuid.New(), uuid.New()
+	averages := []model.ServiceCostAverage{{VehicleID: vehicle, ServiceTypeID: oil, AverageCents: 1000, Records: 1}}
+	// The window runs 365 days, from Jul 31, 2026 to Jul 31, 2027.
+	for _, tc := range []struct {
+		name                 string
+		months               *int
+		miles, start, latest int64
+		milesPerDay          float64
+		createdAt            time.Time
+		wantOccurrences      int
+	}{
+		// Overdue today, then every half day: 2 a day for 365 days, plus today.
+		{name: "100 mi at 200 mi a day, overdue", miles: 100, start: 10000, latest: 10100, milesPerDay: 200, wantOccurrences: 731},
+		// 50 mi left is a quarter day, then every half day.
+		{name: "100 mi at 200 mi a day, not yet due", miles: 100, start: 10000, latest: 10050, milesPerDay: 200, wantOccurrences: 730},
+		{name: "one service a day", miles: 200, start: 10000, latest: 10200, milesPerDay: 200, wantOccurrences: 366},
+		{name: "short mileage interval beside a month interval", months: ip(1), miles: 100, start: 10000, latest: 10100, milesPerDay: 200, createdAt: forecastToday, wantOccurrences: 731},
+		// The month interval comes first: Aug 15, 2026 through Jul 15, 2027.
+		{name: "month interval sooner than the mileage", months: ip(1), miles: 10000, start: 10000, latest: 10000, milesPerDay: 200, createdAt: day(2026, 7, 15), wantOccurrences: 12},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rate := tc.milesPerDay
+			r := model.Reminder{VehicleID: vehicle, ServiceTypeID: oil, VehicleName: "Wagon", ServiceTypeName: "Oil change", Enabled: true,
+				IntervalMonths: tc.months, IntervalMiles: &tc.miles, StartingOdometer: &tc.start, LatestOdometer: &tc.latest,
+				MilesPerDay: &rate, CreatedAt: tc.createdAt}
+
+			got := BuildForecast([]Result{Evaluate(r, forecastToday)}, averages, forecastToday)
+
+			listed := min(tc.wantOccurrences, maxForecastRepeats)
+			if got.Items != listed || len(got.Vehicles) != 1 || len(got.Vehicles[0].Items) != listed {
+				t.Fatalf("listed %d items, want %d: %+v", got.Items, listed, got)
+			}
+			if want := int64(tc.wantOccurrences) * 1000; got.TotalCents != want || got.Vehicles[0].TotalCents != want {
+				t.Fatalf("totals = %d and %d, want %d (%d services)", got.TotalCents, got.Vehicles[0].TotalCents, want, tc.wantOccurrences)
+			}
+			if want := tc.wantOccurrences - listed; got.Unlisted != want || got.Vehicles[0].Unlisted != want {
+				t.Fatalf("unlisted = %d and %d, want %d", got.Unlisted, got.Vehicles[0].Unlisted, want)
+			}
+		})
 	}
 }
 

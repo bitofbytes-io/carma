@@ -86,7 +86,7 @@ func TestUploadsAreCountedByKindAndResult(t *testing.T) {
 	if w := f.do(t, http.MethodPost, "/vehicles", b, ct); w.Code != http.StatusBadRequest {
 		t.Fatalf("invalid vehicle form status=%d", w.Code)
 	}
-	vehicles, err := f.store.ListVehicles(t.Context(), false)
+	vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today())
 	if err != nil || len(vehicles) != 1 {
 		t.Fatalf("vehicles=%v err=%v", vehicles, err)
 	}
@@ -158,7 +158,7 @@ func TestUploadsCountOnceAfterEachSuccessfulDatabaseWrite(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	assertUploadCounts(t, m, "vehicle_photo", 1, 0, 0)
-	vehicles, err := f.store.ListVehicles(t.Context(), false)
+	vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today())
 	if err != nil || len(vehicles) != 1 {
 		t.Fatalf("vehicles=%v err=%v", vehicles, err)
 	}

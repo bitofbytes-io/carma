@@ -36,7 +36,7 @@ func TestAddOdometerReadingPostgresIntegration(t *testing.T) {
 		{`INSERT INTO vehicles(id,nickname,current_odometer_miles) VALUES($1,'Wagon',1000)`, []any{vehicleID}},
 		{`INSERT INTO vehicles(id,nickname) VALUES($1,'New car')`, []any{emptyVehicleID}},
 		{`INSERT INTO service_types(id,name) VALUES($1,'Test service')`, []any{serviceTypeID}},
-		{`INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,odometer_miles) VALUES($1,$2,current_date,$3,1400)`, []any{vehicleID, serviceTypeID, userID}},
+		{`INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,odometer_miles) VALUES($1,$2,'2026-10-01',$3,1400)`, []any{vehicleID, serviceTypeID, userID}},
 		{`INSERT INTO reminders(vehicle_id,service_type_id,interval_miles,starting_odometer_pending) VALUES($1,$2,5000,true)`, []any{emptyVehicleID, serviceTypeID}},
 	} {
 		if _, err = connection.Exec(ctx, statement.query, statement.args...); err != nil {

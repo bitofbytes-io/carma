@@ -64,7 +64,7 @@ func TestVehicleHistoryPrintRendersCostsShownAndHidden(t *testing.T) {
 	if w := f.do(t, "POST", "/vehicles", b, ct); w.Code != http.StatusSeeOther {
 		t.Fatalf("create vehicle: %d %s", w.Code, w.Body.String())
 	}
-	vehicles, err := f.store.ListVehicles(t.Context(), false)
+	vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today())
 	if err != nil || len(vehicles) != 1 {
 		t.Fatalf("vehicles=%v err=%v", vehicles, err)
 	}

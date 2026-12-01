@@ -3,9 +3,10 @@
   <div class="section-head"><h1>Reminders · {{.Vehicle.Nickname}}</h1><a class="secondary" href="/vehicles/{{.Vehicle.ID}}">Back to vehicle</a></div>
   {{template "reminder-list" .}}
   <p class="muted reminder-help">
-    A new reminder starts from the date you add it and the vehicle's current mileage. If mileage is unknown, mileage
-    tracking starts after the first matching service record. Snooze hides a reminder until a date or mileage. Logging
-    that service clears the snooze.
+    A new reminder starts from the date you add it and the vehicle's mileage as of today. Records dated later don't
+    count yet. If mileage is unknown, mileage tracking starts at the next mileage update or matching service record.
+    Snooze hides a reminder until a date or mileage. Logging that service clears the snooze, on the service date if it
+    is dated ahead.
   </p>
 </section>
 {{end}}

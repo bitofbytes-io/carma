@@ -1,6 +1,7 @@
 package reminder
 
 import (
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -38,6 +39,9 @@ type VehicleForecast struct {
 	TotalCents int64
 	// Unpriced counts the listed items without an estimate.
 	Unpriced int
+	// Unlisted counts the priced repeats that TotalCents includes but Items
+	// leaves out.
+	Unlisted int
 }
 
 // Forecast is what the household's reminders say is coming up in the
@@ -47,6 +51,9 @@ type Forecast struct {
 	Items      int
 	TotalCents int64
 	Unpriced   int
+	// Unlisted counts the priced repeats that TotalCents includes but no
+	// vehicle lists.
+	Unlisted int
 	// Undated counts the mileage reminders that have no date in the window and
 	// whose mileage date cannot be estimated yet because the vehicle has too
 	// little mileage history.
@@ -67,9 +74,11 @@ func (f Forecast) Priced() int { return f.Items - f.Unpriced }
 // A service already due is listed once, dated today. A later one is dated by
 // whichever of its month and mileage intervals comes first. Each service is
 // assumed to be done on its estimated date, so the next one is counted from
-// there and a short interval can appear several times. At most
-// maxForecastRepeats of a reminder's services are listed, but the cost totals
-// count all of them. Disabled and snoozed reminders are left out.
+// there and a short interval can appear several times, even several times a
+// day for a vehicle driven far enough. At most maxForecastRepeats of a
+// reminder's services are listed, but the cost totals count all of them, and
+// Unlisted says how many priced ones were left off the list. Disabled and
+// snoozed reminders are left out.
 //
 // A service's cost is the average of its vehicle's past records of the same
 // service type that have a cost.
@@ -105,10 +114,11 @@ func BuildForecast(results []Result, averages []model.ServiceCostAverage, today 
 		}
 		vehicle := &forecast.Vehicles[index]
 		if cost != nil {
-			for range occurrences {
-				vehicle.TotalCents = model.AddCents(vehicle.TotalCents, *cost)
-				forecast.TotalCents = model.AddCents(forecast.TotalCents, *cost)
-			}
+			total := timesCents(*cost, occurrences)
+			vehicle.TotalCents = model.AddCents(vehicle.TotalCents, total)
+			forecast.TotalCents = model.AddCents(forecast.TotalCents, total)
+			vehicle.Unlisted += occurrences - len(dates)
+			forecast.Unlisted += occurrences - len(dates)
 		}
 		for i, on := range dates {
 			vehicle.Items = append(vehicle.Items, ForecastItem{Reminder: result.Reminder, On: on, Overdue: overdue && i == 0, CostCents: cost})
@@ -161,6 +171,14 @@ func forecastDates(result Result, today, horizon time.Time) (dates []time.Time, 
 		return nil, 0, false
 	}
 	for !next.After(end) {
+		if len(dates) == maxForecastRepeats {
+			// Past the listed dates, a mileage interval shorter than any month
+			// repeats at a fixed step, so count the rest without walking them.
+			if step, ok := mileageStep(result.Reminder); ok {
+				occurrences += int(end.Sub(next)/step) + 1
+				break
+			}
+		}
 		occurrences++
 		if len(dates) < maxForecastRepeats {
 			dates = append(dates, localDate(next, loc))
@@ -172,6 +190,25 @@ func forecastDates(result Result, today, horizon time.Time) (dates []time.Time, 
 		next = following
 	}
 	return dates, occurrences, overdue
+}
+
+// shortestMonthDays is the fewest days a one-month interval can span.
+const shortestMonthDays = 28
+
+// mileageStep is the fixed time between services when the reminder's mileage
+// interval at the vehicle's driving rate always comes before its month
+// interval. It reports false when the mileage interval cannot date the
+// service or a month interval can come first.
+func mileageStep(r model.Reminder) (time.Duration, bool) {
+	if r.IntervalMiles == nil || r.MilesPerDay == nil || !(*r.MilesPerDay > 0) {
+		return 0, false
+	}
+	days := float64(*r.IntervalMiles) / *r.MilesPerDay
+	if days > maxProjectionDays || r.IntervalMonths != nil && days >= shortestMonthDays {
+		return 0, false
+	}
+	step := daysDuration(days)
+	return step, step > 0
 }
 
 // projectedMileageDate is the unrounded date the vehicle reaches the reminder's
@@ -197,14 +234,29 @@ func nextOccurrence(r model.Reminder, prev time.Time) (time.Time, bool) {
 	if r.IntervalMiles != nil && r.MilesPerDay != nil && *r.MilesPerDay > 0 {
 		days := float64(*r.IntervalMiles) / *r.MilesPerDay
 		if days <= maxProjectionDays {
-			// A service is at most daily, however fast the vehicle is driven.
-			byMiles := prev.Add(daysDuration(max(days, 1)))
+			// A fast-driven vehicle can reach a short interval more than once a
+			// day, and each of those services is counted.
+			byMiles := prev.Add(daysDuration(days))
 			if !found || byMiles.Before(next) {
 				next, found = byMiles, true
 			}
 		}
 	}
 	return next, found
+}
+
+// timesCents is n services at cents each, capped at the int64 range like
+// model.AddCents.
+func timesCents(cents int64, n int) int64 {
+	switch {
+	case n <= 0 || cents == 0:
+		return 0
+	case cents > 0 && cents > math.MaxInt64/int64(n):
+		return math.MaxInt64
+	case cents < 0 && cents < math.MinInt64/int64(n):
+		return math.MinInt64
+	}
+	return cents * int64(n)
 }
 
 // daysDuration converts a possibly fractional number of days to a duration.

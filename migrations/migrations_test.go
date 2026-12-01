@@ -289,6 +289,39 @@ func TestReminderSnoozeMigrationColumns(t *testing.T) {
 	}
 }
 
+func TestReminderSnoozedOnMigrationIsAdditive(t *testing.T) {
+	up, err := fs.ReadFile(FS, "013_reminder_snoozed_on.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := strings.ToLower(string(up))
+	for _, declaration := range []string{
+		"alter table reminders add column snoozed_on date",
+		"(updated_at at time zone current_setting('carma.household_timezone'))::date",
+		"where snoozed_until_on is not null or snoozed_until_miles is not null",
+	} {
+		if !strings.Contains(sql, declaration) {
+			t.Fatalf("reminder snoozed_on migration missing %q", declaration)
+		}
+	}
+	if strings.Contains(sql, "not null default") || strings.Contains(sql, "drop ") {
+		t.Fatalf("reminder snoozed_on migration should only add a nullable column: %s", sql)
+	}
+	down, err := fs.ReadFile(FS, "013_reminder_snoozed_on.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	downSQL := strings.ToLower(string(down))
+	for _, declaration := range []string{
+		"delete from schema_migrations where version = '013_reminder_snoozed_on'",
+		"drop column if exists snoozed_on",
+	} {
+		if !strings.Contains(downSQL, declaration) {
+			t.Fatalf("reminder snoozed_on down migration missing %q", declaration)
+		}
+	}
+}
+
 func TestRecordWarrantyMigrationIsAdditive(t *testing.T) {
 	up, err := fs.ReadFile(FS, "011_record_warranty.up.sql")
 	if err != nil {

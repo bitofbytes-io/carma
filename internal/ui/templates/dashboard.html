@@ -64,7 +64,7 @@
     <div class="forecast-vehicle">
       <div class="forecast-vehicle-head">
         <h3><a href="/vehicles/{{.VehicleID}}">{{.VehicleName}}</a></h3>
-        {{if .Priced}}<span class="muted">≈ {{cents .TotalCents}}</span>{{end}}
+        {{if .Priced}}<span class="muted">≈ {{cents .TotalCents}}{{if .Unlisted}} · includes {{.Unlisted}} more not listed{{end}}</span>{{end}}
       </div>
       <ul class="forecast-list">
         {{range .Items}}
@@ -85,6 +85,9 @@
 {{end}}
 {{if .Forecast.Undated}}
   <p class="muted forecast-note">{{.Forecast.Undated}} mileage {{if eq .Forecast.Undated 1}}reminder needs{{else}}reminders need{{end}} more mileage history before {{if eq .Forecast.Undated 1}}it{{else}}they{{end}} can be dated.</p>
+{{end}}
+{{if .Forecast.Unlisted}}
+  <p class="muted forecast-note">The totals also include {{.Forecast.Unlisted}} later {{if eq .Forecast.Unlisted 1}}repeat{{else}}repeats{{end}} of frequent services that {{if eq .Forecast.Unlisted 1}}isn't{{else}}aren't{{end}} listed.</p>
 {{end}}
 {{if .Forecast.Items}}<p class="muted forecast-note">Dates follow each vehicle's recent driving. Costs are the average of its past records of the same service type.</p>{{end}}
 {{end}}
