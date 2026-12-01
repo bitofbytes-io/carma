@@ -122,14 +122,16 @@ func TestBuildForecastOverdueIsDatedTodayOnce(t *testing.T) {
 	}
 }
 
-func TestBuildForecastSkipsDisabledSnoozedAndDistantReminders(t *testing.T) {
+func TestBuildForecastSkipsDisabledAndDistantReminders(t *testing.T) {
 	vehicle, oil := uuid.New(), uuid.New()
-	until := day(2026, 12, 1)
+	// A snooze past the horizon defers the service out of the window.
+	until := day(2027, 8, 1)
 	base := model.Reminder{VehicleID: vehicle, ServiceTypeID: oil, VehicleName: "Wagon", ServiceTypeName: "Oil change", Enabled: true,
 		IntervalMonths: ip(6), CreatedAt: day(2024, 1, 1)}
 	disabled, snoozed := base, base
 	disabled.Enabled = false
 	snoozed.SnoozedUntilOn = &until
+	snoozed.SnoozedOn = &forecastToday
 	// 181 miles over 181 days is 1 mile a day, so a 50,000-mile interval falls
 	// far past the horizon.
 	points := []model.MileagePoint{
@@ -143,6 +145,85 @@ func TestBuildForecastSkipsDisabledSnoozedAndDistantReminders(t *testing.T) {
 
 	// A distant reminder has a rate to project by, so it is not undated.
 	if got.Items != 0 || got.Undated != 0 {
+		t.Fatalf("forecast = %+v", got)
+	}
+}
+
+func TestBuildForecastDefersSnoozedServicesToTheSnoozeEnd(t *testing.T) {
+	vehicle, oil, wash, tires := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	// 1,810 miles over 181 days is 10 miles a day.
+	points := []model.MileagePoint{
+		{VehicleID: vehicle, On: day(2026, 1, 31), Miles: 10000},
+		{VehicleID: vehicle, On: forecastToday, Miles: 11810},
+	}
+	twoWeeks, oneMonth := day(2026, 8, 14), day(2026, 8, 31)
+	reminders := []model.Reminder{
+		// Overdue since April and snoozed for two weeks.
+		{VehicleID: vehicle, ServiceTypeID: oil, VehicleName: "Wagon", ServiceTypeName: "Oil change", Enabled: true,
+			IntervalMonths: ip(3), CreatedAt: day(2026, 1, 1), SnoozedUntilOn: &twoWeeks, SnoozedOn: &forecastToday},
+		// Overdue and snoozed for 500 miles, 50 days at 10 a day.
+		{VehicleID: vehicle, ServiceTypeID: wash, VehicleName: "Wagon", ServiceTypeName: "Wash", Enabled: true,
+			IntervalMonths: ip(6), CreatedAt: day(2025, 1, 1), LatestOdometer: i64p(11810), SnoozedUntilMiles: i64p(12310), SnoozedOn: &forecastToday},
+		// Not due until Oct 30, after its snooze has ended.
+		{VehicleID: vehicle, ServiceTypeID: tires, VehicleName: "Wagon", ServiceTypeName: "Tires", Enabled: true,
+			IntervalMonths: ip(6), CreatedAt: day(2026, 4, 30), SnoozedUntilOn: &oneMonth, SnoozedOn: &forecastToday},
+	}
+	averages := []model.ServiceCostAverage{
+		{VehicleID: vehicle, ServiceTypeID: oil, AverageCents: 10000, Records: 2},
+		{VehicleID: vehicle, ServiceTypeID: wash, AverageCents: 1500, Records: 2},
+		{VehicleID: vehicle, ServiceTypeID: tires, AverageCents: 60000, Records: 1},
+	}
+	results := EvaluateAll(reminders, points, forecastToday)
+	for _, result := range results {
+		if result.Status != Snoozed {
+			t.Fatalf("%s status = %s, want snoozed", result.Reminder.ServiceTypeName, result.Status)
+		}
+	}
+
+	got := BuildForecast(results, averages, forecastToday)
+
+	want := map[string][]time.Time{
+		"Oil change": {twoWeeks, day(2026, 11, 14), day(2027, 2, 14), day(2027, 5, 14)},
+		"Wash":       {day(2026, 9, 19), day(2027, 3, 19)},
+		"Tires":      {day(2026, 10, 30), day(2027, 4, 30)},
+	}
+	if len(got.Vehicles) != 1 || got.Items != 8 || got.Undated != 0 {
+		t.Fatalf("forecast = %+v", got)
+	}
+	gotDates := map[string][]time.Time{}
+	for _, item := range got.Vehicles[0].Items {
+		if item.Overdue {
+			t.Fatalf("snoozed item %+v is listed as overdue", item)
+		}
+		gotDates[item.Reminder.ServiceTypeName] = append(gotDates[item.Reminder.ServiceTypeName], item.On)
+	}
+	for name, dates := range want {
+		if len(gotDates[name]) != len(dates) {
+			t.Fatalf("%s dates = %v, want %v", name, gotDates[name], dates)
+		}
+		for i := range dates {
+			if !gotDates[name][i].Equal(dates[i]) {
+				t.Fatalf("%s dates = %v, want %v", name, gotDates[name], dates)
+			}
+		}
+	}
+	// Four oil changes at $100, two washes at $15 and two tire jobs at $600.
+	if wantCents := int64(4*10000 + 2*1500 + 2*60000); got.TotalCents != wantCents || got.Vehicles[0].TotalCents != wantCents {
+		t.Fatalf("total = %d, want %d", got.TotalCents, wantCents)
+	}
+}
+
+func TestBuildForecastCountsUndatableSnoozeMileageAsUndated(t *testing.T) {
+	vehicle, oil := uuid.New(), uuid.New()
+	// One reading gives no driving rate to date the snooze mileage by.
+	points := []model.MileagePoint{{VehicleID: vehicle, On: forecastToday, Miles: 11810}}
+	reminders := []model.Reminder{{VehicleID: vehicle, ServiceTypeID: oil, VehicleName: "Wagon", ServiceTypeName: "Oil change", Enabled: true,
+		IntervalMonths: ip(3), IntervalMiles: i64p(5000), StartingOdometer: i64p(1000), CreatedAt: day(2026, 1, 1),
+		LatestOdometer: i64p(11810), SnoozedUntilMiles: i64p(12310), SnoozedOn: &forecastToday}}
+
+	got := BuildForecast(EvaluateAll(reminders, points, forecastToday), nil, forecastToday)
+
+	if got.Items != 0 || got.Undated != 1 {
 		t.Fatalf("forecast = %+v", got)
 	}
 }

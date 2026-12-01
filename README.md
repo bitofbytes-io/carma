@@ -216,7 +216,9 @@ Prometheus scrapes it over the private overlay network. The listener exports:
   time counts once its date arrives. The dashboard lists up to 12 services per
   reminder, estimates the cost of every occurrence in the year (including
   several a day for a short mileage interval on a vehicle driven far enough),
-  and notes when a total includes services that aren't listed. Services with
+  and notes when a total includes services that aren't listed. A snoozed
+  reminder's next service is dated when the snooze ends, and its repeats are
+  counted from there; only a snooze past the year leaves it out. Services with
   insufficient mileage history or no priced records are noted rather than
   guessed. No configuration needed.
 - **Export** - filtered CSV and XLSX of any records view, including warranty

@@ -332,6 +332,64 @@ func TestMileageSnoozeCountsFromMileageAsOfToday(t *testing.T) {
 	}
 }
 
+func TestDashboardForecastDefersSnoozedServiceToTheSnoozeEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		snooze url.Values
+		// want is on the dashboard and absent is not.
+		want, absent []string
+	}{
+		{
+			name:   "two weeks",
+			snooze: url.Values{"preset": {"2w"}},
+			// Aug 14, then every three months; Aug 14, 2027 falls past the horizon.
+			want:   []string{"Aug 14, 2026", "Nov 14, 2026", "Feb 14, 2027", "May 14, 2027", "≈ $400.00"},
+			absent: []string{"Nothing is expected in the next 12 months."},
+		},
+		{
+			name:   "past the horizon",
+			snooze: url.Values{"preset": {"custom"}, "until_on": {"2027-08-01"}},
+			want:   []string{"Nothing is expected in the next 12 months."},
+			absent: []string{"Aug 1, 2027", "≈ $"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t)
+			v := createVehicle(t, f)
+			types, err := f.store.ListServiceTypes(t.Context())
+			if err != nil || len(types) == 0 {
+				t.Fatalf("service types = %v, err = %v", types, err)
+			}
+			today := f.s.today()
+			// The three-month service was last done four months ago for $100.
+			cents := int64(10000)
+			if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, -4, 0), CostCents: &cents, CreatedAt: time.Now()}, nil, today); err != nil {
+				t.Fatal(err)
+			}
+			months := 3
+			rm, err := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMonths: &months, Enabled: true, CreatedAt: today.AddDate(0, -4, 0)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String()+"/reminders/"+rm.ID.String()+"/snooze", strings.NewReader(tc.snooze.Encode()), "application/x-www-form-urlencoded"); response.Code != http.StatusSeeOther {
+				t.Fatalf("snooze: %d %s", response.Code, response.Body.String())
+			}
+
+			body := f.do(t, http.MethodGet, "/", nil, "").Body.String()
+			for _, want := range tc.want {
+				if !strings.Contains(body, want) {
+					t.Fatalf("dashboard missing %q: %s", want, body)
+				}
+			}
+			for _, absent := range append(tc.absent, `class="status overdue"`) {
+				if strings.Contains(body, absent) {
+					t.Fatalf("dashboard shows %q: %s", absent, body)
+				}
+			}
+		})
+	}
+}
+
 func TestServiceLoggedAheadKeepsReminderSnoozedOnDashboard(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)

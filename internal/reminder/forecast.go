@@ -56,7 +56,8 @@ type Forecast struct {
 	Unlisted int
 	// Undated counts the mileage reminders that have no date in the window and
 	// whose mileage date cannot be estimated yet because the vehicle has too
-	// little mileage history.
+	// little mileage history, and the snoozed reminders whose snooze mileage
+	// cannot be dated for the same reason.
 	Undated int
 }
 
@@ -77,8 +78,10 @@ func (f Forecast) Priced() int { return f.Items - f.Unpriced }
 // there and a short interval can appear several times, even several times a
 // day for a vehicle driven far enough. At most maxForecastRepeats of a
 // reminder's services are listed, but the cost totals count all of them, and
-// Unlisted says how many priced ones were left off the list. Disabled and
-// snoozed reminders are left out.
+// Unlisted says how many priced ones were left off the list. Disabled reminders
+// are left out. A snooze only defers a reminder: its next service is dated when
+// the snooze ends if that is later, and its repeats are counted from there, so
+// only a snooze reaching past the window leaves the reminder out.
 //
 // A service's cost is the average of its vehicle's past records of the same
 // service type that have a cost.
@@ -92,12 +95,20 @@ func BuildForecast(results []Result, averages []model.ServiceCostAverage, today 
 	var forecast Forecast
 	byVehicle := map[uuid.UUID]int{}
 	for _, result := range results {
-		if result.Status == Disabled || result.Status == Snoozed {
+		if result.Status == Disabled {
 			continue
 		}
-		dates, occurrences, overdue := forecastDates(result, today, horizon)
-		if occurrences == 0 {
-			if undated(result) {
+		var notBefore time.Time
+		snoozeDated := true
+		if result.Status == Snoozed {
+			notBefore, snoozeDated = snoozeEnd(result.Reminder, today)
+			result = Evaluate(withoutSnooze(result.Reminder), today)
+		}
+		dates, occurrences, overdue := forecastDates(result, today, horizon, notBefore)
+		if occurrences == 0 || !snoozeDated {
+			// A service the window would hold is undated while its snooze
+			// mileage cannot be dated.
+			if undated(result) || occurrences > 0 {
 				forecast.Undated++
 			}
 			continue
@@ -146,11 +157,13 @@ func BuildForecast(results []Result, averages []model.ServiceCostAverage, today 
 
 // forecastDates counts all occurrences through horizon, keeps the first
 // maxForecastRepeats dates for display, and reports whether the first is overdue.
+// The first occurrence is put off to notBefore, a date at midnight UTC that may
+// keep fractions of a day, when it would come earlier; it is then not overdue.
 //
 // The schedule is advanced on a calendar in UTC that keeps fractions of a day,
 // so a mileage interval that is not a whole number of days does not compound a
 // rounding error. Only the listed dates are rounded to whole days.
-func forecastDates(result Result, today, horizon time.Time) (dates []time.Time, occurrences int, overdue bool) {
+func forecastDates(result Result, today, horizon, notBefore time.Time) (dates []time.Time, occurrences int, overdue bool) {
 	loc := today.Location()
 	start := utcDate(today)
 	end := utcDate(horizon)
@@ -169,6 +182,9 @@ func forecastDates(result Result, today, horizon time.Time) (dates []time.Time, 
 		next = projectedMileageDate(result, start)
 	default:
 		return nil, 0, false
+	}
+	if next.Before(notBefore) {
+		next, overdue = notBefore, false
 	}
 	for !next.After(end) {
 		if len(dates) == maxForecastRepeats {
@@ -209,6 +225,40 @@ func mileageStep(r model.Reminder) (time.Duration, bool) {
 	}
 	step := daysDuration(days)
 	return step, step > 0
+}
+
+// snoozeEnd is when r's snooze passes on the reminder's own terms (see
+// activeSnooze): the later of its date and the day the vehicle is projected to
+// reach its mileage at r.MilesPerDay, at midnight UTC and keeping fractions of
+// a day like projectedMileageDate. A threshold that has already passed does not
+// hold it back. It reports false when a mileage still to be reached cannot be
+// dated for want of a reading or a driving rate.
+func snoozeEnd(r model.Reminder, today time.Time) (time.Time, bool) {
+	start := utcDate(today)
+	end := start
+	if r.SnoozedUntilOn != nil {
+		if until := utcDate(*r.SnoozedUntilOn); until.After(end) {
+			end = until
+		}
+	}
+	if r.SnoozedUntilMiles != nil && (r.LatestOdometer == nil || *r.LatestOdometer < *r.SnoozedUntilMiles) {
+		if r.LatestOdometer == nil || r.MilesPerDay == nil || !(*r.MilesPerDay > 0) {
+			return time.Time{}, false
+		}
+		// Past maxProjectionDays the date only needs to fall beyond any horizon.
+		days := min(float64(*r.SnoozedUntilMiles-*r.LatestOdometer) / *r.MilesPerDay, maxProjectionDays+1)
+		if byMiles := start.Add(daysDuration(days)); byMiles.After(end) {
+			end = byMiles
+		}
+	}
+	return end, true
+}
+
+// withoutSnooze is r with its snooze cleared, so Evaluate gives the schedule
+// the snooze defers.
+func withoutSnooze(r model.Reminder) model.Reminder {
+	r.SnoozedUntilOn, r.SnoozedUntilMiles, r.SnoozedOn = nil, nil, nil
+	return r
 }
 
 // projectedMileageDate is the unrounded date the vehicle reaches the reminder's
