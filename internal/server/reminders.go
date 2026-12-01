@@ -222,11 +222,12 @@ func (s *Server) reminderPageData(request *http.Request, vehicle model.Vehicle) 
 	if err != nil {
 		return data, err
 	}
-	rows, err := s.store.ListReminders(request.Context(), &vehicle.ID, true)
+	today := s.today()
+	rows, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, true, today)
 	if err != nil {
 		return data, err
 	}
-	data.Reminders, err = s.evaluateReminders(request.Context(), rows, s.today())
+	data.Reminders, err = s.evaluateReminders(request.Context(), rows, today)
 	return data, err
 }
 

@@ -130,7 +130,8 @@ func TestBuildForecastSkipsDisabledSnoozedAndDistantReminders(t *testing.T) {
 	disabled, snoozed := base, base
 	disabled.Enabled = false
 	snoozed.SnoozedUntilOn = &until
-	// 20 miles a day takes 5,000 miles' worth of interval past the horizon.
+	// 181 miles over 181 days is 1 mile a day, so a 50,000-mile interval falls
+	// far past the horizon.
 	points := []model.MileagePoint{
 		{VehicleID: vehicle, On: day(2026, 1, 31), Miles: 10000},
 		{VehicleID: vehicle, On: forecastToday, Miles: 10181},
@@ -245,5 +246,32 @@ func TestBuildForecastTotalsCountRepeatsBeyondTheListedOnes(t *testing.T) {
 	}
 	if want := int64(18 * 5000); got.TotalCents != want || got.Vehicles[0].TotalCents != want {
 		t.Fatalf("totals = %d and %d, want %d", got.TotalCents, got.Vehicles[0].TotalCents, want)
+	}
+}
+
+func TestBuildForecastKeepsFractionalMileageIntervals(t *testing.T) {
+	vehicle, oil := uuid.New(), uuid.New()
+	// 18,100 miles over 181 days is 100 miles a day, so 250 miles take 2.5 days.
+	points := []model.MileagePoint{
+		{VehicleID: vehicle, On: day(2026, 1, 31), Miles: 10000},
+		{VehicleID: vehicle, On: forecastToday, Miles: 28100},
+	}
+	reminders := []model.Reminder{{VehicleID: vehicle, ServiceTypeID: oil, VehicleName: "Wagon", ServiceTypeName: "Oil change", Enabled: true,
+		IntervalMiles: i64p(250), StartingOdometer: i64p(28100), LatestOdometer: i64p(28100)}}
+	averages := []model.ServiceCostAverage{{VehicleID: vehicle, ServiceTypeID: oil, AverageCents: 1000, Records: 1}}
+
+	got := BuildForecast(EvaluateAll(reminders, points, forecastToday), averages, forecastToday)
+
+	// Rounding each interval to 3 days would give 121 services; 365 days at one
+	// every 2.5 days is 146.
+	if want := int64(146 * 1000); got.TotalCents != want || got.Vehicles[0].TotalCents != want {
+		t.Fatalf("totals = %d and %d, want %d", got.TotalCents, got.Vehicles[0].TotalCents, want)
+	}
+	// Listed dates are the schedule rounded to whole days, halves up.
+	items := got.Vehicles[0].Items
+	for i, want := range []time.Time{day(2026, 8, 3), day(2026, 8, 5), day(2026, 8, 8), day(2026, 8, 10)} {
+		if !items[i].On.Equal(want) {
+			t.Fatalf("item %d = %v, want %v", i, items[i].On, want)
+		}
 	}
 }

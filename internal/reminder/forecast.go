@@ -1,7 +1,6 @@
 package reminder
 
 import (
-	"math"
 	"sort"
 	"strings"
 	"time"
@@ -137,27 +136,34 @@ func BuildForecast(results []Result, averages []model.ServiceCostAverage, today 
 
 // forecastDates counts all occurrences through horizon, keeps the first
 // maxForecastRepeats dates for display, and reports whether the first is overdue.
+//
+// The schedule is advanced on a calendar in UTC that keeps fractions of a day,
+// so a mileage interval that is not a whole number of days does not compound a
+// rounding error. Only the listed dates are rounded to whole days.
 func forecastDates(result Result, today, horizon time.Time) (dates []time.Time, occurrences int, overdue bool) {
+	loc := today.Location()
+	start := utcDate(today)
+	end := utcDate(horizon)
 	var next time.Time
 	switch {
 	case result.Status == Due:
-		next, overdue = today, true
+		next, overdue = start, true
 	case result.DueDate != nil && result.ProjectedDueDate != nil:
-		next = *result.DueDate
-		if result.ProjectedDueDate.Before(next) {
-			next = *result.ProjectedDueDate
+		next = utcDate(*result.DueDate)
+		if projected := projectedMileageDate(result, start); projected.Before(next) {
+			next = projected
 		}
 	case result.DueDate != nil:
-		next = *result.DueDate
+		next = utcDate(*result.DueDate)
 	case result.ProjectedDueDate != nil:
-		next = *result.ProjectedDueDate
+		next = projectedMileageDate(result, start)
 	default:
 		return nil, 0, false
 	}
-	for !next.After(horizon) {
+	for !next.After(end) {
 		occurrences++
 		if len(dates) < maxForecastRepeats {
-			dates = append(dates, next)
+			dates = append(dates, localDate(next, loc))
 		}
 		following, ok := nextOccurrence(result.Reminder, next)
 		if !ok || !following.After(next) {
@@ -168,9 +174,20 @@ func forecastDates(result Result, today, horizon time.Time) (dates []time.Time, 
 	return dates, occurrences, overdue
 }
 
+// projectedMileageDate is the unrounded date the vehicle reaches the reminder's
+// mileage, which Evaluate rounds to result.ProjectedDueDate. It falls back to
+// that date when the unrounded one cannot be worked out.
+func projectedMileageDate(result Result, start time.Time) time.Time {
+	if result.MilesLeft == nil || result.Reminder.MilesPerDay == nil || !(*result.Reminder.MilesPerDay > 0) {
+		return utcDate(*result.ProjectedDueDate)
+	}
+	return start.Add(daysDuration(float64(*result.MilesLeft) / *result.Reminder.MilesPerDay))
+}
+
 // nextOccurrence dates the service after the one done on prev, by the reminder's
 // month interval or by its mileage interval at the vehicle's driving rate,
-// whichever is sooner. It reports false when neither can date it.
+// whichever is sooner. A mileage interval is not rounded to whole days. It
+// reports false when neither can date it.
 func nextOccurrence(r model.Reminder, prev time.Time) (time.Time, bool) {
 	var next time.Time
 	found := false
@@ -178,15 +195,35 @@ func nextOccurrence(r model.Reminder, prev time.Time) (time.Time, bool) {
 		next, found = prev.AddDate(0, *r.IntervalMonths, 0), true
 	}
 	if r.IntervalMiles != nil && r.MilesPerDay != nil && *r.MilesPerDay > 0 {
-		days := math.Round(float64(*r.IntervalMiles) / *r.MilesPerDay)
+		days := float64(*r.IntervalMiles) / *r.MilesPerDay
 		if days <= maxProjectionDays {
-			byMiles := prev.AddDate(0, 0, max(int(days), 1))
+			// A service is at most daily, however fast the vehicle is driven.
+			byMiles := prev.Add(daysDuration(max(days, 1)))
 			if !found || byMiles.Before(next) {
 				next, found = byMiles, true
 			}
 		}
 	}
 	return next, found
+}
+
+// daysDuration converts a possibly fractional number of days to a duration.
+func daysDuration(days float64) time.Duration {
+	return time.Duration(days * float64(24*time.Hour))
+}
+
+// utcDate is the calendar date of t at midnight UTC, which has no daylight
+// saving shifts to disturb fractions of a day.
+func utcDate(t time.Time) time.Time {
+	year, month, date := t.Date()
+	return time.Date(year, month, date, 0, 0, 0, 0, time.UTC)
+}
+
+// localDate rounds t to the nearest whole day, halves rounding up, as a date at
+// midnight in loc.
+func localDate(t time.Time, loc *time.Location) time.Time {
+	year, month, date := t.Add(12 * time.Hour).Date()
+	return time.Date(year, month, date, 0, 0, 0, 0, loc)
 }
 
 // undated reports whether result is a mileage reminder waiting on mileage

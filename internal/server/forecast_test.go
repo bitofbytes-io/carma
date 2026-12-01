@@ -225,4 +225,13 @@ func TestNewReminderStartsFromMileageAsOfToday(t *testing.T) {
 	if dashboard.Code != http.StatusOK || !found || !strings.Contains(forecast, want) {
 		t.Fatalf("want forecast dated %s, status = %d: %s", want, dashboard.Code, body)
 	}
+
+	// The future record's 20,000 miles is past the new reminder's 16,000, but the
+	// reminder pages evaluate it as of today like the dashboard.
+	for _, path := range []string{"/vehicles/" + v.ID.String() + "/reminders", "/vehicles/" + v.ID.String()} {
+		page := f.do(t, http.MethodGet, path, nil, "")
+		if page.Code != http.StatusOK || strings.Contains(page.Body.String(), `class="status overdue"`) {
+			t.Fatalf("%s shows a new reminder overdue from future mileage, status = %d: %s", path, page.Code, page.Body.String())
+		}
+	}
 }
