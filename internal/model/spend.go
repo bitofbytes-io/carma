@@ -3,13 +3,9 @@ package model
 import (
 	"errors"
 	"math"
-	"math/big"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 // SpendSummary is what a vehicle's service records cost this year through
@@ -100,92 +96,4 @@ func AddCents(a, b int64) int64 {
 		}
 	}
 	return a + b
-}
-
-// spendGroup is one service type's priced records. lifetime is the uncapped
-// sum, so two types that both display as MaxInt64 still sort by the real total.
-type spendGroup struct {
-	spend    ServiceTypeSpend
-	lifetime *big.Int
-}
-
-// AggregateSpend totals priced service records through today. It is the
-// database-free form of the vehicle-page rules. The page itself still asks
-// Postgres for one row per service type, so a load does not read the history
-// into this function.
-//
-// A nil cost is left out. Zero is a real cost and is counted. Year-to-date
-// is January 1 through today in today's calendar, compared as dates. The
-// trailing year is TrailingYearStart through today, compared the same way. Each
-// record keeps its own calendar date, so it is not shifted into today's time
-// zone. Each service type's displayed total is capped with AddCents, then
-// those type totals are added. Types are ordered by the uncapped lifetime
-// sum, highest first, then by name, case-insensitively.
-func AggregateSpend(records []Record, today time.Time) SpendSummary {
-	year, _, _ := today.Date()
-	start := dateOrdinal(time.Date(year, time.January, 1, 0, 0, 0, 0, today.Location()))
-	end := dateOrdinal(today)
-	trailingStart := dateOrdinal(TrailingYearStart(today))
-	groups := make(map[uuid.UUID]*spendGroup)
-	var seen []uuid.UUID
-	var costInt big.Int
-	for i := range records {
-		record := &records[i]
-		if record.CostCents == nil {
-			continue
-		}
-		group := groups[record.ServiceTypeID]
-		if group == nil {
-			group = &spendGroup{spend: ServiceTypeSpend{Name: record.ServiceTypeName}, lifetime: big.NewInt(0)}
-			groups[record.ServiceTypeID] = group
-			seen = append(seen, record.ServiceTypeID)
-		}
-		cost := *record.CostCents
-		costInt.SetInt64(cost)
-		group.lifetime.Add(group.lifetime, &costInt)
-		group.spend.Records++
-		group.spend.LifetimeCents = AddCents(group.spend.LifetimeCents, cost)
-		if on := dateOrdinal(record.OccurredOn); on >= start && on <= end {
-			group.spend.YearToDateCents = AddCents(group.spend.YearToDateCents, cost)
-		}
-		if on := dateOrdinal(record.OccurredOn); on >= trailingStart && on <= end {
-			group.spend.TrailingYearCents = AddCents(group.spend.TrailingYearCents, cost)
-			group.spend.TrailingYearRecords++
-		}
-	}
-	if len(seen) == 0 {
-		return SpendSummary{}
-	}
-	ordered := make([]*spendGroup, 0, len(seen))
-	for _, id := range seen {
-		ordered = append(ordered, groups[id])
-	}
-	sort.SliceStable(ordered, func(i, j int) bool {
-		left, right := ordered[i], ordered[j]
-		if cmp := left.lifetime.Cmp(right.lifetime); cmp != 0 {
-			return cmp > 0
-		}
-		leftName, rightName := strings.ToLower(left.spend.Name), strings.ToLower(right.spend.Name)
-		if leftName != rightName {
-			return leftName < rightName
-		}
-		return left.spend.Name < right.spend.Name
-	})
-	summary := SpendSummary{Types: make([]ServiceTypeSpend, 0, len(ordered))}
-	for _, group := range ordered {
-		summary.Types = append(summary.Types, group.spend)
-		summary.PricedRecords += group.spend.Records
-		summary.TrailingYearRecords += group.spend.TrailingYearRecords
-		summary.YearToDateCents = AddCents(summary.YearToDateCents, group.spend.YearToDateCents)
-		summary.LifetimeCents = AddCents(summary.LifetimeCents, group.spend.LifetimeCents)
-		summary.TrailingYearCents = AddCents(summary.TrailingYearCents, group.spend.TrailingYearCents)
-	}
-	return summary
-}
-
-// dateOrdinal is the calendar date in t's own location, packed so later dates
-// compare greater. Month and day are zero-padded in the decimal form.
-func dateOrdinal(t time.Time) int64 {
-	year, month, day := t.Date()
-	return int64(year)*10000 + int64(month)*100 + int64(day)
 }

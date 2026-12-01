@@ -4,8 +4,6 @@ import (
 	"math"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 func day(year int, month time.Month, date int) time.Time {
@@ -208,16 +206,9 @@ func TestTrailingYearStartClampsLeapDay(t *testing.T) {
 
 func TestComputeCostPerMileOnLeapDay(t *testing.T) {
 	today := day(2028, time.February, 29)
-	oil := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
-	spend := AggregateSpend([]Record{
-		{ServiceTypeID: oil, ServiceTypeName: "Oil", OccurredOn: day(2027, time.February, 28), CostCents: cents(0)},
-		{ServiceTypeID: oil, ServiceTypeName: "Oil", OccurredOn: day(2027, time.February, 27), CostCents: cents(700)},
-		{ServiceTypeID: oil, ServiceTypeName: "Oil", OccurredOn: day(2028, time.February, 1), CostCents: cents(2500)},
-	}, today)
-	// February 28, 2027 is inside the window and February 27 is not.
-	if spend.TrailingYearCents != 2500 || spend.TrailingYearRecords != 2 {
-		t.Fatalf("spend=%+v", spend)
-	}
+	// Priced records dated Feb 28, 2027 ($0) and Feb 1, 2028 ($25) are in the
+	// trailing year, and Feb 27, 2027 ($7) is not.
+	spend := SpendSummary{LifetimeCents: 3200, TrailingYearCents: 2500, TrailingYearRecords: 2, PricedRecords: 3}
 	// February 28 supplies the only starting reading.
 	got := ComputeCostPerMile(spend, []MileagePoint{
 		{On: day(2027, time.February, 28), Miles: 30000},
@@ -228,21 +219,11 @@ func TestComputeCostPerMileOnLeapDay(t *testing.T) {
 	}
 }
 
-func TestComputeCostPerMileMatchesAggregateSpend(t *testing.T) {
+func TestComputeCostPerMileUsesSpendTotals(t *testing.T) {
 	today := day(2026, time.July, 31)
-	oil := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
-	spend := AggregateSpend([]Record{
-		{ServiceTypeID: oil, ServiceTypeName: "Oil", OccurredOn: day(2024, time.May, 1), CostCents: cents(10000)},
-		{ServiceTypeID: oil, ServiceTypeName: "Oil", OccurredOn: day(2025, time.July, 31), CostCents: cents(2000)},
-		{ServiceTypeID: oil, ServiceTypeName: "Oil", OccurredOn: day(2025, time.July, 30), CostCents: cents(400)},
-		{ServiceTypeID: oil, ServiceTypeName: "Oil", OccurredOn: day(2026, time.March, 1), CostCents: cents(3000)},
-		{ServiceTypeID: oil, ServiceTypeName: "Oil", OccurredOn: day(2026, time.August, 1), CostCents: cents(80)},
-	}, today)
-	// The trailing year is Jul 31, 2025 through today: Jul 30, 2025 and the
-	// future-dated Aug 1 record are outside it.
-	if spend.TrailingYearCents != 5000 || spend.LifetimeCents != 15480 {
-		t.Fatalf("spend=%+v", spend)
-	}
+	// The trailing year is Jul 31, 2025 through today: a Jul 30, 2025 record
+	// and a future-dated Aug 1 record are outside it.
+	spend := SpendSummary{LifetimeCents: 15480, TrailingYearCents: 5000, TrailingYearRecords: 2, PricedRecords: 5}
 	got := ComputeCostPerMile(spend, []MileagePoint{
 		{On: day(2024, time.May, 1), Miles: 20000},
 		{On: day(2026, time.June, 1), Miles: 45000},

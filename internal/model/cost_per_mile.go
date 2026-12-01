@@ -67,3 +67,10 @@ func costPerMile(spendCents int64, pricedRecords int, points []MileagePoint) *Co
 	}
 	return &CostPerMile{SpendCents: spendCents, Miles: last.Miles - first.Miles}
 }
+
+// dateOrdinal is the calendar date in t's own location, packed so later dates
+// compare greater. Month and day are zero-padded in the decimal form.
+func dateOrdinal(t time.Time) int64 {
+	year, month, day := t.Date()
+	return int64(year)*10000 + int64(month)*100 + int64(day)
+}
