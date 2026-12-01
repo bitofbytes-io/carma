@@ -152,17 +152,17 @@ func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, tod
 	// replacement is never overwritten or reported as the wrong old key.
 	// Mileage saved here corrects the vehicle's point rather than adding a
 	// reading, so the old point is replaced; check-ins keep history instead.
-	// An unchanged mileage keeps its date. The edit form shows the effective
-	// mileage through today ($14), so resubmitting a higher one from a service
-	// record takes that record's date; any other new mileage is dated $12.
-	// Records dated after today are left out of both.
+	// Matching the stored mileage keeps its date if the point is eligible
+	// through today ($14). Otherwise, matching the highest eligible service
+	// mileage takes the latest date for that mileage. A new point uses $12.
 	var previousPhotoKey string
 	err = tx.QueryRow(
 		ctx, `UPDATE vehicles v SET nickname=$2,year=$3,make=$4,model=$5,trim=$13,vin=$6,license_plate=$7,
 			photo_key=COALESCE(NULLIF($8,''),v.photo_key),notes=$9,current_odometer_miles=$10,updated_at=$11,
 			current_odometer_on=CASE
 				WHEN $10::bigint IS NULL THEN NULL
-				WHEN $10::bigint IS NOT DISTINCT FROM previous.current_odometer_miles THEN v.current_odometer_on
+				WHEN $10::bigint IS NOT DISTINCT FROM previous.current_odometer_miles
+					AND (v.current_odometer_on IS NULL OR v.current_odometer_on <= $14::date) THEN v.current_odometer_on
 				WHEN $10::bigint=previous.record_odometer_miles THEN
 					(SELECT max(occurred_on) FROM records WHERE vehicle_id=$1 AND odometer_miles=$10::bigint AND occurred_on <= $14::date)
 				ELSE $12::date

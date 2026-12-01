@@ -61,6 +61,7 @@ func TestPendingReminderStartsFromMileageAsOfToday(t *testing.T) {
 		{name: "past and future records", records: []dated{{past, 9000}, {future, 20000}}, miles: 11000, wantStart: 11000},
 		{name: "vehicle mileage dated ahead", vehicle: &dated{future, 20000}, miles: 11000, wantStart: 11000},
 		{name: "vehicle edit with a future record", records: []dated{{future, 20000}}, viaEdit: true, miles: 11000, wantStart: 11000},
+		{name: "vehicle edit matches the future-dated mileage", vehicle: &dated{future, 20000}, viaEdit: true, miles: 20000, wantStart: 20000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			vehicleID := uuid.New()
@@ -99,6 +100,9 @@ func TestPendingReminderStartsFromMileageAsOfToday(t *testing.T) {
 					t.Fatalf("rejected check-in started the reminder: pending=%t start=%v", row.StartingOdometerPending, int64Value(row.StartingOdometer))
 				}
 				return
+			}
+			if row.LatestOdometer == nil || *row.LatestOdometer != tc.wantStart {
+				t.Fatalf("mileage as of today = %v, want %d", int64Value(row.LatestOdometer), tc.wantStart)
 			}
 			if row.StartingOdometerPending || row.StartingOdometer == nil || *row.StartingOdometer != tc.wantStart {
 				t.Fatalf("reminder start = %v pending = %t, want %d", int64Value(row.StartingOdometer), row.StartingOdometerPending, tc.wantStart)

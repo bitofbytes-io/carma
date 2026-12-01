@@ -14,7 +14,13 @@ import (
 func TestDashboardForecastProjectsDatesAndCosts(t *testing.T) {
 	f := setup(t)
 	v := createVehicleWithOdometer(t, f, "Ranger", "1102")
-	types, _ := f.store.ListServiceTypes(t.Context())
+	types, err := f.store.ListServiceTypes(t.Context())
+	if err != nil {
+		t.Fatalf("list service types: %v", err)
+	}
+	if len(types) < 2 {
+		t.Fatalf("got %d service types, want at least 2", len(types))
+	}
 	oil, other := types[0], types[1]
 	today := f.s.today()
 
