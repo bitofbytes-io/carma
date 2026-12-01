@@ -81,6 +81,9 @@ type Store interface {
 	ListReminders(context.Context, *uuid.UUID, bool) ([]model.Reminder, error)
 	// ListRemindersAsOf loads service baselines and mileage through asOf.
 	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
+	// VehicleMileageAsOf returns the vehicle's mileage through asOf, ignoring
+	// later readings and records. Nil means none is known by then.
+	VehicleMileageAsOf(ctx context.Context, vehicleID uuid.UUID, asOf time.Time) (*int64, error)
 	UpsertReminder(context.Context, model.Reminder) (model.Reminder, error)
 	DeleteReminder(context.Context, uuid.UUID) error
 	// SetReminderSnooze defers the reminder until untilOn, untilMiles, or both.

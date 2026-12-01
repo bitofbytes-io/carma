@@ -81,11 +81,8 @@ func TestBuildForecastWithoutHistory(t *testing.T) {
 
 	got := BuildForecast(EvaluateAll(reminders, nil, forecastToday), nil, forecastToday)
 
-	if got.Items != 0 || len(got.Vehicles) != 0 || got.TotalCents != 0 || got.Undated != 2 || got.Empty() {
+	if got.Items != 0 || len(got.Vehicles) != 0 || got.TotalCents != 0 || got.Undated != 2 {
 		t.Fatalf("forecast = %+v", got)
-	}
-	if !(Forecast{}).Empty() {
-		t.Fatal("zero forecast is not empty")
 	}
 }
 
@@ -144,7 +141,7 @@ func TestBuildForecastSkipsDisabledSnoozedAndDistantReminders(t *testing.T) {
 	got := BuildForecast(EvaluateAll([]model.Reminder{disabled, snoozed, distant}, points, forecastToday), nil, forecastToday)
 
 	// A distant reminder has a rate to project by, so it is not undated.
-	if got.Items != 0 || got.Undated != 0 || !got.Empty() {
+	if got.Items != 0 || got.Undated != 0 {
 		t.Fatalf("forecast = %+v", got)
 	}
 }
@@ -203,7 +200,7 @@ func TestBuildForecastCountsFarMonthIntervalWithUnknownMileageAsUndated(t *testi
 
 	got := BuildForecast(EvaluateAll(reminders, points, forecastToday), nil, forecastToday)
 
-	if got.Items != 0 || got.Undated != 1 || got.Empty() {
+	if got.Items != 0 || got.Undated != 1 {
 		t.Fatalf("forecast = %+v", got)
 	}
 }

@@ -61,9 +61,6 @@ func (v VehicleForecast) Priced() int { return len(v.Items) - v.Unpriced }
 // Priced is how many items have a cost estimate.
 func (f Forecast) Priced() int { return f.Items - f.Unpriced }
 
-// Empty reports whether there is nothing to show.
-func (f Forecast) Empty() bool { return f.Items == 0 && f.Undated == 0 }
-
 // BuildForecast lists the services the results expect within ForecastMonths of
 // today, with their estimated dates and costs. Results come from EvaluateAll,
 // so mileage intervals are dated by the vehicle's projected driving rate.

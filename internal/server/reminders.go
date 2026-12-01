@@ -50,13 +50,20 @@ func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Requ
 		return
 	}
 	now := s.now()
+	// Count from today's mileage. A record dated later must not move the
+	// starting point ahead of the household's current date.
+	startingOdometer, err := s.store.VehicleMileageAsOf(request.Context(), vehicle.ID, s.today())
+	if err != nil {
+		s.fail(response, err)
+		return
+	}
 	savedReminder := model.Reminder{
 		ID:               uuid.New(),
 		VehicleID:        vehicle.ID,
 		ServiceTypeID:    serviceTypeID,
 		IntervalMonths:   months,
 		IntervalMiles:    miles,
-		StartingOdometer: vehicle.LatestOdometer,
+		StartingOdometer: startingOdometer,
 		Enabled:          request.FormValue("enabled") == "true",
 		CreatedAt:        now,
 		UpdatedAt:        now,

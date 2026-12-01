@@ -2,10 +2,13 @@ package repository
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 const initializeReminderOdometerSQL = `UPDATE reminders SET starting_odometer_miles=GREATEST($2::bigint,(SELECT max(odometer_miles) FROM records WHERE vehicle_id=$1)),
@@ -58,6 +61,33 @@ const clearReminderSnoozeOnEditSQL = `UPDATE reminders SET snoozed_until_on=NULL
 			ORDER BY c.occurred_on DESC,c.created_at DESC,c.id DESC
 			LIMIT 1) IS DISTINCT FROM $3)`
 
+// mileageAsOfExpr is a vehicle's effective mileage through the date @asof, or
+// all of it when that is null. Readings and records after @asof are ignored,
+// and so is a vehicle mileage dated after it. It reads the vehicles row aliased v.
+const mileageAsOfExpr = `GREATEST(
+				CASE WHEN @asof::date IS NOT NULL AND v.current_odometer_on > @asof::date THEN
+					(SELECT max(o.odometer_miles) FROM odometer_readings o WHERE o.vehicle_id=v.id AND o.read_on <= @asof::date)
+				ELSE v.current_odometer_miles END,
+				(SELECT max(x.odometer_miles) FROM records x WHERE x.vehicle_id=v.id AND (@asof::date IS NULL OR x.occurred_on <= @asof::date))
+			)`
+
+// mileageAsOfSQL fills the date placeholder of mileageAsOfExpr with a query
+// parameter such as "$3".
+func mileageAsOfSQL(param string) string {
+	return strings.ReplaceAll(mileageAsOfExpr, "@asof", param)
+}
+
+// VehicleMileageAsOf returns the vehicle's mileage through asOf, or nil when
+// none is known by then.
+func (p *Postgres) VehicleMileageAsOf(ctx context.Context, vehicleID uuid.UUID, asOf time.Time) (*int64, error) {
+	var miles *int64
+	err := p.pool.QueryRow(ctx, `SELECT `+mileageAsOfSQL("$2")+` FROM vehicles v WHERE v.id=$1`, vehicleID, dateOnly(asOf)).Scan(&miles)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = ErrNotFound
+	}
+	return miles, err
+}
+
 func (p *Postgres) ListReminders(ctx context.Context, vehicleID *uuid.UUID, disabled bool) ([]model.Reminder, error) {
 	return p.listReminders(ctx, vehicleID, disabled, nil)
 }
@@ -72,12 +102,7 @@ func (p *Postgres) listReminders(ctx context.Context, vehicleID *uuid.UUID, disa
 	rows, err := p.pool.Query(ctx, `SELECT rm.id,rm.vehicle_id,rm.service_type_id,v.nickname,st.name,rm.interval_months,rm.interval_miles,
 			rm.starting_odometer_miles,rm.starting_odometer_pending,rm.enabled,rm.snoozed_until_on,rm.snoozed_until_miles,
 			rm.created_at,rm.updated_at,b.id,b.occurred_on,b.odometer_miles,b.created_at,
-			GREATEST(
-				CASE WHEN $3::date IS NOT NULL AND v.current_odometer_on > $3::date THEN
-					(SELECT max(o.odometer_miles) FROM odometer_readings o WHERE o.vehicle_id=v.id AND o.read_on <= $3::date)
-				ELSE v.current_odometer_miles END,
-				(SELECT max(x.odometer_miles) FROM records x WHERE x.vehicle_id=v.id AND ($3::date IS NULL OR x.occurred_on <= $3::date))
-			)
+			`+mileageAsOfSQL("$3")+`
 		FROM reminders rm
 		JOIN vehicles v ON v.id=rm.vehicle_id
 		JOIN service_types st ON st.id=rm.service_type_id

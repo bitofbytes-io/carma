@@ -184,3 +184,45 @@ func TestDashboardForecastIgnoresFutureDatedMileage(t *testing.T) {
 	}
 	t.Run("future mileage copied to vehicle", assertForecast)
 }
+
+func TestNewReminderStartsFromMileageAsOfToday(t *testing.T) {
+	f := setup(t)
+	v := createVehicle(t, f)
+	types, err := f.store.ListServiceTypes(t.Context())
+	if err != nil || len(types) < 2 {
+		t.Fatalf("service types = %v, err = %v", types, err)
+	}
+	today := f.s.today()
+	baseline := int64(10000)
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, -20), OdometerMiles: &baseline, CreatedAt: time.Now()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"11000"}}, false); response.Code != http.StatusSeeOther {
+		t.Fatalf("check-in status = %d: %s", response.Code, response.Body.String())
+	}
+	// A record dated ahead of today lifts the vehicle's latest mileage, but not
+	// the mileage reached so far.
+	futureMileage := int64(20000)
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, 60), OdometerMiles: &futureMileage, CreatedAt: time.Now()}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	values := url.Values{"service_type_id": {types[1].ID.String()}, "miles": {"5000"}, "enabled": {"true"}}
+	response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String()+"/reminders", strings.NewReader(values.Encode()), "application/x-www-form-urlencoded")
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("create reminder: %d %s", response.Code, response.Body.String())
+	}
+	rows, err := f.store.ListReminders(t.Context(), &v.ID, true)
+	if err != nil || len(rows) != 1 || rows[0].StartingOdometer == nil || *rows[0].StartingOdometer != 11000 {
+		t.Fatalf("want a reminder starting at 11000 mi, got %+v, err = %v", rows, err)
+	}
+
+	// 5,000 miles left at 50 miles per day puts the service 100 days out.
+	want := today.AddDate(0, 0, 100).Format("Jan 2, 2006")
+	dashboard := f.do(t, http.MethodGet, "/", nil, "")
+	body := dashboard.Body.String()
+	_, forecast, found := strings.Cut(body, `id="forecast"`)
+	if dashboard.Code != http.StatusOK || !found || !strings.Contains(forecast, want) {
+		t.Fatalf("want forecast dated %s, status = %d: %s", want, dashboard.Code, body)
+	}
+}
