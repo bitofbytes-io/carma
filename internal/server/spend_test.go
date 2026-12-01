@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -9,6 +10,9 @@ func TestVehiclePageShowsSpendSummary(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
 	page := f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "")
+	if page.Code != http.StatusOK {
+		t.Fatalf("vehicle page: %d %s", page.Code, page.Body.String())
+	}
 	if strings.Contains(page.Body.String(), `id="spending"`) {
 		t.Fatal("spend card shown for a vehicle without costs")
 	}
@@ -27,6 +31,9 @@ func TestVehiclePageShowsSpendSummary(t *testing.T) {
 	}
 	// The fixture's today is Jul 31, 2026, so the 2025 and December records only count toward all time.
 	page = f.do(t, "GET", "/vehicles/"+v.ID.String()+"?q=nomatch", nil, "")
+	if page.Code != http.StatusOK {
+		t.Fatalf("vehicle page: %d %s", page.Code, page.Body.String())
+	}
 	body := page.Body.String()
 	for _, want := range []string{`id="spending"`, "2026 so far</dt><dd>$450.50", "All time</dt><dd>$549.50", "Records with a cost</dt><dd>3", "<td>" + types[0].Name + "</td><td class=\"number\">3</td><td class=\"number\">$450.50</td><td class=\"number\">$549.50</td>"} {
 		if !strings.Contains(body, want) {
@@ -48,7 +55,12 @@ func TestVehiclePageShowsCostPerMile(t *testing.T) {
 		}
 	}
 	page := func() string {
-		return f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "").Body.String()
+		t.Helper()
+		w := f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("vehicle page: %d %s", w.Code, w.Body.String())
+		}
+		return w.Body.String()
 	}
 
 	// Spend without two mileage points has nothing to divide by.
