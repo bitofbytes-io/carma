@@ -139,3 +139,48 @@ func TestDashboardForecastIgnoresFutureDatedServiceRecords(t *testing.T) {
 		t.Fatalf("want three forecast rows with one overdue, status = %d: %s", response.Code, body)
 	}
 }
+
+func TestDashboardForecastIgnoresFutureDatedMileage(t *testing.T) {
+	f := setup(t)
+	v := createVehicle(t, f)
+	types, err := f.store.ListServiceTypes(t.Context())
+	if err != nil || len(types) == 0 {
+		t.Fatalf("service types = %v, err = %v", types, err)
+	}
+	today := f.s.today()
+	baseline := int64(10000)
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, -20), OdometerMiles: &baseline, CreatedAt: time.Now()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"11000"}}, false); response.Code != http.StatusSeeOther {
+		t.Fatalf("check-in status = %d: %s", response.Code, response.Body.String())
+	}
+	interval := int64(5000)
+	if _, err := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMiles: &interval, Enabled: true, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	futureMileage := int64(20000)
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, 60), OdometerMiles: &futureMileage, CreatedAt: time.Now()}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	assertForecast := func(t *testing.T) {
+		t.Helper()
+		// 4,000 miles left at 50 miles per day puts the first service 80 days out.
+		want := today.AddDate(0, 0, 80).Format("Jan 2, 2006")
+		response := f.do(t, http.MethodGet, "/", nil, "")
+		body := response.Body.String()
+		_, forecast, found := strings.Cut(body, `id="forecast"`)
+		if response.Code != http.StatusOK || !found || !strings.Contains(forecast, want) || strings.Contains(forecast, `class="status overdue">Overdue`) {
+			t.Fatalf("want forecast dated %s with no overdue service, status = %d: %s", want, response.Code, body)
+		}
+	}
+	t.Run("future service record", assertForecast)
+	// Saving the effective mileage from the edit form copies the record's date.
+	// The forecast can still use today's check-in from the odometer history.
+	form, contentType := formBody(t, map[string]string{"nickname": v.Nickname, "current_odometer": "20000"}, "", nil)
+	if response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String(), form, contentType); response.Code != http.StatusSeeOther {
+		t.Fatalf("vehicle edit status = %d: %s", response.Code, response.Body.String())
+	}
+	t.Run("future mileage copied to vehicle", assertForecast)
+}

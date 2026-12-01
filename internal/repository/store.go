@@ -79,7 +79,7 @@ type Store interface {
 	ServiceCostAverages(ctx context.Context, vehicleIDs []uuid.UUID, today time.Time) ([]model.ServiceCostAverage, error)
 
 	ListReminders(context.Context, *uuid.UUID, bool) ([]model.Reminder, error)
-	// ListRemindersAsOf selects each reminder's baseline from records dated on or before asOf.
+	// ListRemindersAsOf loads service baselines and mileage through asOf.
 	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
 	UpsertReminder(context.Context, model.Reminder) (model.Reminder, error)
 	DeleteReminder(context.Context, uuid.UUID) error

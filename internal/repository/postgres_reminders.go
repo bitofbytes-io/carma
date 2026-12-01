@@ -62,8 +62,7 @@ func (p *Postgres) ListReminders(ctx context.Context, vehicleID *uuid.UUID, disa
 	return p.listReminders(ctx, vehicleID, disabled, nil)
 }
 
-// ListRemindersAsOf selects each reminder's baseline from records dated on or
-// before asOf.
+// ListRemindersAsOf evaluates service baselines and mileage through asOf.
 func (p *Postgres) ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error) {
 	day := dateOnly(asOf)
 	return p.listReminders(ctx, vehicleID, disabled, &day)
@@ -72,8 +71,13 @@ func (p *Postgres) ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, 
 func (p *Postgres) listReminders(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf *string) ([]model.Reminder, error) {
 	rows, err := p.pool.Query(ctx, `SELECT rm.id,rm.vehicle_id,rm.service_type_id,v.nickname,st.name,rm.interval_months,rm.interval_miles,
 			rm.starting_odometer_miles,rm.starting_odometer_pending,rm.enabled,rm.snoozed_until_on,rm.snoozed_until_miles,
-			rm.created_at,rm.updated_at,b.id,
-			b.occurred_on,b.odometer_miles,b.created_at,GREATEST(v.current_odometer_miles,(SELECT max(odometer_miles) FROM records x WHERE x.vehicle_id=rm.vehicle_id))
+			rm.created_at,rm.updated_at,b.id,b.occurred_on,b.odometer_miles,b.created_at,
+			GREATEST(
+				CASE WHEN $3::date IS NOT NULL AND v.current_odometer_on > $3::date THEN
+					(SELECT max(o.odometer_miles) FROM odometer_readings o WHERE o.vehicle_id=v.id AND o.read_on <= $3::date)
+				ELSE v.current_odometer_miles END,
+				(SELECT max(x.odometer_miles) FROM records x WHERE x.vehicle_id=v.id AND ($3::date IS NULL OR x.occurred_on <= $3::date))
+			)
 		FROM reminders rm
 		JOIN vehicles v ON v.id=rm.vehicle_id
 		JOIN service_types st ON st.id=rm.service_type_id
