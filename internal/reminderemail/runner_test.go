@@ -24,9 +24,16 @@ type fakeStore struct {
 	lockCalls     int
 	unlockCalls   int
 	auditErr      error
+	// remindersAsOf, when set, loads the reminders as of the requested date.
+	remindersAsOf func(time.Time) []model.Reminder
+	listedAsOf    []time.Time
 }
 
-func (f *fakeStore) ListReminders(context.Context, *uuid.UUID, bool) ([]model.Reminder, error) {
+func (f *fakeStore) ListRemindersAsOf(_ context.Context, _ *uuid.UUID, _ bool, asOf time.Time) ([]model.Reminder, error) {
+	f.listedAsOf = append(f.listedAsOf, asOf)
+	if f.remindersAsOf != nil {
+		return f.remindersAsOf(asOf), nil
+	}
 	return append([]model.Reminder(nil), f.reminders...), nil
 }
 func (f *fakeStore) ListReminderRecipientEmails(context.Context) ([]string, error) {
@@ -105,6 +112,46 @@ func TestRunnerSendsOnlyDueAndAuditsAfterSuccess(t *testing.T) {
 	}
 	if store.lockCalls != 1 || store.unlockCalls != 1 {
 		t.Fatalf("lock calls=%d unlock=%d", store.lockCalls, store.unlockCalls)
+	}
+}
+
+// futureMileageReminder is a 5,000 mi reminder started at 11,000 mi. Loaded as
+// of today the vehicle is at 11,000 mi; a record dated ahead lifts it to 20,000.
+func futureMileageReminder(today time.Time, asOf time.Time) model.Reminder {
+	interval, start, latest := int64(5000), int64(11000), int64(20000)
+	if asOf.Equal(today) {
+		latest = start
+	}
+	return model.Reminder{ID: uuid.New(), VehicleID: uuid.New(), VehicleName: "Roadster", ServiceTypeName: "Oil change", IntervalMiles: &interval, StartingOdometer: &start, LatestOdometer: &latest, Enabled: true, CreatedAt: today}
+}
+
+func TestRunnerLoadsRemindersAsOfTodayInConfiguredTimeZone(t *testing.T) {
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 03:00 UTC on March 16 is still March 15 in New York.
+	now := time.Date(2026, time.March, 16, 3, 0, 0, 0, time.UTC)
+	today := time.Date(2026, time.March, 15, 0, 0, 0, 0, newYork)
+	store := &fakeStore{lockAvailable: true, emails: []string{"user@example.com"}}
+	reminderID := uuid.New()
+	store.remindersAsOf = func(asOf time.Time) []model.Reminder {
+		row := futureMileageReminder(today, asOf)
+		row.ID = reminderID
+		return []model.Reminder{row}
+	}
+	sender := &fakeSender{}
+	runner := NewRunner(store, sender, "https://carma.bitofbytes.io", nil, newYork, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	runner.now = func() time.Time { return now }
+	report, err := runner.Run(context.Background(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Evaluated != 1 || report.Due != 0 || report.Sent != 0 || len(sender.messages) != 0 {
+		t.Fatalf("future mileage made a new reminder due: report=%+v messages=%d", report, len(sender.messages))
+	}
+	if len(store.listedAsOf) != 1 || !store.listedAsOf[0].Equal(today) {
+		t.Fatalf("reminders loaded as of %v, want %v", store.listedAsOf, today)
 	}
 }
 

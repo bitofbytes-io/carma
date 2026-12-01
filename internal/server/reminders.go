@@ -64,9 +64,12 @@ func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Requ
 		IntervalMonths:   months,
 		IntervalMiles:    miles,
 		StartingOdometer: startingOdometer,
-		Enabled:          request.FormValue("enabled") == "true",
-		CreatedAt:        now,
-		UpdatedAt:        now,
+		// With no mileage reached yet, the first valid check-in becomes the
+		// baseline of a mileage reminder.
+		StartingOdometerPending: miles != nil && startingOdometer == nil,
+		Enabled:                 request.FormValue("enabled") == "true",
+		CreatedAt:               now,
+		UpdatedAt:               now,
 	}
 	if _, err = s.store.UpsertReminder(request.Context(), savedReminder); err != nil {
 		s.fail(response, err)

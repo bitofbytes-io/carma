@@ -11,7 +11,7 @@ import (
 const reminderEmailAdvisoryLockID int64 = 0x4341524d41454d4c // "CARMAEML"
 
 type ReminderEmailStore interface {
-	ListReminders(context.Context, *uuid.UUID, bool) ([]model.Reminder, error)
+	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
 	ListReminderRecipientEmails(context.Context) ([]string, error)
 	ReminderNotificationSince(context.Context, uuid.UUID, time.Time) (bool, error)
 	CreateReminderNotification(context.Context, model.ReminderNotification) error

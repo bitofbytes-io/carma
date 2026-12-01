@@ -11,7 +11,7 @@ import (
 const reminderDigestAdvisoryLockID int64 = 0x4341524d41444754 // "CARMADGT"
 
 type ReminderDigestStore interface {
-	ListReminders(context.Context, *uuid.UUID, bool) ([]model.Reminder, error)
+	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
 	ListMileagePoints(ctx context.Context, vehicleIDs []uuid.UUID, since time.Time) ([]model.MileagePoint, error)
 	ListReminderRecipientEmails(context.Context) ([]string, error)
 	// ListUnnotifiedRecalls returns open recall campaigns no digest has

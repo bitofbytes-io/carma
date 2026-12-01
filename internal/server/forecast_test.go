@@ -230,8 +230,44 @@ func TestNewReminderStartsFromMileageAsOfToday(t *testing.T) {
 	// reminder pages evaluate it as of today like the dashboard.
 	for _, path := range []string{"/vehicles/" + v.ID.String() + "/reminders", "/vehicles/" + v.ID.String()} {
 		page := f.do(t, http.MethodGet, path, nil, "")
-		if page.Code != http.StatusOK || strings.Contains(page.Body.String(), `class="status overdue"`) {
-			t.Fatalf("%s shows a new reminder overdue from future mileage, status = %d: %s", path, page.Code, page.Body.String())
+		body := page.Body.String()
+		if page.Code != http.StatusOK || !strings.Contains(body, types[1].Name) || strings.Count(body, `class="status ok">ok`) != 1 || strings.Contains(body, `class="status overdue"`) {
+			t.Fatalf("%s should show %s with status ok, status = %d: %s", path, types[1].Name, page.Code, body)
 		}
+	}
+}
+
+func TestNewReminderWithOnlyFutureMileageStartsAtNextCheckIn(t *testing.T) {
+	f := setup(t)
+	v := createVehicle(t, f)
+	types, err := f.store.ListServiceTypes(t.Context())
+	if err != nil || len(types) == 0 {
+		t.Fatalf("service types = %v, err = %v", types, err)
+	}
+	today := f.s.today()
+	// The only mileage is dated ahead of today, so none has been reached yet.
+	futureMileage := int64(20000)
+	if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: today.AddDate(0, 0, 60), OdometerMiles: &futureMileage, CreatedAt: time.Now()}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	values := url.Values{"service_type_id": {types[0].ID.String()}, "miles": {"5000"}, "enabled": {"true"}}
+	response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String()+"/reminders", strings.NewReader(values.Encode()), "application/x-www-form-urlencoded")
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("create reminder: %d %s", response.Code, response.Body.String())
+	}
+	rows, err := f.store.ListReminders(t.Context(), &v.ID, true)
+	if err != nil || len(rows) != 1 || rows[0].StartingOdometer != nil || !rows[0].StartingOdometerPending {
+		t.Fatalf("want a pending reminder without a starting odometer, got %+v, err = %v", rows, err)
+	}
+
+	// A check-in is valid without confirmation once it reaches the latest known
+	// mileage, which includes the future record.
+	if response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"21000"}}, false); response.Code != http.StatusSeeOther {
+		t.Fatalf("check-in status = %d: %s", response.Code, response.Body.String())
+	}
+	rows, err = f.store.ListReminders(t.Context(), &v.ID, true)
+	if err != nil || len(rows) != 1 || rows[0].StartingOdometerPending || rows[0].StartingOdometer == nil || *rows[0].StartingOdometer != 21000 {
+		t.Fatalf("want the check-in to start the reminder at 21000 mi, got %+v, err = %v", rows, err)
 	}
 }
