@@ -12,10 +12,7 @@ import (
 )
 
 func TestDashboardOdometerFormSitsOutsideCardLink(t *testing.T) {
-	r, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := newTestRenderer(t)
 	miles := int64(62410)
 	vehicle := model.Vehicle{ID: uuid.New(), Nickname: "Wagon", LatestOdometer: &miles}
 	type data struct {
@@ -57,10 +54,7 @@ func TestDashboardOdometerFormSitsOutsideCardLink(t *testing.T) {
 }
 
 func TestDashboardForecastSection(t *testing.T) {
-	r, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := newTestRenderer(t)
 	type data struct {
 		Title, Error, Flash string
 		Authenticated       bool

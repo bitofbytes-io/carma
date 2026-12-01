@@ -13,10 +13,7 @@ import (
 )
 
 func TestRemindersTemplateUsesLabeledResponsiveStructure(t *testing.T) {
-	r, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := newTestRenderer(t)
 	vehicle := model.Vehicle{ID: uuid.New(), Nickname: "Ranger"}
 	serviceType := model.ServiceType{ID: uuid.New(), Name: "Oil change"}
 	reminderID := uuid.New()

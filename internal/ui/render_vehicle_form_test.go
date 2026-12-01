@@ -10,10 +10,7 @@ import (
 )
 
 func TestVehicleFormShowsExistingPhotoOnlyWhenEditingSavedPhoto(t *testing.T) {
-	r, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := newTestRenderer(t)
 	vehicleID := uuid.New()
 	tests := []struct {
 		name         string
@@ -102,10 +99,7 @@ func TestVehicleFormShowsExistingPhotoOnlyWhenEditingSavedPhoto(t *testing.T) {
 }
 
 func TestVehicleFormOffersReminderPresetsOnlyWhenAdding(t *testing.T) {
-	r, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := newTestRenderer(t)
 	type data struct {
 		Title, Error, Flash string
 		Authenticated       bool
@@ -145,24 +139,21 @@ func TestVehicleFormOffersReminderPresetsOnlyWhenAdding(t *testing.T) {
 }
 
 func TestVehicleIdentityOffersVINDecodeOnlyWhenEnabled(t *testing.T) {
-	r, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := newTestRenderer(t)
 	type identity struct {
 		Vehicle             model.Vehicle
 		VINDecode, VINError bool
 		VINMessage          string
 	}
 	var b bytes.Buffer
-	if err = r.RenderNamed(&b, "vehicle-form", "vehicle-identity", identity{Vehicle: model.Vehicle{VIN: "1HGCM82633A004352"}}); err != nil {
+	if err := r.RenderNamed(&b, "vehicle-form", "vehicle-identity", identity{Vehicle: model.Vehicle{VIN: "1HGCM82633A004352"}}); err != nil {
 		t.Fatal(err)
 	}
 	if body := b.String(); strings.Contains(body, "Decode VIN") || !strings.Contains(body, `value="1HGCM82633A004352"`) {
 		t.Fatalf("decode disabled: %s", body)
 	}
 	b.Reset()
-	if err = r.RenderNamed(&b, "vehicle-form", "vehicle-identity", identity{VINDecode: true, VINError: true, VINMessage: "NHTSA could not decode this VIN."}); err != nil {
+	if err := r.RenderNamed(&b, "vehicle-form", "vehicle-identity", identity{VINDecode: true, VINError: true, VINMessage: "NHTSA could not decode this VIN."}); err != nil {
 		t.Fatal(err)
 	}
 	body := b.String()

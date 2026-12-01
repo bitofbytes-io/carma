@@ -65,47 +65,65 @@ func PerMile(c *model.CostPerMile) string {
 	return fmt.Sprintf("$%.2f", c.PerMileCents()/100)
 }
 
-// New renders pages that link static files by their plain /static/ path.
-func New() (*Renderer, error) {
-	return NewWithAssets(func(name string) string { return "/static/" + name })
-}
-
 // NewWithAssets renders pages that link each static file, such as
 // "styles.css", at assetURL(name).
 func NewWithAssets(assetURL func(name string) string) (*Renderer, error) {
 	r := &Renderer{pages: map[string]*template.Template{}}
 	names := []string{"login", "dashboard", "vehicle-form", "vehicle", "record-form", "record", "reminders", "records", "archived", "odometer", "history", "history-print"}
-	for _, n := range names {
-		t, e := template.New("base.html").Funcs(template.FuncMap{"date": func(t time.Time) string { return t.Format("Jan 2, 2006") }, "iso": func(t time.Time) string { return t.Format("2006-01-02") }, "money": func(v *int64) string {
+	funcMap := funcs(assetURL)
+	for _, name := range names {
+		t, err := template.New("base.html").Funcs(funcMap).
+			ParseFS(files, "templates/base.html", "templates/partials.html", "templates/"+name+".html")
+		if err != nil {
+			return nil, err
+		}
+		r.pages[name] = t
+	}
+	return r, nil
+}
+
+func funcs(assetURL func(name string) string) template.FuncMap {
+	return template.FuncMap{
+		"date": func(t time.Time) string { return t.Format("Jan 2, 2006") },
+		"iso":  func(t time.Time) string { return t.Format("2006-01-02") },
+		"money": func(v *int64) string {
 			if v == nil {
 				return "—"
 			}
 			return Dollars(*v)
-		}, "cents": Dollars, "perMile": PerMile, "num": func(v *int64) string {
+		},
+		"cents":   Dollars,
+		"perMile": PerMile,
+		"num": func(v *int64) string {
 			if v == nil {
 				return "—"
 			}
 			return fmt.Sprintf("%d", *v)
-		}, "checked": func(v bool) template.HTMLAttr {
+		},
+		"checked": func(v bool) template.HTMLAttr {
 			if v {
 				return template.HTMLAttr("checked")
 			}
 			return template.HTMLAttr("")
-		}, "selected": func(a, b any) template.HTMLAttr {
+		},
+		"selected": func(a, b any) template.HTMLAttr {
 			if fmt.Sprint(a) == fmt.Sprint(b) {
 				return template.HTMLAttr("selected")
 			}
 			return template.HTMLAttr("")
-		}, "query": func(v url.Values) template.URL { return template.URL(v.Encode()) }, "asset": assetURL, "lower": strings.ToLower, "lookupVIN": nhtsa.LookupVIN, "odometerForm": func(v model.Vehicle, ret string) OdometerForm { //nolint:gosec // G203: template.URL wraps url.Values.Encode output, which is already escaped
+		},
+		"query": func(v url.Values) template.URL {
+			return template.URL(v.Encode()) //nolint:gosec // G203: url.Values.Encode already escapes the query.
+		},
+		"asset":     assetURL,
+		"lower":     strings.ToLower,
+		"lookupVIN": nhtsa.LookupVIN,
+		"odometerForm": func(v model.Vehicle, ret string) OdometerForm {
 			return OdometerForm{Vehicle: v, Return: ret}
-		}}).ParseFS(files, "templates/base.html", "templates/partials.html", "templates/"+n+".html")
-		if e != nil {
-			return nil, e
-		}
-		r.pages[n] = t
+		},
 	}
-	return r, nil
 }
+
 func (r *Renderer) Render(w io.Writer, page string, data any) error {
 	t := r.pages[page]
 	if t == nil {
