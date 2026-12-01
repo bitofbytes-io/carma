@@ -227,3 +227,26 @@ func TestBuildForecastCapsRepeatsOfTinyIntervals(t *testing.T) {
 		t.Fatalf("repeats do not advance: %v then %v", items[0].On, items[1].On)
 	}
 }
+
+func TestBuildForecastTotalsCountRepeatsBeyondTheListedOnes(t *testing.T) {
+	vehicle, oil := uuid.New(), uuid.New()
+	// 9,050 miles over 181 days is 50 miles a day, so 1,000 miles take 20 days.
+	points := []model.MileagePoint{
+		{VehicleID: vehicle, On: day(2026, 1, 31), Miles: 10000},
+		{VehicleID: vehicle, On: forecastToday, Miles: 19050},
+	}
+	// 450 miles to the first service puts it 9 days out, then every 20 days:
+	// 18 services by the end of the 12 months.
+	reminders := []model.Reminder{{VehicleID: vehicle, ServiceTypeID: oil, VehicleName: "Wagon", ServiceTypeName: "Oil change", Enabled: true,
+		IntervalMiles: i64p(1000), StartingOdometer: i64p(18500), LatestOdometer: i64p(19050)}}
+	averages := []model.ServiceCostAverage{{VehicleID: vehicle, ServiceTypeID: oil, AverageCents: 5000, Records: 3}}
+
+	got := BuildForecast(EvaluateAll(reminders, points, forecastToday), averages, forecastToday)
+
+	if len(got.Vehicles) != 1 || got.Items != 12 || len(got.Vehicles[0].Items) != 12 || got.Priced() != 12 || got.Vehicles[0].Priced() != 12 {
+		t.Fatalf("forecast should list 12 priced items for one vehicle: %+v", got)
+	}
+	if want := int64(18 * 5000); got.TotalCents != want || got.Vehicles[0].TotalCents != want {
+		t.Fatalf("totals = %d and %d, want %d", got.TotalCents, got.Vehicles[0].TotalCents, want)
+	}
+}

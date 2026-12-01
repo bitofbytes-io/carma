@@ -107,15 +107,15 @@ type pageData struct {
 	Params           url.Values
 	OdometerForm     ui.OdometerForm
 	ReminderPresets  []ui.ReminderPreset
-	// Recalls are the vehicle page's NHTSA campaigns, open and dismissed;
 	// Forecast is the dashboard's expected services over the next 12 months.
 	Forecast reminder.Forecast
-	// RecallAlerts are the dashboard's vehicles with open ones.
+	// Recalls are the vehicle page's NHTSA campaigns, open and dismissed.
 	Recalls, DismissedRecalls []model.Recall
 	// RecallsCheckedAt is when the vehicle's recalls were last checked, or nil
 	// if they never were.
 	RecallsCheckedAt *time.Time
-	RecallAlerts     []ui.RecallAlert
+	// RecallAlerts are the dashboard's vehicles with open recalls.
+	RecallAlerts []ui.RecallAlert
 	// VINDecode shows the vehicle form's "Decode VIN" button; VINMessage is
 	// the outcome of a decode.
 	VINDecode  bool

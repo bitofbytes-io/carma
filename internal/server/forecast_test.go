@@ -110,3 +110,32 @@ func TestOdometerUpdateFromDashboardRefreshesForecast(t *testing.T) {
 		t.Fatalf("want forecast dated %s, not %s; status=%d body=%s", after, before, response.Code, body)
 	}
 }
+
+func TestDashboardForecastIgnoresFutureDatedServiceRecords(t *testing.T) {
+	f := setup(t)
+	v := createVehicleWithOdometer(t, f, "Ranger", "1102")
+	types, err := f.store.ListServiceTypes(t.Context())
+	if err != nil || len(types) == 0 {
+		t.Fatalf("service types = %v, err = %v", types, err)
+	}
+	today := f.s.today()
+
+	// The six-month service done eight months ago is overdue. The record dated
+	// eleven months ahead must not stand in as its latest service.
+	for _, on := range []time.Time{today.AddDate(0, -8, 0), today.AddDate(0, 11, 0)} {
+		if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: on, CreatedAt: time.Now()}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	months := 6
+	if _, err := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMonths: &months, Enabled: true, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	response := f.do(t, http.MethodGet, "/", nil, "")
+	body := response.Body.String()
+	_, forecast, found := strings.Cut(body, `id="forecast"`)
+	if response.Code != http.StatusOK || !found || strings.Count(forecast, `class="forecast-row"`) != 3 || strings.Count(forecast, `class="status overdue">Overdue`) != 1 {
+		t.Fatalf("want three forecast rows with one overdue, status = %d: %s", response.Code, body)
+	}
+}

@@ -94,13 +94,13 @@ func (s *Server) DrainRecallChecks(ctx context.Context) {
 // loadAttention fills the dashboard's "Needs attention" lists (overdue and
 // due-soon reminders, and vehicles with open recalls) and its 12-month forecast.
 func (s *Server) loadAttention(ctx context.Context, data *pageData) error {
-	reminders, err := s.store.ListReminders(ctx, nil, false)
+	// Use the same household date for reminder baselines, evaluation, and costs
+	// even if the request crosses midnight.
+	today := s.today()
+	reminders, err := s.store.ListRemindersAsOf(ctx, nil, false, today)
 	if err != nil {
 		return err
 	}
-	// One date for the whole page, so a request that crosses midnight cannot
-	// evaluate the reminders and date the forecast on different days.
-	today := s.today()
 	evaluated, err := s.evaluateReminders(ctx, reminders, today)
 	if err != nil {
 		return err

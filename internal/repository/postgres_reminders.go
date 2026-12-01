@@ -59,6 +59,17 @@ const clearReminderSnoozeOnEditSQL = `UPDATE reminders SET snoozed_until_on=NULL
 			LIMIT 1) IS DISTINCT FROM $3)`
 
 func (p *Postgres) ListReminders(ctx context.Context, vehicleID *uuid.UUID, disabled bool) ([]model.Reminder, error) {
+	return p.listReminders(ctx, vehicleID, disabled, nil)
+}
+
+// ListRemindersAsOf selects each reminder's baseline from records dated on or
+// before asOf.
+func (p *Postgres) ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error) {
+	day := dateOnly(asOf)
+	return p.listReminders(ctx, vehicleID, disabled, &day)
+}
+
+func (p *Postgres) listReminders(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf *string) ([]model.Reminder, error) {
 	rows, err := p.pool.Query(ctx, `SELECT rm.id,rm.vehicle_id,rm.service_type_id,v.nickname,st.name,rm.interval_months,rm.interval_miles,
 			rm.starting_odometer_miles,rm.starting_odometer_pending,rm.enabled,rm.snoozed_until_on,rm.snoozed_until_miles,
 			rm.created_at,rm.updated_at,b.id,
@@ -71,13 +82,14 @@ func (p *Postgres) ListReminders(ctx context.Context, vehicleID *uuid.UUID, disa
 			FROM records r
 			WHERE r.vehicle_id=rm.vehicle_id
 			AND r.service_type_id=rm.service_type_id
+			AND ($3::date IS NULL OR r.occurred_on <= $3::date)
 			ORDER BY r.occurred_on DESC,r.created_at DESC,r.id DESC
 			LIMIT 1
 		) b ON true
 		WHERE ($1::uuid IS NULL OR rm.vehicle_id=$1)
 		AND ($2 OR rm.enabled)
 		AND ($1::uuid IS NOT NULL OR v.archived_at IS NULL)
-		ORDER BY lower(v.nickname),lower(st.name)`, vehicleID, disabled)
+		ORDER BY lower(v.nickname),lower(st.name)`, vehicleID, disabled, asOf)
 	if err != nil {
 		return nil, err
 	}

@@ -14,7 +14,7 @@ const (
 	// ForecastMonths is how far ahead the forecast looks.
 	ForecastMonths = 12
 	// maxForecastRepeats caps how often one reminder is listed, so a tiny
-	// interval cannot flood the list.
+	// interval cannot flood the list. The cost estimate still counts them all.
 	maxForecastRepeats = 12
 )
 
@@ -34,9 +34,10 @@ type VehicleForecast struct {
 	VehicleID   uuid.UUID
 	VehicleName string
 	Items       []ForecastItem
-	// TotalCents sums the items that have a cost estimate.
+	// TotalCents sums the cost estimates of every expected service, including
+	// repeats of a reminder beyond those listed in Items.
 	TotalCents int64
-	// Unpriced counts the items without one.
+	// Unpriced counts the listed items without an estimate.
 	Unpriced int
 }
 
@@ -70,8 +71,9 @@ func (f Forecast) Empty() bool { return f.Items == 0 && f.Undated == 0 }
 // A service already due is listed once, dated today. A later one is dated by
 // whichever of its month and mileage intervals comes first. Each service is
 // assumed to be done on its estimated date, so the next one is counted from
-// there and a short interval can appear several times. Disabled and snoozed
-// reminders are left out.
+// there and a short interval can appear several times. At most
+// maxForecastRepeats of a reminder's services are listed, but the cost totals
+// count all of them. Disabled and snoozed reminders are left out.
 //
 // A service's cost is the average of its vehicle's past records of the same
 // service type that have a cost.
@@ -88,8 +90,8 @@ func BuildForecast(results []Result, averages []model.ServiceCostAverage, today 
 		if result.Status == Disabled || result.Status == Snoozed {
 			continue
 		}
-		dates, overdue := forecastDates(result, today, horizon)
-		if len(dates) == 0 {
+		dates, occurrences, overdue := forecastDates(result, today, horizon)
+		if occurrences == 0 {
 			if undated(result) {
 				forecast.Undated++
 			}
@@ -106,16 +108,19 @@ func BuildForecast(results []Result, averages []model.ServiceCostAverage, today 
 			forecast.Vehicles = append(forecast.Vehicles, VehicleForecast{VehicleID: result.Reminder.VehicleID, VehicleName: result.Reminder.VehicleName})
 		}
 		vehicle := &forecast.Vehicles[index]
+		if cost != nil {
+			for range occurrences {
+				vehicle.TotalCents = model.AddCents(vehicle.TotalCents, *cost)
+				forecast.TotalCents = model.AddCents(forecast.TotalCents, *cost)
+			}
+		}
 		for i, on := range dates {
 			vehicle.Items = append(vehicle.Items, ForecastItem{Reminder: result.Reminder, On: on, Overdue: overdue && i == 0, CostCents: cost})
 			forecast.Items++
 			if cost == nil {
 				vehicle.Unpriced++
 				forecast.Unpriced++
-				continue
 			}
-			vehicle.TotalCents = model.AddCents(vehicle.TotalCents, *cost)
-			forecast.TotalCents = model.AddCents(forecast.TotalCents, *cost)
 		}
 	}
 	for i := range forecast.Vehicles {
@@ -133,9 +138,9 @@ func BuildForecast(results []Result, averages []model.ServiceCostAverage, today 
 	return forecast
 }
 
-// forecastDates returns the dates on or before horizon that result expects its
-// service, soonest first, and whether the first is because it is already due.
-func forecastDates(result Result, today, horizon time.Time) (dates []time.Time, overdue bool) {
+// forecastDates counts all occurrences through horizon, keeps the first
+// maxForecastRepeats dates for display, and reports whether the first is overdue.
+func forecastDates(result Result, today, horizon time.Time) (dates []time.Time, occurrences int, overdue bool) {
 	var next time.Time
 	switch {
 	case result.Status == Due:
@@ -150,16 +155,20 @@ func forecastDates(result Result, today, horizon time.Time) (dates []time.Time, 
 	case result.ProjectedDueDate != nil:
 		next = *result.ProjectedDueDate
 	default:
-		return nil, false
+		return nil, 0, false
 	}
-	for len(dates) < maxForecastRepeats && !next.After(horizon) {
-		dates = append(dates, next)
-		var ok bool
-		if next, ok = nextOccurrence(result.Reminder, next); !ok {
+	for !next.After(horizon) {
+		occurrences++
+		if len(dates) < maxForecastRepeats {
+			dates = append(dates, next)
+		}
+		following, ok := nextOccurrence(result.Reminder, next)
+		if !ok || !following.After(next) {
 			break
 		}
+		next = following
 	}
-	return dates, overdue
+	return dates, occurrences, overdue
 }
 
 // nextOccurrence dates the service after the one done on prev, by the reminder's
