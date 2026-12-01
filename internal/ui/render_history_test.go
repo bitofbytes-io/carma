@@ -13,10 +13,7 @@ import (
 )
 
 func TestHistoryPrintRendersCostsShownAndHidden(t *testing.T) {
-	renderer, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	renderer := newTestRenderer(t)
 	year := 2019
 	miles := int64(61000)
 	earlier := int64(55000)
@@ -96,10 +93,7 @@ func TestHistoryPrintRendersCostsShownAndHidden(t *testing.T) {
 }
 
 func TestWarrantyBadgeAndHistoryColumn(t *testing.T) {
-	renderer, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	renderer := newTestRenderer(t)
 	until := time.Date(2028, 3, 3, 0, 0, 0, 0, time.UTC)
 	limit := int64(36000)
 	active := model.Record{ID: uuid.New(), OccurredOn: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), ServiceTypeName: "Battery", WarrantyUntilOn: &until, WarrantyUntilMiles: &limit}

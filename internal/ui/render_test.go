@@ -9,11 +9,17 @@ import (
 	"testing"
 )
 
-func TestBaseTemplateDeclaresSupportedColorSchemes(t *testing.T) {
-	r, err := New()
+func newTestRenderer(t *testing.T) *Renderer {
+	t.Helper()
+	r, err := NewWithAssets(func(name string) string { return "/static/" + name })
 	if err != nil {
 		t.Fatal(err)
 	}
+	return r
+}
+
+func TestBaseTemplateDeclaresSupportedColorSchemes(t *testing.T) {
+	r := newTestRenderer(t)
 	type data struct {
 		Title         string
 		Authenticated bool
@@ -59,10 +65,7 @@ func TestBaseTemplateLinksStaticFilesThroughAssetURLs(t *testing.T) {
 }
 
 func TestLoginTemplateRendersAuthenticationVariantsWithoutInviteOnlyFooter(t *testing.T) {
-	r, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := newTestRenderer(t)
 	type data struct {
 		Title         string
 		Authenticated bool

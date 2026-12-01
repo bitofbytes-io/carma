@@ -13,10 +13,7 @@ import (
 )
 
 func TestVehicleTemplateRendersThroughExportControls(t *testing.T) {
-	r, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := newTestRenderer(t)
 	type data struct {
 		Title         string
 		Error         string
@@ -38,8 +35,7 @@ func TestVehicleTemplateRendersThroughExportControls(t *testing.T) {
 	}
 	v := model.Vehicle{ID: uuid.New(), Nickname: "Outback"}
 	var b bytes.Buffer
-	err = r.Render(&b, "vehicle", data{Authenticated: true, User: &model.User{}, Vehicle: v, RecordsURL: "/vehicles/" + v.ID.String(), Params: url.Values{}, Types: []model.ServiceType{{ID: uuid.New(), Name: "Oil change"}}})
-	if err != nil {
+	if err := r.Render(&b, "vehicle", data{Authenticated: true, User: &model.User{}, Vehicle: v, RecordsURL: "/vehicles/" + v.ID.String(), Params: url.Values{}, Types: []model.ServiceType{{ID: uuid.New(), Name: "Oil change"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(b.String(), `href="/vehicles/`+v.ID.String()+`/export.csv?"`) || !strings.Contains(b.String(), `href="/vehicles/`+v.ID.String()+`/export.xlsx?"`) || !strings.Contains(b.String(), "Manage reminders") {
@@ -71,10 +67,7 @@ func TestVehicleTemplateRendersReminderIntervals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, err := New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			r := newTestRenderer(t)
 			type data struct {
 				Title         string
 				Error         string
@@ -120,10 +113,7 @@ func TestVehicleTemplateRendersReminderIntervals(t *testing.T) {
 }
 
 func TestVehicleTemplateLinksToHistoryPrint(t *testing.T) {
-	renderer, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	renderer := newTestRenderer(t)
 	type data struct {
 		Title            string
 		Error            string
