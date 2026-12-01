@@ -228,6 +228,23 @@ func TestBuildForecastCountsUndatableSnoozeMileageAsUndated(t *testing.T) {
 	}
 }
 
+func TestBuildForecastDoesNotCountUndatableSnoozePastHorizonAsUndated(t *testing.T) {
+	vehicle, oil := uuid.New(), uuid.New()
+	// One reading gives no driving rate to date the snooze mileage by, but the
+	// snooze date alone already defers the service past the 12-month window.
+	points := []model.MileagePoint{{VehicleID: vehicle, On: forecastToday, Miles: 11810}}
+	until := day(2027, 9, 1)
+	reminders := []model.Reminder{{VehicleID: vehicle, ServiceTypeID: oil, VehicleName: "Wagon", ServiceTypeName: "Oil change", Enabled: true,
+		IntervalMonths: ip(3), IntervalMiles: i64p(5000), StartingOdometer: i64p(1000), CreatedAt: day(2026, 1, 1),
+		LatestOdometer: i64p(11810), SnoozedUntilMiles: i64p(12310), SnoozedUntilOn: &until, SnoozedOn: &forecastToday}}
+
+	got := BuildForecast(EvaluateAll(reminders, points, forecastToday), nil, forecastToday)
+
+	if got.Items != 0 || got.Undated != 0 {
+		t.Fatalf("forecast = %+v", got)
+	}
+}
+
 func TestBuildForecastRepeatsByWhicheverIntervalComesFirst(t *testing.T) {
 	vehicle, oil := uuid.New(), uuid.New()
 	// 30 miles a day makes a 1,500-mile interval 50 days, sooner than 6 months.
