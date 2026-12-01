@@ -73,10 +73,12 @@ type Store interface {
 	// CreateRecord and UpdateRecord clear the matching reminder's snooze when
 	// the record becomes its latest service dated through the household date
 	// today. A record dated later leaves the snooze for Evaluate to end on
-	// that date.
+	// that date. UpdateRecord and DeleteRecord first clear any snooze a
+	// matching service dated through today has already ended, so changing or
+	// removing that service does not bring the snooze back.
 	CreateRecord(ctx context.Context, record model.Record, attachments []model.Attachment, today time.Time) (model.Record, error)
 	UpdateRecord(ctx context.Context, record model.Record, today time.Time) (model.Record, error)
-	DeleteRecord(context.Context, uuid.UUID) ([]string, error)
+	DeleteRecord(ctx context.Context, id uuid.UUID, today time.Time) ([]string, error)
 	AddAttachments(context.Context, uuid.UUID, []model.Attachment) error
 	DeleteAttachment(context.Context, uuid.UUID) (string, error)
 

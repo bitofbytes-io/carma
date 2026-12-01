@@ -227,6 +227,9 @@ func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record, today 
 	if err != nil {
 		return record, err
 	}
+	if _, err = tx.Exec(ctx, endSupersededSnoozesSQL, vehicleID, dateOnly(today)); err != nil {
+		return record, err
+	}
 	if _, err = tx.Exec(
 		ctx, `UPDATE records SET service_type_id=$2,occurred_on=$3,odometer_miles=$4,cost_cents=$5,vendor=$6,notes=$7,
 			warranty_until_date=$8,warranty_until_miles=$9,updated_at=$10
@@ -250,12 +253,23 @@ func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record, today 
 	return record, nil
 }
 
-func (p *Postgres) DeleteRecord(ctx context.Context, id uuid.UUID) ([]string, error) {
+func (p *Postgres) DeleteRecord(ctx context.Context, id uuid.UUID, today time.Time) ([]string, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	var vehicleID uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT vehicle_id FROM records WHERE id=$1 FOR UPDATE`, id).Scan(&vehicleID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, endSupersededSnoozesSQL, vehicleID, dateOnly(today)); err != nil {
+		return nil, err
+	}
 	rows, err := tx.Query(ctx, `SELECT storage_key FROM attachments WHERE record_id=$1`, id)
 	if err != nil {
 		return nil, err

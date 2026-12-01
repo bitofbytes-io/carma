@@ -180,7 +180,7 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("delete record returns attachment keys", func(t *testing.T) {
-		keys, err := postgres.DeleteRecord(ctx, percent.ID)
+		keys, err := postgres.DeleteRecord(ctx, percent.ID, testToday)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -193,10 +193,10 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		if _, _, err = postgres.GetAttachment(ctx, receipts[0].ID); !errors.Is(err, repository.ErrNotFound) {
 			t.Fatalf("attachment survived record delete: %v", err)
 		}
-		if keys, err = postgres.DeleteRecord(ctx, percent.ID); !errors.Is(err, repository.ErrNotFound) || keys != nil {
+		if keys, err = postgres.DeleteRecord(ctx, percent.ID, testToday); !errors.Is(err, repository.ErrNotFound) || keys != nil {
 			t.Fatalf("missing record keys=%v err=%v", keys, err)
 		}
-		if keys, err = postgres.DeleteRecord(ctx, plain.ID); err != nil || len(keys) != 0 {
+		if keys, err = postgres.DeleteRecord(ctx, plain.ID, testToday); err != nil || len(keys) != 0 {
 			t.Fatalf("record without receipts keys=%v err=%v", keys, err)
 		}
 	})

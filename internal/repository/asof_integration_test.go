@@ -281,3 +281,98 @@ func TestServiceDatedAheadEndsSnoozeOnItsDate(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceThatEndedSnoozeCannotReviveItWhenChangedLater(t *testing.T) {
+	ctx, store, connection := openSnoozeDB(t)
+	userID, oilID, tiresID := uuid.New(), uuid.New(), uuid.New()
+	execAll(t, ctx, connection,
+		[]any{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','asof-revive','asof-revive@example.com')`, userID},
+		[]any{`INSERT INTO service_types(id,name) VALUES($1,'Revive oil'),($2,'Revive tires')`, oilID, tiresID},
+	)
+	// The six-month service was last done eight months ago, so the reminder is
+	// overdue. It was snoozed yesterday until a month from today, and today a
+	// service is booked ten days ahead. Twelve days from now that service has
+	// happened and the snooze would otherwise still be running.
+	snoozedOn, until := asOfToday.AddDate(0, 0, -1), asOfToday.AddDate(0, 1, 0)
+	lastService := asOfToday.AddDate(0, -8, 0)
+	serviceDate, arrived := asOfToday.AddDate(0, 0, 10), asOfToday.AddDate(0, 0, 12)
+	for _, tc := range []struct {
+		name string
+		// today is the household date the booked service is changed on.
+		today  time.Time
+		change func(t *testing.T, booked model.Record, today time.Time)
+		// want is the reminder's status on arrived, after the change.
+		want reminder.Status
+	}{
+		{name: "deleted after its date", today: arrived, want: reminder.Due, change: func(t *testing.T, booked model.Record, today time.Time) {
+			if _, err := store.DeleteRecord(ctx, booked.ID, today); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "retyped after its date", today: arrived, want: reminder.Due, change: func(t *testing.T, booked model.Record, today time.Time) {
+			booked.ServiceTypeID, booked.UpdatedAt = tiresID, today.Add(9*time.Hour)
+			if _, err := store.UpdateRecord(ctx, booked, today); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "redated before the snooze after its date", today: arrived, want: reminder.Due, change: func(t *testing.T, booked model.Record, today time.Time) {
+			booked.OccurredOn, booked.UpdatedAt = lastService.AddDate(0, 0, -1), today.Add(9*time.Hour)
+			if _, err := store.UpdateRecord(ctx, booked, today); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		// Cancelling the booking before its date means it never ended the snooze.
+		{name: "deleted before its date", today: asOfToday.AddDate(0, 0, 5), want: reminder.Snoozed, change: func(t *testing.T, booked model.Record, today time.Time) {
+			if _, err := store.DeleteRecord(ctx, booked.ID, today); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vehicleID, reminderID := uuid.New(), uuid.New()
+			execAll(t, ctx, connection,
+				[]any{`INSERT INTO vehicles(id,nickname) VALUES($1,'Wagon')`, vehicleID},
+				[]any{`INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months,enabled,created_at) VALUES($1,$2,$3,6,true,$4)`, reminderID, vehicleID, oilID, lastService},
+			)
+			record := func(on, created time.Time) model.Record {
+				return model.Record{ID: uuid.New(), VehicleID: vehicleID, ServiceTypeID: oilID, CreatedBy: userID, OccurredOn: on, CreatedAt: created, UpdatedAt: created}
+			}
+			if _, err := store.CreateRecord(ctx, record(lastService, lastService.Add(12*time.Hour)), nil, lastService); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, &until, nil, snoozedOn.Add(15*time.Hour), snoozedOn); err != nil {
+				t.Fatal(err)
+			}
+			booked := record(serviceDate, asOfToday.Add(9*time.Hour))
+			if _, err := store.CreateRecord(ctx, booked, nil, asOfToday); err != nil {
+				t.Fatal(err)
+			}
+			// status is the reminder's status on the household date on, and
+			// whether a snooze is still stored.
+			status := func(on time.Time) (reminder.Status, bool) {
+				t.Helper()
+				rows, err := store.ListRemindersAsOf(ctx, &vehicleID, true, on)
+				if err != nil || len(rows) != 1 {
+					t.Fatalf("reminders = %+v, err = %v", rows, err)
+				}
+				return reminder.Evaluate(rows[0], on).Status, rows[0].SnoozedUntilOn != nil
+			}
+			if got, _ := status(asOfToday); got != reminder.Snoozed {
+				t.Fatalf("status today = %s, want snoozed until the booked date", got)
+			}
+			if got, _ := status(arrived); got != reminder.OK {
+				t.Fatalf("status once the service date arrives = %s, want ok", got)
+			}
+
+			tc.change(t, booked, tc.today)
+
+			got, stored := status(arrived)
+			if got != tc.want {
+				t.Fatalf("status on %s = %s, want %s", arrived.Format(time.DateOnly), got, tc.want)
+			}
+			if wantStored := tc.want == reminder.Snoozed; stored != wantStored {
+				t.Fatalf("snooze stored = %t, want %t", stored, wantStored)
+			}
+		})
+	}
+}

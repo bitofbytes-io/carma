@@ -93,6 +93,18 @@ const clearReminderSnoozeOnEditSQL = `UPDATE reminders SET snoozed_until_on=NULL
 			ORDER BY c.occurred_on DESC,c.created_at DESC,c.id DESC
 			LIMIT 1) IS DISTINCT FROM $3)`
 
+// endSupersededSnoozesSQL clears the snoozes of vehicle $1 that a matching
+// service dated after the snooze was set, and through the household date $2,
+// has already ended (see reminder.activeSnooze). Until then Evaluate ends such
+// a snooze from the record alone, so record edits and deletes run this first:
+// deleting, retyping or redating that service later cannot revive the snooze.
+const endSupersededSnoozesSQL = `UPDATE reminders rm SET snoozed_until_on=NULL,snoozed_until_miles=NULL,snoozed_on=NULL,updated_at=now()
+		WHERE rm.vehicle_id=$1
+		AND (rm.snoozed_until_on IS NOT NULL OR rm.snoozed_until_miles IS NOT NULL)
+		AND EXISTS (SELECT 1 FROM records r
+			WHERE r.vehicle_id=rm.vehicle_id AND r.service_type_id=rm.service_type_id
+			AND r.occurred_on > rm.snoozed_on AND r.occurred_on <= $2::date)`
+
 // VehicleMileageAsOf returns the vehicle's mileage through asOf, or nil when
 // none is known by then.
 func (p *Postgres) VehicleMileageAsOf(ctx context.Context, vehicleID uuid.UUID, asOf time.Time) (*int64, error) {

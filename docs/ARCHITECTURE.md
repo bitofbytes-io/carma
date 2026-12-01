@@ -148,6 +148,10 @@ dashboard forecast, and both email runners all read through it. Snoozes follow t
 same rule. A matching service dated through today clears a snooze when it is saved.
 A service dated later leaves the snooze in place, and `reminder.Evaluate` ends it
 once the service date passes the date the snooze was set (`reminders.snoozed_on`).
+Editing or deleting a record first clears any snooze that such a service has
+already ended by today, so a later change to that service cannot revive it. The
+forecast treats a snooze as a deferral: the reminder's next service is dated no
+earlier than the snooze ends, and its repeats are counted from there.
 The vehicle spend card is the exception: its all-time totals include records
 dated ahead, as they did before.
 

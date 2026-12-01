@@ -109,7 +109,7 @@ func (s *Server) deleteRecord(response http.ResponseWriter, request *http.Reques
 		s.notFound(response, err)
 		return
 	}
-	keys, err := s.store.DeleteRecord(request.Context(), record.ID)
+	keys, err := s.store.DeleteRecord(request.Context(), record.ID, s.today())
 	if err != nil {
 		s.notFound(response, err)
 		return
