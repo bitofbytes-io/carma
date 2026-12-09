@@ -18,7 +18,6 @@ run:
 	APP_ENV=development AUTH_MODE=development DATABASE_URL='$(DATABASE_URL)' PORT=$(PORT) ASSET_ROOT=.local/carma-assets $(GO) run ./cmd/carma
 
 test:
-	bash scripts/test-smoke-image.sh
 	GOCACHE=$(GOCACHE) $(GO) test -race ./...
 
 test-integration:

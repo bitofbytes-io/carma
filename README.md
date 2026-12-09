@@ -101,21 +101,14 @@ tests fail there if it is missing.
 On pull requests, CI also builds the image, checks its contents, and smoke-tests it
 with `scripts/smoke-image.sh IMAGE`. The script starts the container on the host
 network against the CI Postgres (`CARMA_TEST_DATABASE_URL`) with development auth,
-fails unless `/health` answers and Docker reports the container healthy, both within
-a single 30-second budget (the Dockerfile's HEALTHCHECK, run every 2 s instead of
-30 s), and prints the container logs on failure. The budget is timed on a monotonic
-clock (`/proc/uptime`, or perl's `CLOCK_MONOTONIC` where that is missing), so a system
-clock adjustment cannot shorten or extend it. It also fails if anything is already
-listening on port 4700. It needs no extra secrets. To run it locally, point
-`CARMA_TEST_DATABASE_URL` at a **disposable test database** (for example the
+fails unless `/health` answers and Docker reports the container healthy (the
+Dockerfile's HEALTHCHECK, run every 2 s instead of 30 s), polling once a second for up
+to 30 seconds, and prints the container logs on failure. The CI step has a
+`timeout-minutes` as the outer bound. It needs no extra secrets. To run it locally,
+point `CARMA_TEST_DATABASE_URL` at a **disposable test database** (for example the
 Compose Postgres from `make test-integration`), never a database holding real data:
 starting Carma runs session cleanup and background jobs against it. Without the
 variable a local run skips; in CI (`CI` set) a missing variable fails the script.
-`make test` also runs `scripts/test-smoke-image.sh`, which drives the script with stubbed
-`docker`, `curl` and clock sources (no Docker or Postgres) to check that an
-unreadable clock fails the run with a diagnostic. Each case runs under a pure-bash
-watchdog that kills a case which never finishes, and the test checks that the
-watchdog's own `sleep` does not outlive a case that ends early.
 
 The server also runs asset cleanup at startup and every seven days.
 Only generated, unreferenced objects and `temporary/upload-*` files older than 48
