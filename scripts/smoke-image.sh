@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Starts a built carma image against Postgres with development auth and fails
-# unless it serves /health and Docker reports the container healthy within
-# about 30 s. CI bounds the step with timeout-minutes as the outer limit.
+# unless it serves /health and Docker reports the container healthy, polling up
+# to 30 times (one second apart) for each check. CI bounds the step with
+# timeout-minutes as the outer limit.
 # Usage: scripts/smoke-image.sh IMAGE   (needs CARMA_TEST_DATABASE_URL)
 # The database must be a disposable test database: the server runs session
 # cleanup and background jobs against it as soon as it starts. Without the
@@ -20,17 +21,18 @@ fi
 
 name="carma-smoke-$$-$RANDOM"
 port=4700 # The image's HEALTHCHECK and default PORT.
+cid=
 
 cleanup() {
 	status=$?
 	trap - EXIT
 	if [ "$status" -ne 0 ]; then
 		echo "::group::container logs"
-		docker logs "$name" 2>&1 || true
+		docker logs "$cid" 2>&1 || true
 		echo "::endgroup::"
-		docker inspect --format '{{json .State.Health}}' "$name" 2>&1 || true
+		docker inspect --format '{{json .State.Health}}' "$cid" 2>&1 || true
 	fi
-	docker rm -f "$name" >/dev/null 2>&1 || true
+	docker rm -f "$cid" >/dev/null 2>&1 || true
 	exit "$status"
 }
 
@@ -44,15 +46,18 @@ fi
 # Host networking lets the container reach a Postgres published on the host.
 # The health flags only shorten the image's 30 s interval; the probe command
 # itself is the Dockerfile's HEALTHCHECK.
-DATABASE_URL="$CARMA_TEST_DATABASE_URL" docker run --detach --name "$name" \
+# Creating and starting are separate so the trap is armed, by container ID,
+# before a start failure (such as an OCI error) can leave the created container
+# behind. A failed create (such as a name clash) leaves the trap unarmed, so it
+# never removes someone else's container.
+cid=$(DATABASE_URL="$CARMA_TEST_DATABASE_URL" docker create --name "$name" \
 	--network host \
 	--env APP_ENV=development --env AUTH_MODE=development --env DATABASE_URL \
 	--env METRICS_ADDR=off \
 	--health-interval 2s --health-start-period 0s --health-retries 3 \
-	"$image" >/dev/null
-# Armed only once docker run has created the container, so a failed run (such as
-# a name clash) never removes someone else's container.
+	"$image")
 trap cleanup EXIT
+docker start "$cid" >/dev/null
 
 # wait_for DESCRIPTION COMMAND...: retry COMMAND once a second, up to 30 times.
 # A container that exited (including one that could not bind the port) fails
@@ -61,22 +66,22 @@ wait_for() {
 	local what="$1" i
 	shift
 	for i in $(seq 30); do
-		if [ "$(docker inspect --format '{{.State.Running}}' "$name")" != true ]; then
+		if [ "$(docker inspect --format '{{.State.Running}}' "$cid")" != true ]; then
 			echo "container exited while waiting for $what" >&2
 			return 1
 		fi
 		if "$@" 2>/dev/null; then
-			echo "$what after ${i}s"
+			echo "$what after ${i} attempt(s)"
 			return 0
 		fi
 		sleep 1
 	done
-	echo "timed out waiting for $what (30s)" >&2
+	echo "timed out waiting for $what (30 attempts)" >&2
 	return 1
 }
 
 serves_health() { curl -fs --noproxy '*' --max-time 2 -o /dev/null "http://127.0.0.1:${port}/health"; }
-is_healthy() { [ "$(docker inspect --format '{{.State.Health.Status}}' "$name")" = healthy ]; }
+is_healthy() { [ "$(docker inspect --format '{{.State.Health.Status}}' "$cid")" = healthy ]; }
 
 wait_for "/health served" serves_health
 wait_for "container healthy" is_healthy
