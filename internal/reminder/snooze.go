@@ -133,7 +133,7 @@ func activeSnooze(r model.Reminder, today time.Time) (string, bool) {
 		}
 	}
 	if r.SnoozedUntilMiles != nil && (r.LatestOdometer == nil || *r.LatestOdometer < *r.SnoozedUntilMiles) {
-		parts = append(parts, groupThousands(*r.SnoozedUntilMiles)+" mi")
+		parts = append(parts, model.GroupDigits(*r.SnoozedUntilMiles)+" mi")
 	}
 	if len(parts) == 0 {
 		return "", false

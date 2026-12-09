@@ -3,6 +3,8 @@ package reminder
 import (
 	"strconv"
 	"strings"
+
+	"github.com/bitofbytes-io/carma/internal/model"
 )
 
 // Preset is a common maintenance interval offered when adding a vehicle. Its
@@ -42,7 +44,7 @@ func (p Preset) Interval() string {
 		parts = append(parts, strconv.Itoa(p.Months)+" months")
 	}
 	if p.Miles > 0 {
-		parts = append(parts, groupThousands(p.Miles)+" mi")
+		parts = append(parts, model.GroupDigits(p.Miles)+" mi")
 	}
 	return "every " + strings.Join(parts, " or ")
 }

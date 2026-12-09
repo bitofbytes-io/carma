@@ -108,7 +108,7 @@ func Evaluate(r model.Reminder, today time.Time) Result {
 				if left <= soonMiles {
 					soon = true
 				}
-				res.Detail = "~" + groupThousands(left) + " mi left"
+				res.Detail = "~" + model.GroupDigits(left) + " mi left"
 				if r.MilesPerDay == nil || !(*r.MilesPerDay > 0) {
 					hint := r.EstimateHint
 					if hint == "" {
@@ -257,13 +257,4 @@ func shortDate(t, today time.Time) string {
 		return t.Format("Jan 2, 2006")
 	}
 	return t.Format("Jan 2")
-}
-
-// groupThousands formats a nonnegative count with comma separators.
-func groupThousands(n int64) string {
-	digits := strconv.FormatInt(n, 10)
-	for i := len(digits) - 3; i > 0; i -= 3 {
-		digits = digits[:i] + "," + digits[i:]
-	}
-	return digits
 }

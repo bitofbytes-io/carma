@@ -27,6 +27,16 @@ func ParseOdometerMiles(raw string) (int64, error) {
 	return miles, nil
 }
 
+// GroupDigits formats a nonnegative count with comma separators, such as
+// 36,000.
+func GroupDigits(n int64) string {
+	digits := strconv.FormatInt(n, 10)
+	for i := len(digits) - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	return digits
+}
+
 // OdometerReading is one mileage check-in for a vehicle.
 type OdometerReading struct {
 	ID, VehicleID, CreatedBy uuid.UUID
