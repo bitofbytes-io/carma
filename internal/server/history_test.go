@@ -601,7 +601,8 @@ func historyNotesKeepLineBreaks(css string) (bool, error) {
 func TestHistoryNotesCSSCheckDedupesNestedQueryLists(t *testing.T) {
 	const queries = "@media screen and (min-width: 961px), screen and (min-width: 1000px), screen and (min-width: 961px)"
 	preludes := []string{queries, queries, queries}
-	// Without deduplication the three lists would expand to 27 combinations; only two distinct bounds remain.
+	// Without deduplication the three lists would expand to 27 combinations. Per-list deduplication leaves two
+	// distinct queries in each list, so eight combinations remain; nested deduplication reduces those to two bounds.
 	if got := len(scopeConds(preludes)); got != 2 {
 		t.Fatalf("distinct combined conditions = %d, want 2", got)
 	}
