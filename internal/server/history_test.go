@@ -207,6 +207,9 @@ func TestHistoryNotesCSSCheckScopesConflicts(t *testing.T) {
 		{"phone conflict", base + "@media (max-width: 430px) { " + notes + " { white-space: normal; } }", false},
 		{"screen and print conflict", base + "@media screen, print { " + notes + " { white-space: normal; } }", false},
 		{"nested narrow conflict", base + "@media screen { @media (max-width: 760px) { " + notes + " { white-space: normal; } } }", false},
+		{"all screens conflict", base + "@media screen { " + notes + " { white-space: normal; } }", false},
+		{"all media conflict", base + "@media all { " + notes + " { white-space: normal; } }", false},
+		{"unrelated screen min-width conflict", base + "@media screen and (min-width: 961px) { " + notes + " { white-space: normal; } }", true},
 		{"unscoped conflict", base + notes + " { white-space: normal; }", false},
 		{"unrelated wide screen conflict", base + "@media (min-width: 961px) { " + notes + " { white-space: nowrap; } }", true},
 		{"unrelated motion conflict", base + "@media (prefers-reduced-motion: reduce) { " + notes + " { white-space: normal; } }", true},
@@ -231,13 +234,23 @@ func TestHistoryNotesCSSCheckScopesConflicts(t *testing.T) {
 }
 
 // mediaAffectsHistoryLayouts reports whether an at-rule prelude can apply in the print or narrow-screen layouts the
-// notes check covers. Width-capped and print queries can; min-width and user-preference queries cannot replace them.
-// Anything that is not a media query (@supports, @layer, ...) is treated as applying.
+// notes check covers. Print, width-capped, and bare media-type queries (screen, all) can; queries that only add
+// min-width or user-preference conditions cannot replace them. Anything that is not a media query (@supports,
+// @layer, ...) is treated as applying.
 func mediaAffectsHistoryLayouts(prelude string) bool {
 	if !strings.HasPrefix(prelude, "@media") {
 		return prelude != ""
 	}
-	return strings.Contains(prelude, "print") || strings.Contains(prelude, "max-width")
+	queries := strings.TrimSpace(strings.TrimPrefix(prelude, "@media"))
+	if queries == "" {
+		return true
+	}
+	for _, query := range strings.Split(queries, ",") {
+		if strings.Contains(query, "print") || strings.Contains(query, "max-width") || !strings.Contains(query, "(") {
+			return true
+		}
+	}
+	return false
 }
 
 // historyNotesKeepLineBreaks reports whether the history notes cell ends up with white-space: pre-line after the
