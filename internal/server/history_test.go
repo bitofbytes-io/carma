@@ -234,6 +234,9 @@ func TestHistoryNotesCSSCheckScopesConflicts(t *testing.T) {
 		{"range flipped above narrow limit", base + "@media screen and (961px <= width) { " + notes + " { white-space: normal; } }", true},
 		{"range between conflict", base + "@media (400px <= width <= 700px) { " + notes + " { white-space: normal; } }", false},
 		{"range between above narrow limit", base + "@media screen and (800px <= width <= 1000px) { " + notes + " { white-space: normal; } }", true},
+		{"mixed-unit range keeps px lower bound", base + "@media screen and (800px <= width <= 100em) { " + notes + " { white-space: normal; } }", true},
+		{"mixed-unit range keeps px upper bound", base + "@media (width >= 100em) and (width <= 700px) { " + notes + " { white-space: normal; } }", false},
+		{"mixed-unit range keeps px bound in print", base + "@media (800px <= width <= 100em) { " + notes + " { white-space: normal; } }", false},
 		{"range without spaces conflict", base + "@media (width<=760px) { " + notes + " { white-space: normal; } }", false},
 		{"width with preference conflict", base + "@media (max-width: 760px) and (prefers-color-scheme: dark) { " + notes + " { white-space: normal; } }", false},
 		{"print with impossible width", base + "@media print and (min-width: 800px) and (max-width: 700px) { " + notes + " { white-space: normal; } }", true},
@@ -437,20 +440,20 @@ func parseMediaFeature(c mediaCond, feature string) mediaCond {
 		}
 	} else if m := mediaRange.FindStringSubmatch(feature); m != nil {
 		flip := map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<=", "=": "="}
-		next, parsed := c, true
-		// Set up front so the bare "(width)" boolean form counts as a width condition too.
-		next.hasWidth = true
+		// Set up front so the bare "(width)" boolean form counts as a width condition too. A bound whose length
+		// cannot be read (em, rem) is skipped, but the other bound of a range is still kept.
+		c.hasWidth = true
 		if m[1] != "" { // "<length> op width"
-			v, ok := parseMediaLength(m[1])
-			next, parsed = next.bound(flip[m[2]], v), parsed && ok
+			if v, ok := parseMediaLength(m[1]); ok {
+				c = c.bound(flip[m[2]], v)
+			}
 		}
 		if m[4] != "" { // "width op <length>"
-			v, ok := parseMediaLength(m[4])
-			next, parsed = next.bound(m[3], v), parsed && ok
+			if v, ok := parseMediaLength(m[4]); ok {
+				c = c.bound(m[3], v)
+			}
 		}
-		if parsed {
-			return next
-		}
+		return c
 	}
 	if strings.Contains(feature, "width") {
 		c.hasWidth = true
