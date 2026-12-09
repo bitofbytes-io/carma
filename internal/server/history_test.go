@@ -200,8 +200,9 @@ func TestHistorySheetNotesKeepLineBreaksInPrintAndNarrowLayouts(t *testing.T) {
 			narrow = true
 		case selector == ".history-sheet .history-table th,.history-sheet .history-table td" && value == "normal":
 			printed = true
-		case selector == ".history-sheet .history-table td.history-notes" && value == "pre-line":
-			override = narrow && printed
+		case selector == ".history-sheet .history-table td.history-notes" && value != "":
+			// A later conflicting rule for the same selector replaces an earlier pre-line.
+			override = value == "pre-line" && narrow && printed
 		}
 	}
 	if !override {
