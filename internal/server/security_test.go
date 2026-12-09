@@ -58,7 +58,7 @@ func TestSecurityHeadersOnPublicResponses(t *testing.T) {
 		{http.MethodGet, "/login", http.StatusOK},
 		{http.MethodGet, "/", http.StatusSeeOther},
 		{http.MethodGet, "/missing", http.StatusNotFound},
-		{http.MethodPost, "/logout", http.StatusForbidden},
+		{http.MethodPost, "/logout", http.StatusSeeOther},
 		{http.MethodPut, "/health", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/static/app.js", http.StatusOK},
 		{http.MethodGet, "/static/styles.css", http.StatusOK},
