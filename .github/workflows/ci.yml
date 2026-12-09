@@ -9,6 +9,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-26.04-arm
+    timeout-minutes: 30
     permissions:
       contents: read
     services:
@@ -52,6 +53,7 @@ jobs:
           '
       - name: Smoke-test PR image
         if: github.event_name == 'pull_request'
+        timeout-minutes: 5
         run: scripts/smoke-image.sh carma-pr-check:local
   build-and-trigger:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
