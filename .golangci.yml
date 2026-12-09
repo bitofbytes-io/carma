@@ -10,6 +10,8 @@ linters:
     - ineffassign
     - gosec
     - bodyclose
+    - unused
+    - errorlint
   exclusions:
     generated: strict
     presets: []

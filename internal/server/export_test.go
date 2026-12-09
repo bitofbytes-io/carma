@@ -64,7 +64,7 @@ func TestRecordWithPDFRangeAndFilteredCSV(t *testing.T) {
 	if deleted.Code != http.StatusSeeOther || deleted.Header().Get("Location") != "/records/"+rows[0].ID.String() {
 		t.Fatalf("attachment delete redirect: %d %s", deleted.Code, deleted.Header().Get("Location"))
 	}
-	if _, _, err := f.store.GetAttachment(t.Context(), as[0].ID); err != repository.ErrNotFound {
+	if _, _, err := f.store.GetAttachment(t.Context(), as[0].ID); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("attachment metadata remains: %v", err)
 	}
 	if object, err := f.s.assets.Open(t.Context(), as[0].StorageKey); err == nil {

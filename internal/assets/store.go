@@ -78,7 +78,7 @@ func (s *LocalStore) Save(_ context.Context, source io.Reader, max int64) (Objec
 	}
 	br := bufio.NewReader(io.LimitReader(source, max+1))
 	header, err := br.Peek(16)
-	if err != nil && err != io.EOF && err != bufio.ErrBufferFull {
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
 		return Object{}, err
 	}
 	mime, ext, ok := detect(header)
