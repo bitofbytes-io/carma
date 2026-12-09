@@ -105,7 +105,7 @@ func TestDeleteAttachmentRemovesMetadataBeforeAuthoritativeAssetKey(t *testing.T
 	if deletedKey != authoritativeObject.Key {
 		t.Fatalf("deleted key=%q, want authoritative key %q", deletedKey, authoritativeObject.Key)
 	}
-	if _, _, err := f.store.GetAttachment(t.Context(), attachment.ID); err != repository.ErrNotFound {
+	if _, _, err := f.store.GetAttachment(t.Context(), attachment.ID); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("attachment metadata remains: %v", err)
 	}
 	if object, err := f.s.assets.Open(t.Context(), authoritativeObject.Key); err == nil {
