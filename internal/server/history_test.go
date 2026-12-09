@@ -185,25 +185,59 @@ func TestHistorySheetNotesKeepLineBreaksInPrintAndNarrowLayouts(t *testing.T) {
 	body := strings.Join(strings.Fields(comments.ReplaceAllString(string(css), "")), " ")
 	body = punctuation.ReplaceAllString(body, "$1")
 
-	// Resolve the effective (last) white-space declaration in each rule, regardless of other declarations.
-	rules := regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
+	// Walk the rules while tracking the enclosing at-rule preludes, so a rule only counts in the context it applies to.
+	// The effective (last) white-space declaration in each rule wins, regardless of other declarations.
+	type block struct {
+		prelude  string
+		hasChild bool
+	}
+	var stack []block
 	var narrow, printed, override bool
-	for _, rule := range rules.FindAllStringSubmatch(body, -1) {
-		selector, value := rule[1], ""
-		for _, decl := range strings.Split(rule[2], ";") {
-			if name, v, ok := strings.Cut(decl, ":"); ok && strings.TrimSpace(name) == "white-space" {
-				value = strings.TrimSpace(v)
+	start := 0
+	for i, r := range body {
+		switch r {
+		case '{':
+			prelude := body[start:i]
+			prelude = strings.TrimSpace(prelude[strings.LastIndex(prelude, ";")+1:])
+			if len(stack) > 0 {
+				stack[len(stack)-1].hasChild = true
+			}
+			stack = append(stack, block{prelude: prelude})
+			start = i + 1
+		case '}':
+			if len(stack) == 0 {
+				t.Fatal("unbalanced braces in styles.css")
+			}
+			rule := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			decls := body[start:i]
+			start = i + 1
+			if rule.hasChild {
+				continue
+			}
+			value := ""
+			for _, decl := range strings.Split(decls, ";") {
+				if name, v, ok := strings.Cut(decl, ":"); ok && strings.TrimSpace(name) == "white-space" {
+					value = strings.TrimSpace(v)
+				}
+			}
+			scope := ""
+			for _, outer := range stack {
+				scope += outer.prelude + "|"
+			}
+			switch {
+			case scope == "@media (max-width: 760px)|" && rule.prelude == ".history-sheet .history-table td" && value == "normal":
+				narrow = true
+			case scope == "@media print|" && rule.prelude == ".history-sheet .history-table th,.history-sheet .history-table td" && value == "normal":
+				printed = true
+			case scope == "" && rule.prelude == ".history-sheet .history-table td.history-notes" && value != "":
+				// A later conflicting rule for the same selector replaces an earlier pre-line.
+				override = value == "pre-line" && narrow && printed
 			}
 		}
-		switch {
-		case selector == ".history-sheet .history-table td" && value == "normal":
-			narrow = true
-		case selector == ".history-sheet .history-table th,.history-sheet .history-table td" && value == "normal":
-			printed = true
-		case selector == ".history-sheet .history-table td.history-notes" && value != "":
-			// A later conflicting rule for the same selector replaces an earlier pre-line.
-			override = value == "pre-line" && narrow && printed
-		}
+	}
+	if len(stack) != 0 {
+		t.Fatal("unbalanced braces in styles.css")
 	}
 	if !override {
 		t.Fatalf("notes line breaks are not preserved after the sheet cell white-space rules")
