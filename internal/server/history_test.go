@@ -178,10 +178,15 @@ func TestHistorySheetNotesKeepLineBreaksInPrintAndNarrowLayouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := string(css)
-	const notes = `.history-sheet .history-table td.history-notes{white-space:pre-line}`
-	narrow := strings.Index(body, `.history-sheet .history-table td{border:0;padding:2px 0;text-align:left;white-space:normal}`)
-	printed := strings.Index(body, `.history-sheet .history-table th,.history-sheet .history-table td{display:table-cell;width:auto;white-space:normal;overflow-wrap:break-word;`)
+	// The stylesheet is formatted one declaration per line, so compare with all whitespace
+	// and the last declaration's semicolon removed.
+	compact := func(s string) string {
+		return strings.ReplaceAll(strings.Join(strings.Fields(s), ""), ";}", "}")
+	}
+	body := compact(string(css))
+	notes := compact(`.history-sheet .history-table td.history-notes{white-space:pre-line}`)
+	narrow := strings.Index(body, compact(`.history-sheet .history-table td{border:0;padding:2px 0;text-align:left;white-space:normal}`))
+	printed := strings.Index(body, compact(`.history-sheet .history-table th,.history-sheet .history-table td{display:table-cell;width:auto;white-space:normal;overflow-wrap:break-word;`))
 	override := strings.LastIndex(body, notes)
 	if narrow < 0 || printed < 0 || override < 0 || override < narrow || override < printed {
 		t.Fatalf("notes line breaks are not preserved after the sheet cell white-space rules")
