@@ -230,9 +230,14 @@ func TestHistorySheetNotesKeepLineBreaksInPrintAndNarrowLayouts(t *testing.T) {
 				narrow = true
 			case scope == "@media print|" && rule.prelude == ".history-sheet .history-table th,.history-sheet .history-table td" && value == "normal":
 				printed = true
-			case scope == "" && rule.prelude == ".history-sheet .history-table td.history-notes" && value != "":
-				// A later conflicting rule for the same selector replaces an earlier pre-line.
-				override = value == "pre-line" && narrow && printed
+			case rule.prelude == ".history-sheet .history-table td.history-notes" && value != "":
+				// Only an unscoped pre-line applies at every width and in print. A later conflicting rule for the
+				// same selector, scoped or not, replaces an earlier pre-line.
+				if scope == "" {
+					override = value == "pre-line" && narrow && printed
+				} else if value != "pre-line" {
+					override = false
+				}
 			}
 		}
 	}
