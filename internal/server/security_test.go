@@ -77,6 +77,16 @@ func TestSecurityHeadersOnPublicResponses(t *testing.T) {
 			assertSecurityHeaders(t, response)
 		})
 	}
+	t.Run("cross-site logout", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodPost, "http://example.com/logout", nil)
+		request.Header.Set("Sec-Fetch-Site", "cross-site")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusForbidden {
+			t.Fatalf("status=%d, want %d", response.Code, http.StatusForbidden)
+		}
+		assertSecurityHeaders(t, response)
+	})
 	request := httptest.NewRequest(http.MethodGet, "http://example.com/static/app.js", nil)
 	request.Header.Set("If-None-Match", `"`+strings.Split(srv.static.URL("app.js"), "?v=")[1]+`"`)
 	response := httptest.NewRecorder()
