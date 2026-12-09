@@ -56,36 +56,3 @@ func redirect(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
-func SameOrigin(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
-			next.ServeHTTP(w, r)
-			return
-		}
-		want := origin(r)
-		got := r.Header.Get("Origin")
-		if got == "" {
-			if ref := r.Header.Get("Referer"); ref != "" {
-				u, e := url.Parse(ref)
-				if e == nil {
-					got = u.Scheme + "://" + u.Host
-				}
-			}
-		}
-		if strings.EqualFold(strings.TrimSuffix(got, "/"), want) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		http.Error(w, "Forbidden", http.StatusForbidden)
-	})
-}
-func origin(r *http.Request) string {
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	if p := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); p == "http" || p == "https" {
-		scheme = p
-	}
-	return strings.ToLower(scheme + "://" + r.Host)
-}

@@ -63,7 +63,7 @@ carma/
 │   ├── auth/             # Google OIDC, sessions, allowlist (ported from dined)
 │   ├── config/           # env + /run/secrets *_FILE loading (getEnvOrFile pattern)
 │   ├── handler/          # HTTP handlers (pages, records, vehicles, reminders, export)
-│   ├── middleware/       # auth, logging, same-origin
+│   ├── middleware/       # auth, session cookies
 │   ├── model/            # domain types + validation
 │   ├── repository/       # pgx SQL for vehicles/records/attachments/reminders
 │   ├── assets/           # filesystem asset store (ported from noted)
