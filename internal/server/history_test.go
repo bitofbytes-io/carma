@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"regexp"
@@ -179,10 +180,73 @@ func TestHistorySheetNotesKeepLineBreaksInPrintAndNarrowLayouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ok, err := historyNotesKeepLineBreaks(string(css))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Fatalf("notes line breaks are not preserved after the sheet cell white-space rules")
+	}
+}
+
+func TestHistoryNotesCSSCheckScopesConflicts(t *testing.T) {
+	const base = `
+		@media (max-width: 760px) { .history-sheet .history-table td { white-space: normal; } }
+		@media print { .history-sheet .history-table th, .history-sheet .history-table td { white-space: normal; } }
+		.history-sheet .history-table td.history-notes { white-space: pre-line; }
+	`
+	const notes = ".history-sheet .history-table td.history-notes"
+	for _, tc := range []struct {
+		name string
+		css  string
+		want bool
+	}{
+		{"baseline", base, true},
+		{"print conflict", base + "@media print { " + notes + " { white-space: normal; } }", false},
+		{"narrow conflict", base + "@media (max-width: 760px) { " + notes + " { white-space: nowrap; } }", false},
+		{"phone conflict", base + "@media (max-width: 430px) { " + notes + " { white-space: normal; } }", false},
+		{"screen and print conflict", base + "@media screen, print { " + notes + " { white-space: normal; } }", false},
+		{"nested narrow conflict", base + "@media screen { @media (max-width: 760px) { " + notes + " { white-space: normal; } } }", false},
+		{"unscoped conflict", base + notes + " { white-space: normal; }", false},
+		{"unrelated wide screen conflict", base + "@media (min-width: 961px) { " + notes + " { white-space: nowrap; } }", true},
+		{"unrelated motion conflict", base + "@media (prefers-reduced-motion: reduce) { " + notes + " { white-space: normal; } }", true},
+		{"unrelated dark conflict", base + "@media (prefers-color-scheme: dark) { " + notes + " { white-space: normal; } }", true},
+		{"scoped pre-line keeps check", base + "@media print { " + notes + " { white-space: pre-line; } }", true},
+		{"print-only pre-line is not enough", "@media print { " + notes + " { white-space: pre-line; } }", false},
+		{"missing narrow rule", "@media print { .history-sheet .history-table th, .history-sheet .history-table td { white-space: normal; } } " + notes + " { white-space: pre-line; }", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := historyNotesKeepLineBreaks(tc.css)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("historyNotesKeepLineBreaks=%v, want %v", got, tc.want)
+			}
+		})
+	}
+	if _, err := historyNotesKeepLineBreaks("@media print { .a { color: red; }"); err == nil {
+		t.Fatal("unbalanced braces not reported")
+	}
+}
+
+// mediaAffectsHistoryLayouts reports whether an at-rule prelude can apply in the print or narrow-screen layouts the
+// notes check covers. Width-capped and print queries can; min-width and user-preference queries cannot replace them.
+// Anything that is not a media query (@supports, @layer, ...) is treated as applying.
+func mediaAffectsHistoryLayouts(prelude string) bool {
+	if !strings.HasPrefix(prelude, "@media") {
+		return prelude != ""
+	}
+	return strings.Contains(prelude, "print") || strings.Contains(prelude, "max-width")
+}
+
+// historyNotesKeepLineBreaks reports whether the history notes cell ends up with white-space: pre-line after the
+// narrow-screen and print rules that reset every cell to normal.
+func historyNotesKeepLineBreaks(css string) (bool, error) {
 	// Strip comments and normalize formatting whitespace while preserving descendant combinators.
 	comments := regexp.MustCompile(`(?s)/\*.*?\*/`)
 	punctuation := regexp.MustCompile(`\s*([{};,])\s*`)
-	body := strings.Join(strings.Fields(comments.ReplaceAllString(string(css), "")), " ")
+	body := strings.Join(strings.Fields(comments.ReplaceAllString(css, "")), " ")
 	body = punctuation.ReplaceAllString(body, "$1")
 
 	// Walk the rules while tracking the enclosing at-rule preludes, so a rule only counts in the context it applies to.
@@ -206,7 +270,7 @@ func TestHistorySheetNotesKeepLineBreaksInPrintAndNarrowLayouts(t *testing.T) {
 			start = i + 1
 		case '}':
 			if len(stack) == 0 {
-				t.Fatal("unbalanced braces in styles.css")
+				return false, errors.New("unbalanced braces in css")
 			}
 			rule := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
@@ -222,8 +286,10 @@ func TestHistorySheetNotesKeepLineBreaksInPrintAndNarrowLayouts(t *testing.T) {
 				}
 			}
 			scope := ""
+			affectsLayouts := false
 			for _, outer := range stack {
 				scope += outer.prelude + "|"
+				affectsLayouts = affectsLayouts || mediaAffectsHistoryLayouts(outer.prelude)
 			}
 			switch {
 			case scope == "@media (max-width: 760px)|" && rule.prelude == ".history-sheet .history-table td" && value == "normal":
@@ -232,21 +298,20 @@ func TestHistorySheetNotesKeepLineBreaksInPrintAndNarrowLayouts(t *testing.T) {
 				printed = true
 			case rule.prelude == ".history-sheet .history-table td.history-notes" && value != "":
 				// Only an unscoped pre-line applies at every width and in print. A later conflicting rule for the
-				// same selector, scoped or not, replaces an earlier pre-line.
+				// same selector replaces an earlier pre-line when its scope can apply to print or narrow screens;
+				// rules scoped to unrelated media (min-width, color scheme, motion) cannot.
 				if scope == "" {
 					override = value == "pre-line" && narrow && printed
-				} else if value != "pre-line" {
+				} else if value != "pre-line" && affectsLayouts {
 					override = false
 				}
 			}
 		}
 	}
 	if len(stack) != 0 {
-		t.Fatal("unbalanced braces in styles.css")
+		return false, errors.New("unbalanced braces in css")
 	}
-	if !override {
-		t.Fatalf("notes line breaks are not preserved after the sheet cell white-space rules")
-	}
+	return override, nil
 }
 
 func TestVehicleHistoryWithoutRecords(t *testing.T) {
