@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Starts a built carma image against Postgres with development auth and fails
-# unless it serves /health and Docker reports the container healthy, polling up
-# to 30 times (one second apart) for each check. CI bounds the step with
-# timeout-minutes as the outer limit.
+# unless the container itself listens on the port, serves /health and Docker
+# reports it healthy, polling up to 30 times (one second apart) for each check.
+# CI bounds the step with timeout-minutes as the outer limit.
 # Usage: scripts/smoke-image.sh IMAGE   (needs CARMA_TEST_DATABASE_URL)
 # The database must be a disposable test database: the server runs session
 # cleanup and background jobs against it as soon as it starts. Without the
@@ -37,7 +37,8 @@ cleanup() {
 }
 
 # The container shares the host network, so anything already listening on the
-# port would answer /health in its place.
+# port would answer /health in its place. This only catches a listener that is
+# already up; owns_port below covers one that appears while the container starts.
 if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
 	echo "port ${port} is already in use on the host" >&2
 	exit 1
@@ -80,8 +81,18 @@ wait_for() {
 	return 1
 }
 
+# The server binds the port only after it reaches Postgres, so until then a
+# listener started by another run would answer both probes. busybox netstat -p
+# names a listener's PID and program only for processes in this container's PID
+# namespace, so a listener owned by anything else shows "-" and does not match.
+owns_port() {
+	local listeners
+	listeners=$(docker exec "$cid" netstat -ltnp) || return 1
+	grep -Eq "[:.]${port}[[:space:]].*LISTEN[[:space:]]+[0-9]+/" <<<"$listeners"
+}
 serves_health() { curl -fs --noproxy '*' --max-time 2 -o /dev/null "http://127.0.0.1:${port}/health"; }
 is_healthy() { [ "$(docker inspect --format '{{.State.Health.Status}}' "$cid")" = healthy ]; }
 
+wait_for "container listening on port ${port}" owns_port
 wait_for "/health served" serves_health
 wait_for "container healthy" is_healthy
