@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -216,7 +217,8 @@ func TestHistoryNotesCSSCheckScopesConflicts(t *testing.T) {
 		{"min-width at narrow limit conflict", base + "@media (min-width: 760px) { " + notes + " { white-space: normal; } }", false},
 		{"min-width above narrow limit", base + "@media (min-width: 761px) { " + notes + " { white-space: normal; } }", true},
 		{"min-width in em conflict", base + "@media (min-width: 30em) { " + notes + " { white-space: normal; } }", false},
-		{"min-width in em above narrow limit", base + "@media (min-width: 60em) { " + notes + " { white-space: normal; } }", true},
+		{"min-width in em depends on initial font size", base + "@media (min-width: 60em) { " + notes + " { white-space: normal; } }", false},
+		{"min-width in rem depends on initial font size", base + "@media (min-width: 60rem) { " + notes + " { white-space: normal; } }", false},
 		{"min-width zero conflict", base + "@media (min-width: 0) { " + notes + " { white-space: normal; } }", false},
 		{"screen min-width inside narrow range conflict", base + "@media screen and (min-width: 600px) { " + notes + " { white-space: normal; } }", false},
 		{"min and max width within narrow range conflict", base + "@media (min-width: 600px) and (max-width: 700px) { " + notes + " { white-space: normal; } }", false},
@@ -234,6 +236,20 @@ func TestHistoryNotesCSSCheckScopesConflicts(t *testing.T) {
 		{"range between above narrow limit", base + "@media (800px <= width <= 1000px) { " + notes + " { white-space: normal; } }", true},
 		{"range without spaces conflict", base + "@media (width<=760px) { " + notes + " { white-space: normal; } }", false},
 		{"width with preference conflict", base + "@media (max-width: 760px) and (prefers-color-scheme: dark) { " + notes + " { white-space: normal; } }", false},
+		{"print with impossible width", base + "@media print and (min-width: 800px) and (max-width: 700px) { " + notes + " { white-space: normal; } }", true},
+		{"print with width conflict", base + "@media print and (min-width: 800px) { " + notes + " { white-space: normal; } }", false},
+		{"nested print with impossible width", base + "@media print { @media (width > 900px) and (width < 800px) { " + notes + " { white-space: normal; } } }", true},
+		{"grouped wide-only range keeps check", base + "@media ((width > 760px)) { " + notes + " { white-space: normal; } }", true},
+		{"grouped narrow range conflict", base + "@media ((min-width: 600px) and (max-width: 700px)) { " + notes + " { white-space: normal; } }", false},
+		{"grouped wide-only and keeps check", base + "@media ((min-width: 800px) and (max-width: 1000px)) { " + notes + " { white-space: normal; } }", true},
+		{"bare width with preference conflict", base + "@media (width) and (prefers-color-scheme: dark) { " + notes + " { white-space: normal; } }", false},
+		{"bare width conflict", base + "@media (width) { " + notes + " { white-space: normal; } }", false},
+		{"not print nested in print keeps check", base + "@media print { @media not print { " + notes + " { white-space: normal; } } }", true},
+		{"not print conflict", base + "@media not print { " + notes + " { white-space: normal; } }", false},
+		{"and at token boundary keeps bounds", base + "@media (min-width: 800px)and (min-width: 961px) { " + notes + " { white-space: normal; } }", true},
+		{"and at token boundary narrow conflict", base + "@media (min-width: 400px)and (max-width: 500px) { " + notes + " { white-space: normal; } }", false},
+		{"uppercase media print conflict", base + "@MEDIA print { " + notes + " { white-space: normal; } }", false},
+		{"mixed case media wide-only keeps check", base + "@Media (min-width: 961px) { " + notes + " { white-space: normal; } }", true},
 		{"negated media conflict", base + "@media not print { " + notes + " { white-space: normal; } }", false},
 		{"nested wide-only keeps check", base + "@media (max-width: 1200px) { @media (min-width: 961px) { " + notes + " { white-space: normal; } } }", true},
 		{"nested screen wide-only keeps check", base + "@media screen { @media (min-width: 961px) { " + notes + " { white-space: normal; } } }", true},
@@ -293,13 +309,17 @@ func (c mediaCond) and(o mediaCond) mediaCond {
 }
 
 // affectsHistoryLayouts reports whether the conditions can hold in the print layout or at some narrow-screen width.
-// Print counts only when named, width queries count when their range overlaps the narrow layout, and bare media types
-// (screen, all) count. Conditions that only add user preferences (color scheme, motion) cannot replace the rules.
+// Print counts only when named and its width bounds are satisfiable, width queries count when their range overlaps the
+// narrow layout, and bare media types (screen, all) count. Conditions that only add user preferences (color scheme, motion) cannot replace the rules.
 func (c mediaCond) affectsHistoryLayouts() bool {
+	lo := math.Max(c.lo, 0)
+	if lo > c.hi { // no width satisfies every bound, in any medium
+		return false
+	}
 	if c.print && c.namesPrint {
 		return true
 	}
-	return c.screen && (c.hasWidth || !c.hasOther) && math.Max(c.lo, 0) <= math.Min(c.hi, narrowLayoutMaxWidth)
+	return c.screen && (c.hasWidth || !c.hasOther) && lo <= narrowLayoutMaxWidth
 }
 
 // bound applies "width op v" to c.
@@ -322,26 +342,87 @@ func (c mediaCond) bound(op string, v float64) mediaCond {
 
 var mediaRange = regexp.MustCompile(`^(?:([^<>=\s]+)\s*(<=|>=|<|>|=)\s*)?width(?:\s*(<=|>=|<|>|=)\s*([^<>=\s]+))?$`)
 
+// parseMediaLength reads a px or unitless length. em and rem lengths depend on the initial font size, which is not
+// known, so they are not read and the caller keeps the condition unbounded.
 func parseMediaLength(s string) (float64, bool) {
+	v, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(s), "px"), 64)
+	return v, err == nil
+}
+
+// unwrapParens strips one pair of parentheses that enclose all of s.
+func unwrapParens(s string) (string, bool) {
 	s = strings.TrimSpace(s)
-	scale := 1.0
-	for _, unit := range []struct {
-		suffix string
-		scale  float64
-	}{{"px", 1}, {"rem", 16}, {"em", 16}} {
-		if strings.HasSuffix(s, unit.suffix) {
-			s, scale = strings.TrimSuffix(s, unit.suffix), unit.scale
-			break
+	if !strings.HasPrefix(s, "(") || !strings.HasSuffix(s, ")") {
+		return s, false
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 && i != len(s)-1 {
+				return s, false
+			}
 		}
 	}
-	v, err := strconv.ParseFloat(s, 64)
-	return v * scale, err == nil
+	return strings.TrimSpace(s[1 : len(s)-1]), true
+}
+
+// splitMediaAnd splits s at each top-level "and" keyword. The keyword ends at a CSS token boundary, so it may directly
+// follow a closing parenthesis as in "(min-width: 800px)and (max-width: 900px)".
+func splitMediaAnd(s string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '(':
+			depth++
+		case s[i] == ')':
+			depth--
+		case depth == 0 && i > 0 && strings.HasPrefix(s[i:], "and ") && (s[i-1] == ' ' || s[i-1] == ')'):
+			parts = append(parts, s[start:i])
+			start = i + len("and")
+		}
+	}
+	return append(parts, s[start:])
+}
+
+// narrow applies an "and" chain of media types and features to c.
+func (c mediaCond) narrow(expr string) mediaCond {
+	for _, part := range splitMediaAnd(expr) {
+		switch part = strings.TrimSpace(part); {
+		case part == "":
+		case part == "print":
+			c.screen, c.namesPrint = false, true
+		case part == "screen":
+			c.print = false
+		case part == "all":
+		case strings.HasPrefix(part, "("):
+			c = parseMediaFeature(c, part)
+		default: // other media types (tv, speech, ...) never match the layouts the check covers
+			c.screen, c.print = false, false
+		}
+	}
+	return c
 }
 
 // parseMediaFeature narrows c by one parenthesized media feature, in either the min-/max- or the range syntax. A width
 // condition it cannot read is kept unbounded so it still counts as a width query.
 func parseMediaFeature(c mediaCond, feature string) mediaCond {
-	feature = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(feature, "("), ")"))
+	inner, ok := unwrapParens(feature)
+	switch {
+	case !ok: // e.g. "(a) or (b)": too loose to read
+		if strings.Contains(feature, "width") {
+			c.hasWidth = true
+		} else {
+			c.hasOther = true
+		}
+		return c
+	case strings.HasPrefix(inner, "("): // grouped conditions keep their bounds
+		return c.narrow(inner)
+	}
+	feature = inner
 	if name, value, ok := strings.Cut(feature, ":"); ok {
 		if v, parsed := parseMediaLength(value); parsed {
 			switch strings.TrimSpace(name) {
@@ -356,6 +437,8 @@ func parseMediaFeature(c mediaCond, feature string) mediaCond {
 	} else if m := mediaRange.FindStringSubmatch(feature); m != nil {
 		flip := map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<=", "=": "="}
 		next, parsed := c, true
+		// Set up front so the bare "(width)" boolean form counts as a width condition too.
+		next.hasWidth = true
 		if m[1] != "" { // "<length> op width"
 			v, ok := parseMediaLength(m[1])
 			next, parsed = next.bound(flip[m[2]], v), parsed && ok
@@ -377,40 +460,32 @@ func parseMediaFeature(c mediaCond, feature string) mediaCond {
 }
 
 // parseMediaQuery reads one comma-separated media query. A negated query is treated as applying everywhere, so a
-// conflicting declaration inside it is never missed.
+// conflicting declaration inside it is never missed, except for a bare "not print", which is everything but print.
 func parseMediaQuery(query string) mediaCond {
 	query = strings.ToLower(strings.TrimSpace(query))
 	c := anyMedia()
-	if strings.HasPrefix(query, "not ") {
+	switch {
+	case query == "not print":
+		c.print = false
+	case strings.HasPrefix(query, "not "):
 		c.namesPrint = true
-		return c
-	}
-	for _, part := range strings.Split(strings.TrimPrefix(query, "only "), " and ") {
-		switch part = strings.TrimSpace(part); {
-		case part == "":
-		case part == "print":
-			c.screen, c.namesPrint = false, true
-		case part == "screen":
-			c.print = false
-		case part == "all":
-		case strings.HasPrefix(part, "("):
-			c = parseMediaFeature(c, part)
-		default: // other media types (tv, speech, ...) never match the layouts the check covers
-			c.screen, c.print = false, false
-		}
+	default:
+		c = c.narrow(strings.TrimPrefix(query, "only "))
 	}
 	return c
 }
 
-// mediaConds expands an at-rule prelude into the alternatives, one per comma-separated query, it can match. Anything
-// that is not a media query (@supports, @layer, ...) is treated as applying everywhere.
+// mediaConds expands an at-rule prelude into the distinct alternatives, one per comma-separated query, it can match.
+// Anything that is not a media query (@supports, @layer, ...) is treated as applying everywhere.
 func mediaConds(prelude string) []mediaCond {
-	if !strings.HasPrefix(prelude, "@media") {
+	if len(prelude) < len("@media") || !strings.EqualFold(prelude[:len("@media")], "@media") {
 		return []mediaCond{anyMedia()}
 	}
 	var conds []mediaCond
-	for _, query := range strings.Split(strings.TrimPrefix(prelude, "@media"), ",") {
-		conds = append(conds, parseMediaQuery(query))
+	for _, query := range strings.Split(prelude[len("@media"):], ",") {
+		if c := parseMediaQuery(query); !slices.Contains(conds, c) {
+			conds = append(conds, c)
+		}
 	}
 	return conds
 }
@@ -420,10 +495,13 @@ func mediaConds(prelude string) []mediaCond {
 func scopeAffectsHistoryLayouts(preludes []string) bool {
 	conds := []mediaCond{anyMedia()}
 	for _, prelude := range preludes {
+		inners := mediaConds(prelude)
 		var next []mediaCond
 		for _, outer := range conds {
-			for _, inner := range mediaConds(prelude) {
-				next = append(next, outer.and(inner))
+			for _, inner := range inners {
+				if c := outer.and(inner); !slices.Contains(next, c) {
+					next = append(next, c)
+				}
 			}
 		}
 		conds = next
@@ -508,6 +586,24 @@ func historyNotesKeepLineBreaks(css string) (bool, error) {
 		return false, errors.New("unbalanced braces in css")
 	}
 	return override, nil
+}
+
+func TestHistoryNotesCSSCheckDedupesNestedQueryLists(t *testing.T) {
+	const depth = 24
+	wrapped := ".history-sheet .history-table td.history-notes { white-space: normal; }"
+	for range depth {
+		wrapped = "@media (min-width: 961px), (min-width: 1000px), (min-width: 961px), (min-width: 1000px) { " + wrapped + " }"
+	}
+	css := "@media (max-width: 760px) { .history-sheet .history-table td { white-space: normal; } }" +
+		"@media print { .history-sheet .history-table th, .history-sheet .history-table td { white-space: normal; } }" +
+		".history-sheet .history-table td.history-notes { white-space: pre-line; }" + wrapped
+	got, err := historyNotesKeepLineBreaks(css)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got {
+		t.Fatal("nested wide-only query lists should keep the check passing")
+	}
 }
 
 func TestVehicleHistoryWithoutRecords(t *testing.T) {
