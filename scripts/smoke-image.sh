@@ -33,7 +33,13 @@ cleanup() {
 	docker rm -f "$name" >/dev/null 2>&1 || true
 	exit "$status"
 }
-trap cleanup EXIT
+
+# The container shares the host network, so anything already listening on the
+# port would answer /health in its place.
+if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+	echo "port ${port} is already in use on the host" >&2
+	exit 1
+fi
 
 # Host networking lets the container reach a Postgres published on the host.
 # The health flags only shorten the image's 30 s interval; the probe command
@@ -44,6 +50,9 @@ DATABASE_URL="$CARMA_TEST_DATABASE_URL" docker run --detach --name "$name" \
 	--env METRICS_ADDR=off \
 	--health-interval 2s --health-start-period 0s --health-retries 3 \
 	"$image" >/dev/null
+# Armed only once docker run has created the container, so a failed run (such as
+# a name clash) never removes someone else's container.
+trap cleanup EXIT
 
 # wait_for DESCRIPTION COMMAND...: retry COMMAND once a second, up to 30 times.
 # A container that exited (including one that could not bind the port) fails

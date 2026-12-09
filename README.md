@@ -102,9 +102,10 @@ On pull requests, CI also builds the image, checks its contents, and smoke-tests
 with `scripts/smoke-image.sh IMAGE`. The script starts the container on the host
 network against the CI Postgres (`CARMA_TEST_DATABASE_URL`) with development auth,
 fails unless `/health` answers and Docker reports the container healthy (the
-Dockerfile's HEALTHCHECK, run every 2 s instead of 30 s), polling once a second for up
-to 30 seconds, and prints the container logs on failure. The CI step has a
-`timeout-minutes` as the outer bound. It needs no extra secrets. To run it locally,
+Dockerfile's HEALTHCHECK, run every 2 s instead of 30 s), polling up to 30 times, a
+second apart, for each check, and prints the container logs on failure. It also fails
+if anything is already listening on port 4700. The CI step has a `timeout-minutes` as
+the outer bound. It needs no extra secrets. To run it locally,
 point `CARMA_TEST_DATABASE_URL` at a **disposable test database** (for example the
 Compose Postgres from `make test-integration`), never a database holding real data:
 starting Carma runs session cleanup and background jobs against it. Without the
