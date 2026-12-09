@@ -106,7 +106,8 @@ inside it, so another server on that port cannot pass for it), `/health` answers
 Docker reports the container healthy (the Dockerfile's HEALTHCHECK, run every 2 s
 instead of 30 s), polling up to 30 times, a second apart, for each check, and prints
 the container logs on failure. It also fails if anything is already listening on
-port 4700 before the container starts. The CI step has a five-minute
+IPv4 loopback (127.0.0.1) port 4700 before the container starts; the check does not
+probe IPv6 or other addresses. The CI step has a five-minute
 `timeout-minutes` as the outer bound. It needs no extra secrets. To run it locally,
 point `CARMA_TEST_DATABASE_URL` at a **disposable test database** (for example the
 Compose Postgres from `make test-integration`), never a database holding real data:
