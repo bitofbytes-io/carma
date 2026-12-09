@@ -32,7 +32,8 @@ cleanup() {
 		echo "::endgroup::"
 		docker inspect --format '{{json .State.Health}}' "$cid" 2>&1 || true
 	fi
-	docker rm -f "$cid" >/dev/null 2>&1 || true
+	# A failed removal is reported with the ID but never changes the exit status.
+	docker rm -f "$cid" >/dev/null || echo "failed to remove container $cid" >&2
 	exit "$status"
 }
 
