@@ -179,22 +179,27 @@ func TestHistorySheetNotesKeepLineBreaksInPrintAndNarrowLayouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The stylesheet is formatted one declaration per line. Collapse formatting whitespace but keep
-	// the single spaces that are descendant combinators, so td.history-notes and td .history-notes
-	// stay distinct selectors.
+	// Strip comments and normalize formatting whitespace while preserving descendant combinators.
+	comments := regexp.MustCompile(`(?s)/\*.*?\*/`)
 	punctuation := regexp.MustCompile(`\s*([{};,])\s*`)
-	compact := func(s string) string {
-		s = strings.Join(strings.Fields(s), " ")
-		s = punctuation.ReplaceAllString(s, "$1")
-		s = strings.ReplaceAll(s, ": ", ":")
-		return strings.ReplaceAll(s, ";}", "}")
+	body := strings.Join(strings.Fields(comments.ReplaceAllString(string(css), "")), " ")
+	body = punctuation.ReplaceAllString(body, "$1")
+
+	// Match white-space as a complete declaration anywhere in its rule.
+	rules := regexp.MustCompile(`([^{}]+)\{(?:[^{}]*;)?white-space\s*:\s*(normal|pre-line)(?:;[^{}]*)?\}`)
+	var narrow, printed, override bool
+	for _, rule := range rules.FindAllStringSubmatch(body, -1) {
+		selector, value := rule[1], rule[2]
+		switch {
+		case selector == ".history-sheet .history-table td" && value == "normal":
+			narrow = true
+		case selector == ".history-sheet .history-table th,.history-sheet .history-table td" && value == "normal":
+			printed = true
+		case selector == ".history-sheet .history-table td.history-notes" && value == "pre-line":
+			override = narrow && printed
+		}
 	}
-	body := compact(string(css))
-	notes := compact(`.history-sheet .history-table td.history-notes{white-space:pre-line}`)
-	narrow := strings.Index(body, compact(`.history-sheet .history-table td{border:0;padding:2px 0;text-align:left;white-space:normal}`))
-	printed := strings.Index(body, compact(`.history-sheet .history-table th,.history-sheet .history-table td{display:table-cell;width:auto;white-space:normal;overflow-wrap:break-word;`))
-	override := strings.LastIndex(body, notes)
-	if narrow < 0 || printed < 0 || override < 0 || override < narrow || override < printed {
+	if !override {
 		t.Fatalf("notes line breaks are not preserved after the sheet cell white-space rules")
 	}
 }
