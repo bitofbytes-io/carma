@@ -86,8 +86,16 @@ carma/
 - Full page loads render complete templates; HTMX requests (`HX-Request` header)
   render partials (e.g. the records table body after a filter change, the reminder
   panel after logging a record).
-- Mutations are form POSTs. Same-origin middleware (as in dined) protects against
-  CSRF for cookie-authenticated form posts.
+- Mutations are form POSTs. The router wraps every request in the standard
+  library's `http.CrossOriginProtection` (Go 1.25+) to guard cookie-authenticated
+  form posts against CSRF. Safe methods (GET, HEAD, OPTIONS) always pass. For
+  other methods it checks `Sec-Fetch-Site` first (`same-origin` and `none` pass,
+  anything else is rejected with 403), and falls back to comparing the `Origin`
+  host with the request `Host` when that header is absent. If both `Origin` and
+  `Sec-Fetch-Site` are missing, the request is allowed: it is assumed not to come
+  from a browser (or from a browser too old to send either header), so there is
+  no cross-origin signal to reject. The session cookie is `SameSite=Lax` as an
+  additional layer, and there is no `Referer` fallback.
 - Records list querying (search/sort/filter) is one parameterized SQL query; the
   same query feeds both the HTML table and the CSV export, so exports always match
   the on-screen view.
