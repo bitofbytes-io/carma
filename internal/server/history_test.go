@@ -185,11 +185,16 @@ func TestHistorySheetNotesKeepLineBreaksInPrintAndNarrowLayouts(t *testing.T) {
 	body := strings.Join(strings.Fields(comments.ReplaceAllString(string(css), "")), " ")
 	body = punctuation.ReplaceAllString(body, "$1")
 
-	// Match white-space as a complete declaration anywhere in its rule.
-	rules := regexp.MustCompile(`([^{}]+)\{(?:[^{}]*;)?white-space\s*:\s*(normal|pre-line)(?:;[^{}]*)?\}`)
+	// Resolve the effective (last) white-space declaration in each rule, regardless of other declarations.
+	rules := regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
 	var narrow, printed, override bool
 	for _, rule := range rules.FindAllStringSubmatch(body, -1) {
-		selector, value := rule[1], rule[2]
+		selector, value := rule[1], ""
+		for _, decl := range strings.Split(rule[2], ";") {
+			if name, v, ok := strings.Cut(decl, ":"); ok && strings.TrimSpace(name) == "white-space" {
+				value = strings.TrimSpace(v)
+			}
+		}
 		switch {
 		case selector == ".history-sheet .history-table td" && value == "normal":
 			narrow = true
