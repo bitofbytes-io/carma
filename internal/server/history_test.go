@@ -494,9 +494,9 @@ func mediaConds(prelude string) []mediaCond {
 	return conds
 }
 
-// scopeAffectsHistoryLayouts evaluates nested at-rule preludes together, since a rule inside them only applies when
-// every one holds at once: a wide-only query nested in a broader one does not reach the narrow layout.
-func scopeAffectsHistoryLayouts(preludes []string) bool {
+// scopeConds combines nested at-rule preludes into the distinct conditions a rule inside them can match, since it only
+// applies when every one holds at once.
+func scopeConds(preludes []string) []mediaCond {
 	conds := []mediaCond{anyMedia()}
 	for _, prelude := range preludes {
 		inners := mediaConds(prelude)
@@ -510,7 +510,13 @@ func scopeAffectsHistoryLayouts(preludes []string) bool {
 		}
 		conds = next
 	}
-	for _, c := range conds {
+	return conds
+}
+
+// scopeAffectsHistoryLayouts reports whether a rule nested in the preludes can apply to the history layouts: a
+// wide-only query nested in a broader one does not reach the narrow layout.
+func scopeAffectsHistoryLayouts(preludes []string) bool {
+	for _, c := range scopeConds(preludes) {
 		if c.affectsHistoryLayouts() {
 			return true
 		}
@@ -593,11 +599,13 @@ func historyNotesKeepLineBreaks(css string) (bool, error) {
 }
 
 func TestHistoryNotesCSSCheckDedupesNestedQueryLists(t *testing.T) {
-	const depth = 24
-	wrapped := ".history-sheet .history-table td.history-notes { white-space: normal; }"
-	for range depth {
-		wrapped = "@media screen and (min-width: 961px), screen and (min-width: 1000px), screen and (min-width: 961px), screen and (min-width: 1000px) { " + wrapped + " }"
+	const queries = "@media screen and (min-width: 961px), screen and (min-width: 1000px), screen and (min-width: 961px)"
+	preludes := []string{queries, queries, queries}
+	// Without deduplication the three lists would expand to 27 combinations; only two distinct bounds remain.
+	if got := len(scopeConds(preludes)); got != 2 {
+		t.Fatalf("distinct combined conditions = %d, want 2", got)
 	}
+	wrapped := queries + " { " + queries + " { " + queries + " { .history-sheet .history-table td.history-notes { white-space: normal; } } } }"
 	css := "@media (max-width: 760px) { .history-sheet .history-table td { white-space: normal; } }" +
 		"@media print { .history-sheet .history-table th, .history-sheet .history-table td { white-space: normal; } }" +
 		".history-sheet .history-table td.history-notes { white-space: pre-line; }" + wrapped
