@@ -215,43 +215,43 @@ func TestHistoryNotesCSSCheckScopesConflicts(t *testing.T) {
 		{"unrelated screen min-width conflict", base + "@media screen and (min-width: 961px) { " + notes + " { white-space: normal; } }", true},
 		{"min-width inside narrow range conflict", base + "@media (min-width: 600px) { " + notes + " { white-space: normal; } }", false},
 		{"min-width at narrow limit conflict", base + "@media (min-width: 760px) { " + notes + " { white-space: normal; } }", false},
-		{"min-width above narrow limit", base + "@media (min-width: 761px) { " + notes + " { white-space: normal; } }", true},
+		{"min-width above narrow limit", base + "@media screen and (min-width: 761px) { " + notes + " { white-space: normal; } }", true},
 		{"min-width in em conflict", base + "@media (min-width: 30em) { " + notes + " { white-space: normal; } }", false},
 		{"min-width in em depends on initial font size", base + "@media (min-width: 60em) { " + notes + " { white-space: normal; } }", false},
 		{"min-width in rem depends on initial font size", base + "@media (min-width: 60rem) { " + notes + " { white-space: normal; } }", false},
 		{"min-width zero conflict", base + "@media (min-width: 0) { " + notes + " { white-space: normal; } }", false},
 		{"screen min-width inside narrow range conflict", base + "@media screen and (min-width: 600px) { " + notes + " { white-space: normal; } }", false},
 		{"min and max width within narrow range conflict", base + "@media (min-width: 600px) and (max-width: 700px) { " + notes + " { white-space: normal; } }", false},
-		{"min and max width above narrow range", base + "@media (min-width: 800px) and (max-width: 1000px) { " + notes + " { white-space: normal; } }", true},
+		{"min and max width above narrow range", base + "@media screen and (min-width: 800px) and (max-width: 1000px) { " + notes + " { white-space: normal; } }", true},
 		{"exact width conflict", base + "@media (width: 500px) { " + notes + " { white-space: normal; } }", false},
 		{"range max conflict", base + "@media (width <= 760px) { " + notes + " { white-space: normal; } }", false},
 		{"range exclusive max conflict", base + "@media (width < 600px) { " + notes + " { white-space: normal; } }", false},
 		{"range min conflict", base + "@media (width >= 600px) { " + notes + " { white-space: normal; } }", false},
 		{"range min at narrow limit conflict", base + "@media (width >= 760px) { " + notes + " { white-space: normal; } }", false},
-		{"range exclusive min at narrow limit", base + "@media (width > 760px) { " + notes + " { white-space: normal; } }", true},
-		{"range min above narrow limit", base + "@media (width >= 961px) { " + notes + " { white-space: normal; } }", true},
+		{"range exclusive min at narrow limit", base + "@media screen and (width > 760px) { " + notes + " { white-space: normal; } }", true},
+		{"range min above narrow limit", base + "@media screen and (width >= 961px) { " + notes + " { white-space: normal; } }", true},
 		{"range flipped conflict", base + "@media (760px >= width) { " + notes + " { white-space: normal; } }", false},
-		{"range flipped above narrow limit", base + "@media (961px <= width) { " + notes + " { white-space: normal; } }", true},
+		{"range flipped above narrow limit", base + "@media screen and (961px <= width) { " + notes + " { white-space: normal; } }", true},
 		{"range between conflict", base + "@media (400px <= width <= 700px) { " + notes + " { white-space: normal; } }", false},
-		{"range between above narrow limit", base + "@media (800px <= width <= 1000px) { " + notes + " { white-space: normal; } }", true},
+		{"range between above narrow limit", base + "@media screen and (800px <= width <= 1000px) { " + notes + " { white-space: normal; } }", true},
 		{"range without spaces conflict", base + "@media (width<=760px) { " + notes + " { white-space: normal; } }", false},
 		{"width with preference conflict", base + "@media (max-width: 760px) and (prefers-color-scheme: dark) { " + notes + " { white-space: normal; } }", false},
 		{"print with impossible width", base + "@media print and (min-width: 800px) and (max-width: 700px) { " + notes + " { white-space: normal; } }", true},
 		{"print with width conflict", base + "@media print and (min-width: 800px) { " + notes + " { white-space: normal; } }", false},
 		{"nested print with impossible width", base + "@media print { @media (width > 900px) and (width < 800px) { " + notes + " { white-space: normal; } } }", true},
-		{"grouped wide-only range keeps check", base + "@media ((width > 760px)) { " + notes + " { white-space: normal; } }", true},
+		{"grouped wide-only screen range keeps check", base + "@media screen and ((width > 760px)) { " + notes + " { white-space: normal; } }", true},
+		{"grouped unqualified wide range conflicts in print", base + "@media ((width > 760px)) { " + notes + " { white-space: normal; } }", false},
 		{"grouped narrow range conflict", base + "@media ((min-width: 600px) and (max-width: 700px)) { " + notes + " { white-space: normal; } }", false},
-		{"grouped wide-only and keeps check", base + "@media ((min-width: 800px) and (max-width: 1000px)) { " + notes + " { white-space: normal; } }", true},
+		{"grouped wide-only and keeps check", base + "@media screen and ((min-width: 800px) and (max-width: 1000px)) { " + notes + " { white-space: normal; } }", true},
 		{"bare width with preference conflict", base + "@media (width) and (prefers-color-scheme: dark) { " + notes + " { white-space: normal; } }", false},
 		{"bare width conflict", base + "@media (width) { " + notes + " { white-space: normal; } }", false},
 		{"not print nested in print keeps check", base + "@media print { @media not print { " + notes + " { white-space: normal; } } }", true},
 		{"not print conflict", base + "@media not print { " + notes + " { white-space: normal; } }", false},
-		{"and at token boundary keeps bounds", base + "@media (min-width: 800px)and (min-width: 961px) { " + notes + " { white-space: normal; } }", true},
+		{"and at token boundary keeps bounds", base + "@media screen and (min-width: 800px)and (min-width: 961px) { " + notes + " { white-space: normal; } }", true},
 		{"and at token boundary narrow conflict", base + "@media (min-width: 400px)and (max-width: 500px) { " + notes + " { white-space: normal; } }", false},
 		{"uppercase media print conflict", base + "@MEDIA print { " + notes + " { white-space: normal; } }", false},
-		{"mixed case media wide-only keeps check", base + "@Media (min-width: 961px) { " + notes + " { white-space: normal; } }", true},
-		{"negated media conflict", base + "@media not print { " + notes + " { white-space: normal; } }", false},
-		{"nested wide-only keeps check", base + "@media (max-width: 1200px) { @media (min-width: 961px) { " + notes + " { white-space: normal; } } }", true},
+		{"mixed case media wide-only keeps check", base + "@Media screen and (min-width: 961px) { " + notes + " { white-space: normal; } }", true},
+		{"nested wide-only keeps check", base + "@media screen and (max-width: 1200px) { @media (min-width: 961px) { " + notes + " { white-space: normal; } } }", true},
 		{"nested screen wide-only keeps check", base + "@media screen { @media (min-width: 961px) { " + notes + " { white-space: normal; } } }", true},
 		{"nested range wide-only keeps check", base + "@media screen { @media (width >= 961px) { " + notes + " { white-space: normal; } } }", true},
 		{"nested disjoint widths keep check", base + "@media (max-width: 500px) { @media (min-width: 600px) { " + notes + " { white-space: normal; } } }", true},
@@ -260,7 +260,7 @@ func TestHistoryNotesCSSCheckScopesConflicts(t *testing.T) {
 		{"nested screen and print keeps check", base + "@media screen { @media print { " + notes + " { white-space: normal; } } }", true},
 		{"nested motion in screen keeps check", base + "@media screen { @media (prefers-reduced-motion: reduce) { " + notes + " { white-space: normal; } } }", true},
 		{"unscoped conflict", base + notes + " { white-space: normal; }", false},
-		{"unrelated wide screen conflict", base + "@media (min-width: 961px) { " + notes + " { white-space: nowrap; } }", true},
+		{"unrelated wide screen conflict", base + "@media screen and (min-width: 961px) { " + notes + " { white-space: nowrap; } }", true},
 		{"unrelated motion conflict", base + "@media (prefers-reduced-motion: reduce) { " + notes + " { white-space: normal; } }", true},
 		{"unrelated dark conflict", base + "@media (prefers-color-scheme: dark) { " + notes + " { white-space: normal; } }", true},
 		{"scoped pre-line keeps check", base + "@media print { " + notes + " { white-space: pre-line; } }", true},
@@ -309,14 +309,15 @@ func (c mediaCond) and(o mediaCond) mediaCond {
 }
 
 // affectsHistoryLayouts reports whether the conditions can hold in the print layout or at some narrow-screen width.
-// Print counts only when named and its width bounds are satisfiable, width queries count when their range overlaps the
-// narrow layout, and bare media types (screen, all) count. Conditions that only add user preferences (color scheme, motion) cannot replace the rules.
+// Print counts when it is named or a width query does not exclude it, as long as the width bounds are satisfiable;
+// width queries count when their range overlaps the narrow layout, and bare media types (screen, all) count. Conditions that only add user preferences (color scheme, motion) cannot replace the rules.
 func (c mediaCond) affectsHistoryLayouts() bool {
 	lo := math.Max(c.lo, 0)
 	if lo > c.hi { // no width satisfies every bound, in any medium
 		return false
 	}
-	if c.print && c.namesPrint {
+	// A width query without a screen qualifier also matches printed pages whose page box is that wide.
+	if c.print && (c.namesPrint || c.hasWidth) {
 		return true
 	}
 	return c.screen && (c.hasWidth || !c.hasOther) && lo <= narrowLayoutMaxWidth
@@ -592,7 +593,7 @@ func TestHistoryNotesCSSCheckDedupesNestedQueryLists(t *testing.T) {
 	const depth = 24
 	wrapped := ".history-sheet .history-table td.history-notes { white-space: normal; }"
 	for range depth {
-		wrapped = "@media (min-width: 961px), (min-width: 1000px), (min-width: 961px), (min-width: 1000px) { " + wrapped + " }"
+		wrapped = "@media screen and (min-width: 961px), screen and (min-width: 1000px), screen and (min-width: 961px), screen and (min-width: 1000px) { " + wrapped + " }"
 	}
 	css := "@media (max-width: 760px) { .history-sheet .history-table td { white-space: normal; } }" +
 		"@media print { .history-sheet .history-table th, .history-sheet .history-table td { white-space: normal; } }" +
