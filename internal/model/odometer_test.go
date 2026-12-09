@@ -47,3 +47,23 @@ func TestParseOdometerMiles(t *testing.T) {
 		})
 	}
 }
+
+func TestGroupDigits(t *testing.T) {
+	for _, tc := range []struct {
+		n    int64
+		want string
+	}{
+		{0, "0"},
+		{7, "7"},
+		{999, "999"},
+		{1000, "1,000"},
+		{36000, "36,000"},
+		{123456, "123,456"},
+		{1234567, "1,234,567"},
+		{math.MaxInt64, "9,223,372,036,854,775,807"},
+	} {
+		if got := GroupDigits(tc.n); got != tc.want {
+			t.Errorf("GroupDigits(%d) = %q, want %q", tc.n, got, tc.want)
+		}
+	}
+}

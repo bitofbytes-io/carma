@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -333,26 +332,17 @@ func digestLine(item reminder.Result) string {
 		details = append(details, "due "+item.DueDate.Format("Jan 2, 2006"))
 	}
 	if item.DueMileage != nil {
-		details = append(details, "due at "+groupMiles(*item.DueMileage)+" mi")
+		details = append(details, "due at "+model.GroupDigits(*item.DueMileage)+" mi")
 	}
 	if item.Detail != "" {
 		// Miles left and the projected date, while the interval is not reached.
 		details = append(details, item.Detail)
 	} else if item.DueMileage != nil && item.Reminder.LatestOdometer != nil {
-		details = append(details, "now "+groupMiles(*item.Reminder.LatestOdometer)+" mi")
+		details = append(details, "now "+model.GroupDigits(*item.Reminder.LatestOdometer)+" mi")
 	}
 	line := "  - " + label + ": " + cleanBodyValue(item.Reminder.ServiceTypeName)
 	if len(details) > 0 {
 		line += " (" + strings.Join(details, "; ") + ")"
 	}
 	return line
-}
-
-// groupMiles formats a nonnegative mileage with comma separators.
-func groupMiles(n int64) string {
-	digits := strconv.FormatInt(n, 10)
-	for i := len(digits) - 3; i > 0; i -= 3 {
-		digits = digits[:i] + "," + digits[i:]
-	}
-	return digits
 }

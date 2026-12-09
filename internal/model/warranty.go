@@ -2,7 +2,6 @@ package model
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -55,17 +54,9 @@ func (r Record) WarrantyLimits() string {
 		parts = append(parts, r.WarrantyUntilOn.Format("Jan 2, 2006"))
 	}
 	if r.WarrantyUntilMiles != nil {
-		parts = append(parts, groupDigits(*r.WarrantyUntilMiles)+" mi")
+		parts = append(parts, GroupDigits(*r.WarrantyUntilMiles)+" mi")
 	}
 	return strings.Join(parts, " or ")
-}
-
-func groupDigits(n int64) string {
-	digits := fmt.Sprintf("%d", n)
-	for i := len(digits) - 3; i > 0; i -= 3 {
-		digits = digits[:i] + "," + digits[i:]
-	}
-	return digits
 }
 
 // ErrWarrantyBeforeService is returned when a warranty ends before the work.
