@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -178,10 +179,15 @@ func TestHistorySheetNotesKeepLineBreaksInPrintAndNarrowLayouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The stylesheet is formatted one declaration per line, so compare with all whitespace
-	// and the last declaration's semicolon removed.
+	// The stylesheet is formatted one declaration per line. Collapse formatting whitespace but keep
+	// the single spaces that are descendant combinators, so td.history-notes and td .history-notes
+	// stay distinct selectors.
+	punctuation := regexp.MustCompile(`\s*([{};,])\s*`)
 	compact := func(s string) string {
-		return strings.ReplaceAll(strings.Join(strings.Fields(s), ""), ";}", "}")
+		s = strings.Join(strings.Fields(s), " ")
+		s = punctuation.ReplaceAllString(s, "$1")
+		s = strings.ReplaceAll(s, ": ", ":")
+		return strings.ReplaceAll(s, ";}", "}")
 	}
 	body := compact(string(css))
 	notes := compact(`.history-sheet .history-table td.history-notes{white-space:pre-line}`)
