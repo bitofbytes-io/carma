@@ -9,7 +9,7 @@ TAG ?= dev
 PLATFORMS ?= linux/arm64/v8
 GOCACHE ?= /tmp/carma-go-cache
 # renovate: datasource=github-releases depName=golangci/golangci-lint
-GOLANGCI_LINT_VERSION := v2.15.0
+GOLANGCI_LINT_VERSION := v2.16.0
 
 .PHONY: run test test-integration lint vuln build migrate db-up db-down docker-build docker-buildx
 
