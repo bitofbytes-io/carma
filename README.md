@@ -11,7 +11,7 @@ container build, and CI workflow described by the project plan.
 
 ## Local development
 
-Requirements: Go 1.26.x and Docker. Race-enabled tests also require
+Requirements: Go 1.27.x and Docker. Race-enabled tests also require
 `CGO_ENABLED=1`, a [supported OS/architecture](https://go.dev/doc/articles/race_detector#Requirements),
 and an installed C compiler on non-macOS systems.
 
