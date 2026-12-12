@@ -9,7 +9,7 @@ automatic migration job in the deploy hook.
 
 | Layer | Choice | Precedent |
 |---|---|---|
-| Language | Go (latest stable, currently 1.26.x) | dined |
+| Language | Go (latest stable, currently 1.27.x) | dined |
 | HTTP router | chi (`github.com/go-chi/chi/v5`) | dined, noted |
 | Frontend | Server-rendered HTML + HTMX (`static/htmx.min.js`), hand-authored CSS | dined |
 | Database | PostgreSQL on bahamut (`192.168.1.2:8432`), database `carma` | both |
