@@ -10,11 +10,12 @@ import (
 	"github.com/bitofbytes-io/carma/internal/middleware"
 	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/bitofbytes-io/carma/internal/repository"
+	"github.com/bitofbytes-io/carma/internal/ui"
 )
 
-func (s *Server) base(request *http.Request, title string) (pageData, error) {
+func (s *Server) base(request *http.Request, title string) (ui.PageData, error) {
 	vehicles, err := s.store.ListVehicles(request.Context(), false, s.today())
-	return pageData{
+	return ui.PageData{
 		Title:         title,
 		Authenticated: true,
 		User:          middleware.User(request),
@@ -23,7 +24,7 @@ func (s *Server) base(request *http.Request, title string) (pageData, error) {
 	}, err
 }
 
-func (s *Server) render(response http.ResponseWriter, status int, name string, data pageData) {
+func (s *Server) render(response http.ResponseWriter, status int, name string, data ui.PageData) {
 	response.Header().Set("Content-Type", "text/html; charset=utf-8")
 	response.WriteHeader(status)
 	if err := s.ui.Render(response, name, data); err != nil {

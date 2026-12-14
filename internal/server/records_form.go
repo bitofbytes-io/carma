@@ -7,6 +7,7 @@ import (
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/repository"
+	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/google/uuid"
 )
 
@@ -95,7 +96,7 @@ func (s *Server) editRecord(response http.ResponseWriter, request *http.Request)
 	s.render(response, 200, "record-form", data)
 }
 
-func (s *Server) recordFormData(request *http.Request, vehicle model.Vehicle, record model.Record, editing bool) (pageData, error) {
+func (s *Server) recordFormData(request *http.Request, vehicle model.Vehicle, record model.Record, editing bool) (ui.PageData, error) {
 	data, err := s.base(request, "Record")
 	if err != nil {
 		return data, err

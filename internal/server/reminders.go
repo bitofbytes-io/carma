@@ -10,6 +10,7 @@ import (
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/reminder"
+	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
@@ -218,7 +219,7 @@ func (s *Server) writeReminders(response http.ResponseWriter, request *http.Requ
 	}
 }
 
-func (s *Server) reminderPageData(request *http.Request, vehicle model.Vehicle) (pageData, error) {
+func (s *Server) reminderPageData(request *http.Request, vehicle model.Vehicle) (ui.PageData, error) {
 	data, err := s.base(request, "Reminders")
 	if err != nil {
 		return data, err
