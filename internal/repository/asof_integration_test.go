@@ -164,6 +164,8 @@ func TestVehicleMileageAndLastRecordAsOfToday(t *testing.T) {
 				t.Fatalf("last record dated %v, want none", listed.LastRecord.OccurredOn)
 			case !tc.wantLast.IsZero() && (listed.LastRecord == nil || !listed.LastRecord.OccurredOn.Equal(tc.wantLast)):
 				t.Fatalf("last record = %+v, want one dated %v", listed.LastRecord, tc.wantLast)
+			case listed.LastRecord != nil && listed.LastRecord.ServiceTypeName != "As-of service":
+				t.Fatalf("last record service type = %q, want %q", listed.LastRecord.ServiceTypeName, "As-of service")
 			}
 		})
 	}
