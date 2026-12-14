@@ -194,16 +194,16 @@ func TestUnreadableVehiclePhotoIsReportedNotSkipped(t *testing.T) {
 	f.s.EnableMetrics(m)
 	writeStore := &vehicleWriteErrorStore{Store: f.store, err: errors.New("must not write")}
 	f.s.store = writeStore
-	body, contentType := multipartFormBody(t, map[string]string{"nickname": "Outback"}, "photo", "", nil)
+	body, contentType := multipartFormBody(t, map[string]string{"nickname": "Outback"}, "photo", "car.png", []byte("\x89PNG\r\n\x1a\ncar"))
 	request := httptest.NewRequest(http.MethodPost, "http://example.com/vehicles", body)
 	request.AddCookie(f.cookie)
 	request.Header.Set("Origin", "http://example.com")
 	request.Header.Set("Content-Type", contentType)
-	// A submitted photo whose spooled content can no longer be opened.
-	request.MultipartForm = &multipart.Form{
-		Value: map[string][]string{"nickname": {"Outback"}},
-		File:  map[string][]*multipart.FileHeader{"photo": {{Filename: "car.jpg", Size: 1}}},
+	if err := request.ParseMultipartForm(1 << 20); err != nil {
+		t.Fatal(err)
 	}
+	// The otherwise valid submission's photo can no longer be opened.
+	request.MultipartForm.File["photo"][0] = &multipart.FileHeader{Filename: "car.png", Size: 1}
 	response := httptest.NewRecorder()
 	f.router.ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest || writeStore.called {
