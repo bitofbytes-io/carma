@@ -146,82 +146,62 @@ func TestVehiclePhotoIsPreservedWithoutUploadAndReplacedWithUpload(t *testing.T)
 
 func TestVehiclePhotoValidationRerenderUsesPersistedPhoto(t *testing.T) {
 	upload := append([]byte("\x89PNG\r\n\x1a\n"), []byte("transient")...)
-
-	t.Run("vehicle without existing photo", func(t *testing.T) {
-		f := setup(t)
-		vehicle := createVehicle(t, f)
-		tracker := &trackingAssetStore{Store: f.s.assets}
-		f.s.assets = tracker
-
-		b, ct := multipartFormBody(t, map[string]string{"nickname": "Outback", "year": "invalid"}, "photo", "transient.png", upload)
-		response := f.do(t, http.MethodPost, "/vehicles/"+vehicle.ID.String(), b, ct)
-		body := response.Body.String()
-		if response.Code != http.StatusBadRequest {
-			t.Fatalf("status=%d body=%s", response.Code, body)
-		}
-		for _, stale := range []string{`class="existing-photo"`, "This photo is already saved.", `/vehicles/` + vehicle.ID.String() + `/photo`} {
-			if strings.Contains(body, stale) {
-				t.Fatalf("validation rerender contains stale photo marker %q: %s", stale, body)
+	for _, tc := range []struct {
+		name  string
+		photo []byte
+	}{
+		{name: "vehicle without existing photo"},
+		{name: "vehicle with existing photo", photo: []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t)
+			vehicle := createVehicle(t, f)
+			if tc.photo != nil {
+				stored, err := f.s.assets.Save(t.Context(), bytes.NewReader(tc.photo), 1024)
+				if err != nil {
+					t.Fatal(err)
+				}
+				vehicle.PhotoKey = stored.Key
+				if _, _, err = f.store.UpdateVehicle(t.Context(), vehicle, f.s.today()); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-		if !strings.Contains(body, "Optional. Add a photo of your vehicle.") {
-			t.Fatalf("validation rerender is missing no-photo guidance: %s", body)
-		}
-		persisted, err := f.store.GetVehicle(t.Context(), vehicle.ID, f.s.today())
-		if err != nil || persisted.PhotoKey != "" {
-			t.Fatalf("validation changed persisted photo: vehicle=%+v err=%v", persisted, err)
-		}
-		if tracker.savedKey == "" || tracker.deletedKey != tracker.savedKey {
-			t.Fatalf("transient upload cleanup saved=%q deleted=%q", tracker.savedKey, tracker.deletedKey)
-		}
-		if object, err := tracker.Open(t.Context(), tracker.savedKey); err == nil {
-			_ = object.Close()
-			t.Fatalf("transient upload remains at %q", tracker.savedKey)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("checking transient upload cleanup: %v", err)
-		}
-	})
+			tracker := &trackingAssetStore{Store: f.s.assets}
+			f.s.assets = tracker
 
-	t.Run("vehicle with existing photo", func(t *testing.T) {
-		f := setup(t)
-		originalPhoto := []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10}
-		b, ct := multipartFormBody(t, map[string]string{"nickname": "Outback"}, "photo", "original.jpg", originalPhoto)
-		response := f.do(t, http.MethodPost, "/vehicles", b, ct)
-		if response.Code != http.StatusSeeOther {
-			t.Fatalf("create status=%d body=%s", response.Code, response.Body.String())
-		}
-		vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today())
-		if err != nil || len(vehicles) != 1 || vehicles[0].PhotoKey == "" {
-			t.Fatalf("created vehicle photo not persisted: vehicles=%+v err=%v", vehicles, err)
-		}
-		vehicle := vehicles[0]
-		tracker := &trackingAssetStore{Store: f.s.assets}
-		f.s.assets = tracker
-
-		b, ct = multipartFormBody(t, map[string]string{"nickname": "Outback", "year": "invalid"}, "photo", "transient.png", upload)
-		response = f.do(t, http.MethodPost, "/vehicles/"+vehicle.ID.String(), b, ct)
-		body := response.Body.String()
-		if response.Code != http.StatusBadRequest {
-			t.Fatalf("status=%d body=%s", response.Code, body)
-		}
-		for _, current := range []string{`class="existing-photo"`, "This photo is already saved.", `/vehicles/` + vehicle.ID.String() + `/photo`} {
-			if !strings.Contains(body, current) {
-				t.Fatalf("validation rerender is missing persisted photo marker %q: %s", current, body)
+			b, ct := multipartFormBody(t, map[string]string{"nickname": "Outback", "year": "invalid"}, "photo", "transient.png", upload)
+			response := f.do(t, http.MethodPost, "/vehicles/"+vehicle.ID.String(), b, ct)
+			body := response.Body.String()
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status=%d body=%s", response.Code, body)
 			}
-		}
-		persisted, err := f.store.GetVehicle(t.Context(), vehicle.ID, f.s.today())
-		if err != nil || persisted.PhotoKey != vehicle.PhotoKey {
-			t.Fatalf("validation changed persisted photo: vehicle=%+v err=%v", persisted, err)
-		}
-		if tracker.savedKey == "" || tracker.savedKey == vehicle.PhotoKey || tracker.deletedKey != tracker.savedKey {
-			t.Fatalf("transient upload cleanup saved=%q deleted=%q original=%q", tracker.savedKey, tracker.deletedKey, vehicle.PhotoKey)
-		}
-		object, err := tracker.Open(t.Context(), vehicle.PhotoKey)
-		if err != nil {
-			t.Fatalf("persisted photo cannot be opened: %v", err)
-		}
-		_ = object.Close()
-	})
+			hasPhoto := tc.photo != nil
+			for _, marker := range []string{`class="existing-photo"`, "This photo is already saved.", `/vehicles/` + vehicle.ID.String() + `/photo`} {
+				if strings.Contains(body, marker) != hasPhoto {
+					t.Fatalf("persisted photo marker %q present=%t, want %t: %s", marker, !hasPhoto, hasPhoto, body)
+				}
+			}
+			if strings.Contains(body, "Optional. Add a photo of your vehicle.") == hasPhoto {
+				t.Fatalf("no-photo guidance present=%t, want %t: %s", hasPhoto, !hasPhoto, body)
+			}
+			persisted, err := f.store.GetVehicle(t.Context(), vehicle.ID, f.s.today())
+			if err != nil || persisted.PhotoKey != vehicle.PhotoKey {
+				t.Fatalf("validation changed persisted photo: vehicle=%+v err=%v", persisted, err)
+			}
+			if tracker.savedKey == "" || tracker.savedKey == vehicle.PhotoKey || tracker.deletedKey != tracker.savedKey {
+				t.Fatalf("transient upload cleanup saved=%q deleted=%q original=%q", tracker.savedKey, tracker.deletedKey, vehicle.PhotoKey)
+			}
+			if object, err := tracker.Open(t.Context(), tracker.savedKey); err == nil {
+				_ = object.Close()
+				t.Fatalf("transient upload remains at %q", tracker.savedKey)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("checking transient upload cleanup: %v", err)
+			}
+			if hasPhoto {
+				assertPhotoExists(t, tracker, vehicle.PhotoKey)
+			}
+		})
+	}
 }
 
 func TestArchivedVehiclesPageListsOnlyArchivedVehicles(t *testing.T) {
