@@ -1,6 +1,7 @@
 package reminder
 
 import (
+	"errors"
 	"math"
 	"testing"
 	"time"
@@ -59,15 +60,33 @@ func TestEvaluateDimensionsAndBoundaries(t *testing.T) {
 	}
 }
 
+func TestMileageAtMaxInt64(t *testing.T) {
+	today := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
+	latest := i64p(math.MaxInt64 - 500)
+	r := model.Reminder{Enabled: true, IntervalMiles: i64p(500), StartingOdometer: latest, LatestOdometer: latest}
+	if got := Evaluate(r, today); got.Status != Soon || got.DueMileage == nil || *got.DueMileage != math.MaxInt64 {
+		t.Errorf("status=%s due mileage=%v, want due-soon at MaxInt64", got.Status, deref(got.DueMileage))
+	}
+	snooze, err := ResolveSnooze(SnoozePlus500Miles, "", "", today, latest)
+	if err != nil || snooze.UntilMiles == nil || *snooze.UntilMiles != math.MaxInt64 {
+		t.Errorf("+500 miles = %v err=%v, want MaxInt64", deref(snooze.UntilMiles), err)
+	}
+}
+
 func TestMileageOverflow(t *testing.T) {
 	today := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
 	latest := i64p(math.MaxInt64 - 499)
-	r := model.Reminder{Enabled: true, IntervalMiles: i64p(5000), StartingOdometer: latest, LatestOdometer: latest}
-	if got := Evaluate(r, today); got.Status != OK {
-		t.Errorf("status = %s, want ok", got.Status)
+	r := model.Reminder{Enabled: true, IntervalMiles: i64p(500), StartingOdometer: latest, LatestOdometer: latest}
+	if got := Evaluate(r, today); got.Status != OK || got.DueMileage != nil {
+		t.Errorf("status=%s due mileage=%v, want ok without due mileage", got.Status, deref(got.DueMileage))
 	}
-	if _, err := ResolveSnooze(SnoozePlus500Miles, "", "", today, latest); err == nil {
-		t.Error("accepted a snooze beyond the maximum mileage")
+	r.IntervalMonths = ip(6)
+	r.CreatedAt = today.AddDate(-1, 0, 0)
+	if got := Evaluate(r, today); got.Status != Due || got.DueMileage != nil {
+		t.Errorf("status=%s due mileage=%v, want overdue without due mileage", got.Status, deref(got.DueMileage))
+	}
+	if _, err := ResolveSnooze(SnoozePlus500Miles, "", "", today, latest); !errors.Is(err, ErrSnoozeMiles) {
+		t.Errorf("+500 miles err=%v, want %v", err, ErrSnoozeMiles)
 	}
 }
 
@@ -184,7 +203,7 @@ func TestEvaluateAllUsesVehicleMileageHint(t *testing.T) {
 	}
 }
 
-func deref(v *float64) any {
+func deref[T any](v *T) any {
 	if v == nil {
 		return nil
 	}
