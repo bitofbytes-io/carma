@@ -158,16 +158,15 @@ func EvaluateAll(reminders []model.Reminder, points []model.MileagePoint, today 
 	for _, point := range points {
 		byVehicle[point.VehicleID] = append(byVehicle[point.VehicleID], point)
 	}
-	rates := map[uuid.UUID]*float64{}
-	hints := map[uuid.UUID]string{}
+	estimates := map[uuid.UUID]mileageEstimate{}
 	for _, id := range ProjectionVehicles(reminders) {
-		rates[id] = EstimateMilesPerDay(byVehicle[id], today)
-		hints[id] = EstimateHint(byVehicle[id], today)
+		estimates[id] = estimateMileage(byVehicle[id], today)
 	}
 	results := make([]Result, 0, len(reminders))
 	for _, schedule := range reminders {
-		schedule.MilesPerDay = rates[schedule.VehicleID]
-		schedule.EstimateHint = hints[schedule.VehicleID]
+		estimate := estimates[schedule.VehicleID]
+		schedule.MilesPerDay = estimate.rate
+		schedule.EstimateHint = estimate.hint
 		results = append(results, Evaluate(schedule, today))
 	}
 	return results
@@ -177,36 +176,28 @@ func EvaluateAll(reminders []model.Reminder, points []model.MileagePoint, today 
 // due date can be estimated.
 var noHistoryHint = "log mileage on two dates " + strconv.Itoa(minEstimateSpanDays) + "+ days apart to estimate a date"
 
-// EstimateHint says what mileage history EstimateMilesPerDay still needs to
-// find a driving rate from points, or "" when it already has one.
-func EstimateHint(points []model.MileagePoint, today time.Time) string {
-	xs, _, first, last := windowPoints(points, today)
-	switch {
-	case len(xs) == 0:
-		return noHistoryHint
-	case len(xs) < 2 || last-first < minEstimateSpanDays:
+type mileageEstimate struct {
+	rate *float64
+	hint string
+}
+
+// estimateMileage returns the least-squares miles per day over the recent
+// window, or a hint explaining why a rate isn't available.
+func estimateMileage(points []model.MileagePoint, today time.Time) mileageEstimate {
+	xs, ys, first, last := windowPoints(points, today)
+	if len(xs) == 0 {
+		return mileageEstimate{hint: noHistoryHint}
+	}
+	if last-first < minEstimateSpanDays {
 		// A reading on or after this date spans enough days from the first.
 		from := today.AddDate(0, -EstimateWindowMonths, 0)
 		next := time.Date(from.Year(), from.Month(), from.Day()+int(first)+minEstimateSpanDays, 0, 0, 0, 0, today.Location())
 		if !next.After(today) {
-			return "log mileage again to estimate a date"
+			return mileageEstimate{hint: "log mileage again to estimate a date"}
 		}
-		return "log mileage again on or after " + shortDate(next, today) + " to estimate a date"
-	case EstimateMilesPerDay(points, today) == nil:
-		return "recent mileage isn't increasing, so no date estimate"
+		return mileageEstimate{hint: "log mileage again on or after " + shortDate(next, today) + " to estimate a date"}
 	}
-	return ""
-}
 
-// EstimateMilesPerDay fits a least-squares line through the points dated in
-// the EstimateWindowMonths up to today and returns its slope. It returns nil
-// when fewer than two points span at least minEstimateSpanDays, or when the
-// fitted mileage does not increase.
-func EstimateMilesPerDay(points []model.MileagePoint, today time.Time) *float64 {
-	xs, ys, first, last := windowPoints(points, today)
-	if len(xs) < 2 || last-first < minEstimateSpanDays {
-		return nil
-	}
 	var meanX, meanY float64
 	for i := range xs {
 		meanX += xs[i]
@@ -221,9 +212,9 @@ func EstimateMilesPerDay(points []model.MileagePoint, today time.Time) *float64 
 	}
 	slope := covariance / variance
 	if !(slope > 0) || math.IsInf(slope, 0) {
-		return nil
+		return mileageEstimate{hint: "recent mileage isn't increasing, so no date estimate"}
 	}
-	return &slope
+	return mileageEstimate{rate: &slope}
 }
 
 // windowPoints returns the points dated in the EstimateWindowMonths up to

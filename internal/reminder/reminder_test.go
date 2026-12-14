@@ -105,7 +105,7 @@ func TestCalendarMonthBehavior(t *testing.T) {
 
 func f64p(v float64) *float64 { return &v }
 
-func TestEstimateMilesPerDay(t *testing.T) {
+func TestEstimateMileage(t *testing.T) {
 	today := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
 	point := func(daysAgo int, miles int64) model.MileagePoint {
 		return model.MileagePoint{On: today.AddDate(0, 0, -daysAgo), Miles: miles}
@@ -114,51 +114,29 @@ func TestEstimateMilesPerDay(t *testing.T) {
 		name   string
 		points []model.MileagePoint
 		want   *float64
+		hint   string
 	}{
-		{name: "no points"},
-		{name: "one point", points: []model.MileagePoint{point(30, 1000)}},
-		{name: "span under two weeks", points: []model.MileagePoint{point(13, 1000), point(0, 1500)}},
+		{name: "no points", hint: "log mileage on two dates 14+ days apart to estimate a date"},
+		{name: "one point today", points: []model.MileagePoint{point(0, 8000)}, hint: "log mileage again on or after Aug 14 to estimate a date"},
+		{name: "one point", points: []model.MileagePoint{point(30, 1000)}, hint: "log mileage again to estimate a date"},
+		{name: "span under two weeks", points: []model.MileagePoint{point(13, 1000), point(0, 1500)}, hint: "log mileage again on or after Aug 1 to estimate a date"},
 		{name: "two points two weeks apart", points: []model.MileagePoint{point(14, 1000), point(0, 1420)}, want: f64p(30)},
 		{name: "linear fit", points: []model.MileagePoint{point(100, 1000), point(50, 1600), point(0, 2000)}, want: f64p(10)},
 		{name: "uneven points", points: []model.MileagePoint{point(60, 10000), point(45, 13000), point(0, 14000)}, want: f64p(110000.0 / 1950)},
 		{name: "older than twelve months ignored", points: []model.MileagePoint{point(400, 0), point(100, 1000), point(0, 2000)}, want: f64p(10)},
 		{name: "future dates ignored", points: []model.MileagePoint{point(-30, 99999), point(100, 1000), point(0, 2000)}, want: f64p(10)},
-		{name: "only old points", points: []model.MileagePoint{point(500, 0), point(400, 1000)}},
-		{name: "decreasing mileage", points: []model.MileagePoint{point(60, 2000), point(0, 1000)}},
-		{name: "flat mileage", points: []model.MileagePoint{point(60, 1000), point(0, 1000)}},
+		{name: "only old points", points: []model.MileagePoint{point(500, 0), point(400, 1000)}, hint: "log mileage on two dates 14+ days apart to estimate a date"},
+		{name: "decreasing mileage", points: []model.MileagePoint{point(60, 2000), point(0, 1000)}, hint: "recent mileage isn't increasing, so no date estimate"},
+		{name: "flat mileage", points: []model.MileagePoint{point(60, 1000), point(0, 1000)}, hint: "recent mileage isn't increasing, so no date estimate"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := EstimateMilesPerDay(tc.points, today)
-			if (got == nil) != (tc.want == nil) || (got != nil && math.Abs(*got-*tc.want) > 1e-9) {
-				t.Fatalf("got %v want %v", deref(got), deref(tc.want))
+			got := estimateMileage(tc.points, today)
+			if (got.rate == nil) != (tc.want == nil) || (got.rate != nil && math.Abs(*got.rate-*tc.want) > 1e-9) {
+				t.Fatalf("miles per day = %v, want %v", deref(got.rate), deref(tc.want))
 			}
-		})
-	}
-}
-
-func TestEstimateHint(t *testing.T) {
-	today := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
-	point := func(daysAgo int, miles int64) model.MileagePoint {
-		return model.MileagePoint{On: today.AddDate(0, 0, -daysAgo), Miles: miles}
-	}
-	tests := []struct {
-		name   string
-		points []model.MileagePoint
-		want   string
-	}{
-		{name: "no points", want: "log mileage on two dates 14+ days apart to estimate a date"},
-		{name: "only old points", points: []model.MileagePoint{point(500, 0), point(400, 1000)}, want: "log mileage on two dates 14+ days apart to estimate a date"},
-		{name: "one point today", points: []model.MileagePoint{point(0, 8000)}, want: "log mileage again on or after Aug 14 to estimate a date"},
-		{name: "span under two weeks", points: []model.MileagePoint{point(10, 1000), point(0, 1500)}, want: "log mileage again on or after Aug 4 to estimate a date"},
-		{name: "one old enough point", points: []model.MileagePoint{point(30, 1000)}, want: "log mileage again to estimate a date"},
-		{name: "flat mileage", points: []model.MileagePoint{point(60, 1000), point(0, 1000)}, want: "recent mileage isn't increasing, so no date estimate"},
-		{name: "has a rate", points: []model.MileagePoint{point(14, 1000), point(0, 1420)}},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := EstimateHint(tc.points, today); got != tc.want {
-				t.Fatalf("got %q want %q", got, tc.want)
+			if got.hint != tc.hint {
+				t.Fatalf("hint = %q, want %q", got.hint, tc.hint)
 			}
 		})
 	}
@@ -177,12 +155,12 @@ func TestEstimateHintDateIsFourteenDaysAfterFirstPoint(t *testing.T) {
 	}
 	for _, tc := range tests {
 		points := []model.MileagePoint{{On: tc.first, Miles: 1000}}
-		if got := EstimateHint(points, today); got != tc.want {
+		if got := estimateMileage(points, today).hint; got != tc.want {
 			t.Fatalf("first point %s: got %q want %q", tc.first.Format("Jan 2"), got, tc.want)
 		}
 		// A reading on the hinted date is enough for a rate.
 		next := tc.first.AddDate(0, 0, minEstimateSpanDays)
-		if EstimateMilesPerDay(append(points, model.MileagePoint{On: next, Miles: 1500}), next) == nil {
+		if estimateMileage(append(points, model.MileagePoint{On: next, Miles: 1500}), next).rate == nil {
 			t.Fatalf("first point %s: no rate with a reading on %s", tc.first.Format("Jan 2"), next.Format("Jan 2"))
 		}
 	}

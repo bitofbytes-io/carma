@@ -213,7 +213,7 @@ func TestBuildForecastDefersSnoozedServicesToTheSnoozeEnd(t *testing.T) {
 	}
 }
 
-func TestBuildForecastCountsUndatableSnoozeMileageAsUndated(t *testing.T) {
+func TestBuildForecastUndatableMileageSnooze(t *testing.T) {
 	vehicle, oil := uuid.New(), uuid.New()
 	// One reading gives no driving rate to date the snooze mileage by.
 	points := []model.MileagePoint{{VehicleID: vehicle, On: forecastToday, Miles: 11810}}
@@ -221,27 +221,19 @@ func TestBuildForecastCountsUndatableSnoozeMileageAsUndated(t *testing.T) {
 		IntervalMonths: ip(3), IntervalMiles: i64p(5000), StartingOdometer: i64p(1000), CreatedAt: day(2026, 1, 1),
 		LatestOdometer: i64p(11810), SnoozedUntilMiles: i64p(12310), SnoozedOn: &forecastToday}}
 
-	got := BuildForecast(EvaluateAll(reminders, points, forecastToday), nil, forecastToday)
-
-	if got.Items != 0 || got.Undated != 1 {
-		t.Fatalf("forecast = %+v", got)
-	}
-}
-
-func TestBuildForecastDoesNotCountUndatableSnoozePastHorizonAsUndated(t *testing.T) {
-	vehicle, oil := uuid.New(), uuid.New()
-	// One reading gives no driving rate to date the snooze mileage by, but the
-	// snooze date alone already defers the service past the 12-month window.
-	points := []model.MileagePoint{{VehicleID: vehicle, On: forecastToday, Miles: 11810}}
-	until := day(2027, 9, 1)
-	reminders := []model.Reminder{{VehicleID: vehicle, ServiceTypeID: oil, VehicleName: "Wagon", ServiceTypeName: "Oil change", Enabled: true,
-		IntervalMonths: ip(3), IntervalMiles: i64p(5000), StartingOdometer: i64p(1000), CreatedAt: day(2026, 1, 1),
-		LatestOdometer: i64p(11810), SnoozedUntilMiles: i64p(12310), SnoozedUntilOn: &until, SnoozedOn: &forecastToday}}
-
-	got := BuildForecast(EvaluateAll(reminders, points, forecastToday), nil, forecastToday)
-
-	if got.Items != 0 || got.Undated != 0 {
-		t.Fatalf("forecast = %+v", got)
+	pastHorizon := day(2027, 9, 1)
+	for _, tc := range []struct {
+		until       *time.Time
+		wantUndated int
+	}{
+		{nil, 1},
+		{&pastHorizon, 0}, // The date alone defers it beyond the forecast.
+	} {
+		reminders[0].SnoozedUntilOn = tc.until
+		got := BuildForecast(EvaluateAll(reminders, points, forecastToday), nil, forecastToday)
+		if got.Items != 0 || got.Undated != tc.wantUndated {
+			t.Fatalf("snooze until %v: items = %d, undated = %d, want 0 and %d", tc.until, got.Items, got.Undated, tc.wantUndated)
+		}
 	}
 }
 
@@ -331,32 +323,6 @@ func TestBuildForecastCapsRepeatsOfTinyIntervals(t *testing.T) {
 	}
 }
 
-func TestBuildForecastTotalsCountRepeatsBeyondTheListedOnes(t *testing.T) {
-	vehicle, oil := uuid.New(), uuid.New()
-	// 9,050 miles over 181 days is 50 miles a day, so 1,000 miles take 20 days.
-	points := []model.MileagePoint{
-		{VehicleID: vehicle, On: day(2026, 1, 31), Miles: 10000},
-		{VehicleID: vehicle, On: forecastToday, Miles: 19050},
-	}
-	// 450 miles to the first service puts it 9 days out, then every 20 days:
-	// 18 services by the end of the 12 months.
-	reminders := []model.Reminder{{VehicleID: vehicle, ServiceTypeID: oil, VehicleName: "Wagon", ServiceTypeName: "Oil change", Enabled: true,
-		IntervalMiles: i64p(1000), StartingOdometer: i64p(18500), LatestOdometer: i64p(19050)}}
-	averages := []model.ServiceCostAverage{{VehicleID: vehicle, ServiceTypeID: oil, AverageCents: 5000, Records: 3}}
-
-	got := BuildForecast(EvaluateAll(reminders, points, forecastToday), averages, forecastToday)
-
-	if len(got.Vehicles) != 1 || got.Items != 12 || len(got.Vehicles[0].Items) != 12 || got.Priced() != 12 || got.Vehicles[0].Priced() != 12 {
-		t.Fatalf("forecast should list 12 priced items for one vehicle: %+v", got)
-	}
-	if want := int64(18 * 5000); got.TotalCents != want || got.Vehicles[0].TotalCents != want {
-		t.Fatalf("totals = %d and %d, want %d", got.TotalCents, got.Vehicles[0].TotalCents, want)
-	}
-	if got.Unlisted != 6 || got.Vehicles[0].Unlisted != 6 {
-		t.Fatalf("unlisted = %d and %d, want 6", got.Unlisted, got.Vehicles[0].Unlisted)
-	}
-}
-
 func TestBuildForecastCountsEveryOccurrenceIndependentlyOfTheListCap(t *testing.T) {
 	vehicle, oil := uuid.New(), uuid.New()
 	averages := []model.ServiceCostAverage{{VehicleID: vehicle, ServiceTypeID: oil, AverageCents: 1000, Records: 1}}
@@ -369,6 +335,7 @@ func TestBuildForecastCountsEveryOccurrenceIndependentlyOfTheListCap(t *testing.
 		createdAt            time.Time
 		wantOccurrences      int
 	}{
+		{name: "first service in nine days then every twenty", miles: 1000, start: 18500, latest: 19050, milesPerDay: 50, wantOccurrences: 18},
 		// Overdue today, then every half day: 2 a day for 365 days, plus today.
 		{name: "100 mi at 200 mi a day, overdue", miles: 100, start: 10000, latest: 10100, milesPerDay: 200, wantOccurrences: 731},
 		// 50 mi left is a quarter day, then every half day.
@@ -386,9 +353,12 @@ func TestBuildForecastCountsEveryOccurrenceIndependentlyOfTheListCap(t *testing.
 
 			got := BuildForecast([]Result{Evaluate(r, forecastToday)}, averages, forecastToday)
 
-			listed := min(tc.wantOccurrences, maxForecastRepeats)
+			listed := min(tc.wantOccurrences, 12)
 			if got.Items != listed || len(got.Vehicles) != 1 || len(got.Vehicles[0].Items) != listed {
 				t.Fatalf("listed %d items, want %d: %+v", got.Items, listed, got)
+			}
+			if got.Priced() != listed || got.Vehicles[0].Priced() != listed {
+				t.Fatalf("priced items = %d and %d, want %d", got.Priced(), got.Vehicles[0].Priced(), listed)
 			}
 			if want := int64(tc.wantOccurrences) * 1000; got.TotalCents != want || got.Vehicles[0].TotalCents != want {
 				t.Fatalf("totals = %d and %d, want %d (%d services)", got.TotalCents, got.Vehicles[0].TotalCents, want, tc.wantOccurrences)
