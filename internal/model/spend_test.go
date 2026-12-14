@@ -38,6 +38,8 @@ func TestParseCents(t *testing.T) {
 		{name: "third decimal half is not rounded", raw: "1.235", wantErr: true},
 		{name: "two dots", raw: "1.2.3", wantErr: true},
 		{name: "leading dot", raw: ".50", wantErr: true},
+		{name: "signed cents", raw: "12.+5", wantErr: true},
+		{name: "negative zero cents", raw: "12.-0", wantErr: true},
 		{name: "one cent past max", raw: "92233720368547758.08", wantErr: true},
 		{name: "whole dollars past max", raw: "92233720368547759", wantErr: true},
 		{name: "does not fit", raw: "999999999999999999", wantErr: true},
