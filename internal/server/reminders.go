@@ -51,23 +51,18 @@ func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Requ
 		return
 	}
 	now := s.now()
-	// Count from today's mileage. A record dated later must not move the
-	// starting point ahead of the household's current date.
-	startingOdometer, err := s.store.VehicleMileageAsOf(request.Context(), vehicle.ID, s.today())
-	if err != nil {
-		s.fail(response, err)
-		return
-	}
 	savedReminder := model.Reminder{
-		ID:               uuid.New(),
-		VehicleID:        vehicle.ID,
-		ServiceTypeID:    serviceTypeID,
-		IntervalMonths:   months,
-		IntervalMiles:    miles,
-		StartingOdometer: startingOdometer,
+		ID:             uuid.New(),
+		VehicleID:      vehicle.ID,
+		ServiceTypeID:  serviceTypeID,
+		IntervalMonths: months,
+		IntervalMiles:  miles,
+		// Count from today's mileage, which getVehicle reads through today, so
+		// a record dated later does not move the starting point ahead.
+		StartingOdometer: vehicle.LatestOdometer,
 		// With no mileage reached yet, the first valid check-in becomes the
 		// baseline of a mileage reminder.
-		StartingOdometerPending: miles != nil && startingOdometer == nil,
+		StartingOdometerPending: miles != nil && vehicle.LatestOdometer == nil,
 		Enabled:                 request.FormValue("enabled") == "true",
 		CreatedAt:               now,
 		UpdatedAt:               now,
@@ -168,23 +163,7 @@ func (s *Server) deleteReminder(response http.ResponseWriter, request *http.Requ
 		http.NotFound(response, request)
 		return
 	}
-	rows, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, true, s.today())
-	if err != nil {
-		s.fail(response, err)
-		return
-	}
-	found := false
-	for _, row := range rows {
-		if row.ID == id {
-			found = true
-			break
-		}
-	}
-	if !found {
-		http.NotFound(response, request)
-		return
-	}
-	if err = s.store.DeleteReminder(request.Context(), id); err != nil {
+	if err = s.store.DeleteReminder(request.Context(), vehicle.ID, id); err != nil {
 		s.notFound(response, err)
 		return
 	}

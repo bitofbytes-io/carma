@@ -106,7 +106,7 @@ func uploadResult(err error) string {
 }
 
 func (s *Server) attachment(response http.ResponseWriter, request *http.Request) {
-	_, attachment, err := s.findAttachment(request)
+	attachment, err := s.findAttachment(request)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -115,12 +115,12 @@ func (s *Server) attachment(response http.ResponseWriter, request *http.Request)
 }
 
 func (s *Server) deleteAttachment(response http.ResponseWriter, request *http.Request) {
-	record, a, err := s.findAttachment(request)
+	attachment, err := s.findAttachment(request)
 	if err != nil {
 		s.notFound(response, err)
 		return
 	}
-	key, err := s.store.DeleteAttachment(request.Context(), a.ID)
+	key, err := s.store.DeleteAttachment(request.Context(), attachment.ID)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -128,13 +128,13 @@ func (s *Server) deleteAttachment(response http.ResponseWriter, request *http.Re
 	if err = s.assets.Delete(request.Context(), key); err != nil {
 		slog.Warn("attachment asset cleanup deferred", "storage_key", key, "error", err)
 	}
-	redirectAfterPost(response, request, "/records/"+record.ID.String())
+	redirectAfterPost(response, request, "/records/"+attachment.RecordID.String())
 }
 
-func (s *Server) findAttachment(request *http.Request) (model.Record, model.Attachment, error) {
+func (s *Server) findAttachment(request *http.Request) (model.Attachment, error) {
 	id, err := uuid.Parse(chi.URLParam(request, "attachmentID"))
 	if err != nil {
-		return model.Record{}, model.Attachment{}, repository.ErrNotFound
+		return model.Attachment{}, repository.ErrNotFound
 	}
 	return s.store.GetAttachment(request.Context(), id)
 }

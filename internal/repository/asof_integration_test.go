@@ -143,14 +143,8 @@ func TestVehicleMileageAndLastRecordAsOfToday(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mileage, err := store.VehicleMileageAsOf(ctx, vehicleID, asOfToday)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for source, miles := range map[string]*int64{"GetVehicle": got.LatestOdometer, "VehicleMileageAsOf": mileage} {
-				if tc.wantMiles == 0 && miles != nil || tc.wantMiles != 0 && (miles == nil || *miles != tc.wantMiles) {
-					t.Fatalf("%s mileage = %v, want %d", source, int64Value(miles), tc.wantMiles)
-				}
+			if miles := got.LatestOdometer; tc.wantMiles == 0 && miles != nil || tc.wantMiles != 0 && (miles == nil || *miles != tc.wantMiles) {
+				t.Fatalf("GetVehicle mileage = %v, want %d", int64Value(miles), tc.wantMiles)
 			}
 			vehicles, err := store.ListVehicles(ctx, false, asOfToday)
 			if err != nil {

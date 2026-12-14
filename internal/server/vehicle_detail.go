@@ -33,6 +33,13 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 		s.fail(response, err)
 		return
 	}
+	data.WarrantyActive = s.warrantyActive(data.Records, vehicle)
+	if isHTMX(request) {
+		s.renderNamed(response, "vehicle", "records-section", data)
+		return
+	}
+	// The reminder, recall, and spend cards are outside the records section,
+	// so filter requests skip them.
 	today := s.today()
 	reminders, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, false, today)
 	if err != nil {
@@ -59,12 +66,6 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 			data.DismissedRecalls = append(data.DismissedRecalls, recall)
 		}
 	}
-	data.WarrantyActive = s.warrantyActive(data.Records, vehicle)
-	if isHTMX(request) {
-		s.renderNamed(response, "vehicle", "records-section", data)
-		return
-	}
-	// The spend card is outside the records section, so filter requests skip it.
 	data.SpendYear = today.Year()
 	data.Spend, err = s.store.VehicleSpend(request.Context(), vehicle.ID, today)
 	if err != nil {

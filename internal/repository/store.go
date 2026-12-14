@@ -30,9 +30,9 @@ type Store interface {
 	// DeleteExpiredSessions removes sessions whose expiry is at or before now.
 	DeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error)
 
-	// ListVehicles and GetVehicle report each vehicle's mileage, and its last
-	// record, through the household date asOf. Records and mileage dated
-	// later are left out.
+	// ListVehicles and GetVehicle report each vehicle's mileage through the
+	// household date asOf; ListVehicles also gives the service type and date
+	// of its last record by then. Records and mileage dated later are left out.
 	ListVehicles(ctx context.Context, archived bool, asOf time.Time) ([]model.Vehicle, error)
 	GetVehicle(ctx context.Context, id uuid.UUID, asOf time.Time) (model.Vehicle, error)
 	// CreateVehicle saves a new vehicle and its starter reminders in one
@@ -69,7 +69,7 @@ type Store interface {
 	// most recently used first. Names that differ only by case stay separate.
 	ListVendors(context.Context) ([]string, error)
 	GetRecord(context.Context, uuid.UUID) (model.Record, []model.Attachment, error)
-	GetAttachment(context.Context, uuid.UUID) (model.Record, model.Attachment, error)
+	GetAttachment(context.Context, uuid.UUID) (model.Attachment, error)
 	// CreateRecord and UpdateRecord clear the matching reminder's snooze when
 	// the record becomes its latest service dated through the household date
 	// today. A record dated later leaves the snooze for Evaluate to end on
@@ -94,11 +94,9 @@ type Store interface {
 	// ListRemindersAsOf loads service baselines and mileage through the
 	// household date asOf.
 	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
-	// VehicleMileageAsOf returns the vehicle's mileage through asOf, ignoring
-	// later readings and records. Nil means none is known by then.
-	VehicleMileageAsOf(ctx context.Context, vehicleID uuid.UUID, asOf time.Time) (*int64, error)
 	UpsertReminder(context.Context, model.Reminder) (model.Reminder, error)
-	DeleteReminder(context.Context, uuid.UUID) error
+	// DeleteReminder removes the reminder, which must belong to vehicleID.
+	DeleteReminder(ctx context.Context, vehicleID, id uuid.UUID) error
 	// SetReminderSnooze defers the reminder until untilOn, untilMiles, or both.
 	// A nil threshold clears that side. Both nil clears the snooze. The reminder
 	// must belong to vehicleID. today is the household date, stored as when

@@ -2,13 +2,11 @@ package repository
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // mileageAsOfExpr is a vehicle's effective mileage through the household date
@@ -105,17 +103,6 @@ const endSupersededSnoozesSQL = `UPDATE reminders rm SET snoozed_until_on=NULL,s
 			WHERE r.vehicle_id=rm.vehicle_id AND r.service_type_id=rm.service_type_id
 			AND r.occurred_on > rm.snoozed_on AND r.occurred_on <= $2::date)`
 
-// VehicleMileageAsOf returns the vehicle's mileage through asOf, or nil when
-// none is known by then.
-func (p *Postgres) VehicleMileageAsOf(ctx context.Context, vehicleID uuid.UUID, asOf time.Time) (*int64, error) {
-	var miles *int64
-	err := p.pool.QueryRow(ctx, `SELECT `+mileageAsOfSQL("$2")+` FROM vehicles v WHERE v.id=$1`, vehicleID, dateOnly(asOf)).Scan(&miles)
-	if errors.Is(err, pgx.ErrNoRows) {
-		err = ErrNotFound
-	}
-	return miles, err
-}
-
 // ListRemindersAsOf loads reminders with their service baselines and mileage
 // through the household date asOf.
 func (p *Postgres) ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error) {
@@ -196,8 +183,8 @@ func (p *Postgres) SetReminderSnooze(ctx context.Context, vehicleID, id uuid.UUI
 	return nil
 }
 
-func (p *Postgres) DeleteReminder(ctx context.Context, id uuid.UUID) error {
-	tag, err := p.pool.Exec(ctx, `DELETE FROM reminders WHERE id=$1`, id)
+func (p *Postgres) DeleteReminder(ctx context.Context, vehicleID, id uuid.UUID) error {
+	tag, err := p.pool.Exec(ctx, `DELETE FROM reminders WHERE id=$1 AND vehicle_id=$2`, id, vehicleID)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}

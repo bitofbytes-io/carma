@@ -151,9 +151,9 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 				t.Fatalf("attachment %d = %+v, want %+v", i, attachment, receipts[i])
 			}
 		}
-		parent, attachment, err := postgres.GetAttachment(ctx, receipts[1].ID)
-		if err != nil || parent.ID != percent.ID || parent.AttachmentCount != 2 || attachment.OriginalFilename != "b.jpg" {
-			t.Fatalf("attachment lookup parent=%+v attachment=%+v err=%v", parent, attachment, err)
+		attachment, err := postgres.GetAttachment(ctx, receipts[1].ID)
+		if err != nil || attachment.RecordID != percent.ID || attachment.OriginalFilename != "b.jpg" {
+			t.Fatalf("attachment lookup=%+v err=%v", attachment, err)
 		}
 	})
 
@@ -174,9 +174,9 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		if err := postgres.AddAttachments(ctx, underscore.ID, []model.Attachment{added}); err != nil {
 			t.Fatal(err)
 		}
-		parent, stored, err := postgres.GetAttachment(ctx, added.ID)
-		if err != nil || parent.ID != underscore.ID || stored.RecordID != underscore.ID {
-			t.Fatalf("added attachment parent=%+v attachment=%+v err=%v", parent, stored, err)
+		stored, err := postgres.GetAttachment(ctx, added.ID)
+		if err != nil || stored.RecordID != underscore.ID {
+			t.Fatalf("added attachment=%+v err=%v", stored, err)
 		}
 		key, err := postgres.DeleteAttachment(ctx, added.ID)
 		if err != nil || key != added.StorageKey {
@@ -222,7 +222,7 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		if !slices.Equal(keys, want) {
 			t.Fatalf("keys=%v want=%v", keys, want)
 		}
-		if _, _, err = postgres.GetAttachment(ctx, receipts[0].ID); !errors.Is(err, repository.ErrNotFound) {
+		if _, err = postgres.GetAttachment(ctx, receipts[0].ID); !errors.Is(err, repository.ErrNotFound) {
 			t.Fatalf("attachment survived record delete: %v", err)
 		}
 		if keys, err = postgres.DeleteRecord(ctx, percent.ID, testToday); !errors.Is(err, repository.ErrNotFound) || keys != nil {
