@@ -67,41 +67,25 @@ func TestReminderEmailPostgresIntegration(t *testing.T) {
 	}
 	defer storeTwo.Close()
 
-	seed, err := pgx.Connect(context.Background(), scopedURL)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	seed, err := pgx.Connect(ctx, scopedURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = seed.Close(context.Background()) }()
 	userID, vehicleID, serviceTypeID, reminderID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	for _, statement := range []struct {
-		sql  string
-		args []any
-	}{
-		{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','subject','user@example.com')`, []any{userID}},
-		{`INSERT INTO vehicles(id,nickname) VALUES($1,'Integration vehicle')`, []any{vehicleID}},
-		{`INSERT INTO service_types(id,name) VALUES($1,'Integration service')`, []any{serviceTypeID}},
-		{`INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,1)`, []any{reminderID, vehicleID, serviceTypeID}},
-	} {
-		if _, err = seed.Exec(context.Background(), statement.sql, statement.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
+	execSQL(t, ctx, seed, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','subject','user@example.com')`, userID)
+	execSQL(t, ctx, seed, `INSERT INTO vehicles(id,nickname) VALUES($1,'Integration vehicle')`, vehicleID)
+	execSQL(t, ctx, seed, `INSERT INTO service_types(id,name) VALUES($1,'Integration service')`, serviceTypeID)
+	execSQL(t, ctx, seed, `INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,1)`, reminderID, vehicleID, serviceTypeID)
 	photoKey := "aa/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg"
 	attachmentKey := "bb/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.pdf"
 	recordID := uuid.New()
 	attachmentID := uuid.New()
-	for _, statement := range []struct {
-		sql  string
-		args []any
-	}{
-		{`UPDATE vehicles SET photo_key=$2 WHERE id=$1`, []any{vehicleID, photoKey}},
-		{`INSERT INTO records(id,vehicle_id,service_type_id,occurred_on,created_by) VALUES($1,$2,$3,current_date,$4)`, []any{recordID, vehicleID, serviceTypeID, userID}},
-		{`INSERT INTO attachments(id,record_id,original_filename,content_type,byte_size,storage_key) VALUES($1,$2,'private-receipt.pdf','application/pdf',10,$3)`, []any{attachmentID, recordID, attachmentKey}},
-	} {
-		if _, err = seed.Exec(context.Background(), statement.sql, statement.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
+	execSQL(t, ctx, seed, `UPDATE vehicles SET photo_key=$2 WHERE id=$1`, vehicleID, photoKey)
+	execSQL(t, ctx, seed, `INSERT INTO records(id,vehicle_id,service_type_id,occurred_on,created_by) VALUES($1,$2,$3,current_date,$4)`, recordID, vehicleID, serviceTypeID, userID)
+	execSQL(t, ctx, seed, `INSERT INTO attachments(id,record_id,original_filename,content_type,byte_size,storage_key) VALUES($1,$2,'private-receipt.pdf','application/pdf',10,$3)`, attachmentID, recordID, attachmentKey)
 	referencedKeys, err := storeOne.ListReferencedAssetKeys(context.Background())
 	if err != nil || len(referencedKeys) != 2 || referencedKeys[0] != photoKey || referencedKeys[1] != attachmentKey {
 		t.Fatalf("referenced asset keys=%v err=%v", referencedKeys, err)
@@ -140,19 +124,10 @@ func TestReminderEmailPostgresIntegration(t *testing.T) {
 
 	cycleVehicleID, cycleServiceID, cycleReminderID := uuid.New(), uuid.New(), uuid.New()
 	cycleBaselineCreated := time.Date(2026, time.March, 22, 12, 0, 0, 0, time.UTC)
-	for _, statement := range []struct {
-		sql  string
-		args []any
-	}{
-		{`INSERT INTO vehicles(id,nickname) VALUES($1,'New cycle vehicle')`, []any{cycleVehicleID}},
-		{`INSERT INTO service_types(id,name) VALUES($1,'New cycle service')`, []any{cycleServiceID}},
-		{`INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,1)`, []any{cycleReminderID, cycleVehicleID, cycleServiceID}},
-		{`INSERT INTO records(id,vehicle_id,service_type_id,occurred_on,created_by,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$6)`, []any{uuid.New(), cycleVehicleID, cycleServiceID, time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC), userID, cycleBaselineCreated}},
-	} {
-		if _, err = seed.Exec(context.Background(), statement.sql, statement.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
+	execSQL(t, ctx, seed, `INSERT INTO vehicles(id,nickname) VALUES($1,'New cycle vehicle')`, cycleVehicleID)
+	execSQL(t, ctx, seed, `INSERT INTO service_types(id,name) VALUES($1,'New cycle service')`, cycleServiceID)
+	execSQL(t, ctx, seed, `INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,1)`, cycleReminderID, cycleVehicleID, cycleServiceID)
+	execSQL(t, ctx, seed, `INSERT INTO records(id,vehicle_id,service_type_id,occurred_on,created_by,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$6)`, uuid.New(), cycleVehicleID, cycleServiceID, time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC), userID, cycleBaselineCreated)
 	cycleReminders, err := storeOne.ListRemindersAsOf(context.Background(), &cycleVehicleID, false, testToday)
 	if err != nil || len(cycleReminders) != 1 || cycleReminders[0].Baseline == nil {
 		t.Fatalf("cycle reminders=%+v err=%v", cycleReminders, err)

@@ -8,52 +8,30 @@ import (
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/repository"
-	"github.com/bitofbytes-io/carma/internal/testdb"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 func TestReminderSnoozeRoundTripAndMatchingRecord(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	scopedURL := testdb.URL(t)
-	connection, err := pgx.Connect(ctx, scopedURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = connection.Close(context.Background()) }()
-	store, err := repository.NewPostgres(ctx, scopedURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
+	ctx, store, connection := openPostgresDB(t)
 
 	userID, vehicleID, otherVehicleID := uuid.New(), uuid.New(), uuid.New()
 	oilID, tireID := uuid.New(), uuid.New()
 	reminderID := uuid.New()
-	for _, statement := range []struct {
-		query string
-		args  []any
-	}{
-		{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','snooze','snooze@example.com')`, []any{userID}},
-		{`INSERT INTO vehicles(id,nickname,current_odometer_miles) VALUES($1,'Wagon',10000)`, []any{vehicleID}},
-		{`INSERT INTO vehicles(id,nickname) VALUES($1,'Other')`, []any{otherVehicleID}},
-		{`INSERT INTO service_types(id,name) VALUES($1,'Snooze oil')`, []any{oilID}},
-		{`INSERT INTO service_types(id,name) VALUES($1,'Snooze tires')`, []any{tireID}},
-		{`INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,6)`, []any{reminderID, vehicleID, oilID}},
-	} {
-		if _, err = connection.Exec(ctx, statement.query, statement.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
+	created := testToday.AddDate(0, -1, 0)
+	execSQL(t, ctx, connection, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','snooze','snooze@example.com')`, userID)
+	execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname,current_odometer_miles) VALUES($1,'Wagon',10000)`, vehicleID)
+	execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname) VALUES($1,'Other')`, otherVehicleID)
+	execSQL(t, ctx, connection, `INSERT INTO service_types(id,name) VALUES($1,'Snooze oil')`, oilID)
+	execSQL(t, ctx, connection, `INSERT INTO service_types(id,name) VALUES($1,'Snooze tires')`, tireID)
+	execSQL(t, ctx, connection, `INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months,starting_odometer_miles,created_at) VALUES($1,$2,$3,6,10000,$4)`, reminderID, vehicleID, oilID, created)
 
 	until := time.Date(2026, 11, 13, 0, 0, 0, 0, time.UTC)
 	miles := int64(15500)
 	updated := time.Date(2026, 7, 31, 15, 0, 0, 0, time.UTC)
-	if err = store.SetReminderSnooze(ctx, otherVehicleID, reminderID, &until, &miles, updated, testToday); !errors.Is(err, repository.ErrNotFound) {
+	if err := store.SetReminderSnooze(ctx, otherVehicleID, reminderID, &until, &miles, updated, testToday); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("wrong vehicle err=%v", err)
 	}
-	if err = store.SetReminderSnooze(ctx, vehicleID, reminderID, &until, &miles, updated, testToday); err != nil {
+	if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, &until, &miles, updated, testToday); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := store.ListRemindersAsOf(ctx, &vehicleID, true, testToday)
@@ -89,18 +67,21 @@ func TestReminderSnoozeRoundTripAndMatchingRecord(t *testing.T) {
 		t.Fatalf("matching record left snooze %+v", rows)
 	}
 
-	if err = store.SetReminderSnooze(ctx, vehicleID, reminderID, &until, nil, now, testToday); err != nil {
+	if err = store.SetReminderSnooze(ctx, vehicleID, reminderID, &until, &miles, now, testToday); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := store.UpsertReminder(ctx, model.Reminder{
-		ID: uuid.New(), VehicleID: vehicleID, ServiceTypeID: oilID, IntervalMonths: months(3),
+		ID: uuid.New(), VehicleID: vehicleID, ServiceTypeID: oilID, IntervalMonths: months(3), StartingOdometerPending: true,
 		Enabled: true, CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows, _ = store.ListRemindersAsOf(ctx, &vehicleID, true, testToday)
-	if saved.IntervalMonths == nil || *saved.IntervalMonths != 3 || len(rows) != 1 || rows[0].SnoozedUntilOn == nil || rows[0].SnoozedUntilOn.Format(time.DateOnly) != "2026-11-13" || rows[0].SnoozedUntilMiles != nil {
+	if saved.ID != reminderID || !saved.CreatedAt.Equal(created) || saved.StartingOdometerPending || !sameInt64(saved.StartingOdometer, int64Pointer(10000)) {
+		t.Fatalf("upsert changed reminder identity or baseline: %+v", saved)
+	}
+	if saved.IntervalMonths == nil || *saved.IntervalMonths != 3 || len(rows) != 1 || rows[0].SnoozedUntilOn == nil || rows[0].SnoozedUntilOn.Format(time.DateOnly) != "2026-11-13" || !sameInt64(rows[0].SnoozedUntilMiles, &miles) {
 		t.Fatalf("upsert cleared snooze saved=%+v row=%+v", saved, rows)
 	}
 	if err = store.SetReminderSnooze(ctx, vehicleID, reminderID, nil, nil, now, testToday); err != nil {
@@ -113,21 +94,12 @@ func TestReminderSnoozeRoundTripAndMatchingRecord(t *testing.T) {
 }
 
 func TestCreateRecordLeavesSnoozeWhenRecordIsNotLatest(t *testing.T) {
-	ctx, store, connection := openSnoozeDB(t)
+	ctx, store, connection := openPostgresDB(t)
 	userID, vehicleID, oilID, reminderID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	for _, statement := range []struct {
-		query string
-		args  []any
-	}{
-		{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','snooze-older','snooze-older@example.com')`, []any{userID}},
-		{`INSERT INTO vehicles(id,nickname) VALUES($1,'Wagon')`, []any{vehicleID}},
-		{`INSERT INTO service_types(id,name) VALUES($1,'Older oil')`, []any{oilID}},
-		{`INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,6)`, []any{reminderID, vehicleID, oilID}},
-	} {
-		if _, err := connection.Exec(ctx, statement.query, statement.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
+	execSQL(t, ctx, connection, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','snooze-older','snooze-older@example.com')`, userID)
+	execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname) VALUES($1,'Wagon')`, vehicleID)
+	execSQL(t, ctx, connection, `INSERT INTO service_types(id,name) VALUES($1,'Older oil')`, oilID)
+	execSQL(t, ctx, connection, `INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,6)`, reminderID, vehicleID, oilID)
 
 	at := func(month, day, hour int) time.Time {
 		return time.Date(2026, time.Month(month), day, hour, 0, 0, 0, time.UTC)
@@ -184,25 +156,16 @@ func TestCreateRecordLeavesSnoozeWhenRecordIsNotLatest(t *testing.T) {
 }
 
 func TestUpdateRecordClearsSnoozeOnlyWhenRowBecomesBaseline(t *testing.T) {
-	ctx, store, connection := openSnoozeDB(t)
+	ctx, store, connection := openPostgresDB(t)
 	userID, vehicleID := uuid.New(), uuid.New()
 	oilID, tireID := uuid.New(), uuid.New()
 	oilReminderID, tireReminderID := uuid.New(), uuid.New()
-	for _, statement := range []struct {
-		query string
-		args  []any
-	}{
-		{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','snooze-edit','snooze-edit@example.com')`, []any{userID}},
-		{`INSERT INTO vehicles(id,nickname) VALUES($1,'Wagon')`, []any{vehicleID}},
-		{`INSERT INTO service_types(id,name) VALUES($1,'Edit oil')`, []any{oilID}},
-		{`INSERT INTO service_types(id,name) VALUES($1,'Edit tires')`, []any{tireID}},
-		{`INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,6)`, []any{oilReminderID, vehicleID, oilID}},
-		{`INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,6)`, []any{tireReminderID, vehicleID, tireID}},
-	} {
-		if _, err := connection.Exec(ctx, statement.query, statement.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
+	execSQL(t, ctx, connection, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','snooze-edit','snooze-edit@example.com')`, userID)
+	execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname) VALUES($1,'Wagon')`, vehicleID)
+	execSQL(t, ctx, connection, `INSERT INTO service_types(id,name) VALUES($1,'Edit oil')`, oilID)
+	execSQL(t, ctx, connection, `INSERT INTO service_types(id,name) VALUES($1,'Edit tires')`, tireID)
+	execSQL(t, ctx, connection, `INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,6)`, oilReminderID, vehicleID, oilID)
+	execSQL(t, ctx, connection, `INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,6)`, tireReminderID, vehicleID, tireID)
 
 	at := func(month, day, hour int) time.Time {
 		return time.Date(2026, time.Month(month), day, hour, 0, 0, 0, time.UTC)
@@ -303,24 +266,6 @@ func TestUpdateRecordClearsSnoozeOnlyWhenRowBecomesBaseline(t *testing.T) {
 	}
 	requireSnooze(t, "reclassified behind oil", store, ctx, vehicleID, oilID, "2026-11-13", &miles, &tireLater.ID)
 	requireSnooze(t, "tires left with no records", store, ctx, vehicleID, tireID, "2026-11-13", &miles, nil)
-}
-
-func openSnoozeDB(t *testing.T) (context.Context, *repository.Postgres, *pgx.Conn) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	t.Cleanup(cancel)
-	scopedURL := testdb.URL(t)
-	connection, err := pgx.Connect(ctx, scopedURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = connection.Close(context.Background()) })
-	store, err := repository.NewPostgres(ctx, scopedURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(store.Close)
-	return ctx, store, connection
 }
 
 func requireSnooze(t *testing.T, step string, store *repository.Postgres, ctx context.Context, vehicleID, serviceTypeID uuid.UUID, wantOn string, wantMiles *int64, wantBaseline *uuid.UUID) {

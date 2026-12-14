@@ -8,41 +8,18 @@ import (
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/repository"
-	"github.com/bitofbytes-io/carma/internal/testdb"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 func TestVehicleUpdatePostgresIntegration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	scopedURL := testdb.URL(t)
-	connection, err := pgx.Connect(ctx, scopedURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = connection.Close(context.Background()) }()
-	store, err := repository.NewPostgres(ctx, scopedURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
+	ctx, store, connection := openPostgresDB(t)
 	userID, vehicleID, serviceTypeID := uuid.New(), uuid.New(), uuid.New()
 	recordOn := testToday.AddDate(0, 0, -1)
-	for _, statement := range []struct {
-		query string
-		args  []any
-	}{
-		{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','vehicle','driver@example.com')`, []any{userID}},
-		{`INSERT INTO vehicles(id,nickname,photo_key) VALUES($1,'Original','old.jpg')`, []any{vehicleID}},
-		{`INSERT INTO service_types(id,name) VALUES($1,'Test service')`, []any{serviceTypeID}},
-		{`INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,odometer_miles) VALUES($1,$2,$3,$4,1400)`, []any{vehicleID, serviceTypeID, recordOn, userID}},
-		{`INSERT INTO reminders(vehicle_id,service_type_id,interval_miles,starting_odometer_pending) VALUES($1,$2,5000,true)`, []any{vehicleID, serviceTypeID}},
-	} {
-		if _, err = connection.Exec(ctx, statement.query, statement.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
+	execSQL(t, ctx, connection, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','vehicle','driver@example.com')`, userID)
+	execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname,photo_key) VALUES($1,'Original','old.jpg')`, vehicleID)
+	execSQL(t, ctx, connection, `INSERT INTO service_types(id,name) VALUES($1,'Test service')`, serviceTypeID)
+	execSQL(t, ctx, connection, `INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,odometer_miles) VALUES($1,$2,$3,$4,1400)`, vehicleID, serviceTypeID, recordOn, userID)
+	execSQL(t, ctx, connection, `INSERT INTO reminders(vehicle_id,service_type_id,interval_miles,starting_odometer_pending) VALUES($1,$2,5000,true)`, vehicleID, serviceTypeID)
 	vehicle, err := store.GetVehicle(ctx, vehicleID, testToday)
 	if err != nil {
 		t.Fatal(err)
@@ -180,9 +157,7 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 }
 
 func TestCreateVehicleWithRemindersIsAtomicPostgresIntegration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	store := testdb.Store(t)
+	ctx, store := newPostgresIntegrationStore(t)
 	types, err := store.ListServiceTypes(ctx)
 	if err != nil || len(types) == 0 {
 		t.Fatalf("service types=%v err=%v", types, err)

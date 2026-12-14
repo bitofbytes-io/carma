@@ -1,4 +1,4 @@
-// Package testdb gives tests an isolated, migrated PostgreSQL schema.
+// Package testdb gives tests an isolated PostgreSQL schema.
 package testdb
 
 import (
@@ -21,12 +21,12 @@ import (
 // EnvVar names the PostgreSQL URL that database-backed tests run against.
 const EnvVar = "CARMA_TEST_DATABASE_URL"
 
-// URL creates a schema, applies every migration to it, and returns a database
-// URL whose search_path selects it. The schema is dropped when the test ends.
+// UnmigratedURL returns a database URL scoped to a new, empty schema.
+// The schema is dropped when the test ends.
 //
 // Without CARMA_TEST_DATABASE_URL the test is skipped locally, but fails when
 // CI is set, so CI can never pass without running the database-backed tests.
-func URL(t testing.TB) string {
+func UnmigratedURL(t testing.TB) string {
 	t.Helper()
 	baseURL := os.Getenv(EnvVar)
 	if baseURL == "" {
@@ -63,6 +63,15 @@ func URL(t testing.TB) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return scopedURL
+}
+
+// URL returns a fresh schema with every migration applied.
+func URL(t testing.TB) string {
+	t.Helper()
+	scopedURL := UnmigratedURL(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	connection, err := pgx.Connect(ctx, scopedURL)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +87,10 @@ func URL(t testing.TB) string {
 // ends.
 func Store(t testing.TB) *repository.Postgres {
 	t.Helper()
-	store, err := repository.NewPostgres(context.Background(), URL(t))
+	scopedURL := URL(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	store, err := repository.NewPostgres(ctx, scopedURL)
 	if err != nil {
 		t.Fatal(err)
 	}

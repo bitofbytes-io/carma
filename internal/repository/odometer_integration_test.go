@@ -1,48 +1,24 @@
 package repository_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/repository"
-	"github.com/bitofbytes-io/carma/internal/testdb"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 func TestAddOdometerReadingPostgresIntegration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	scopedURL := testdb.URL(t)
-	connection, err := pgx.Connect(ctx, scopedURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = connection.Close(context.Background()) }()
-	store, err := repository.NewPostgres(ctx, scopedURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
+	ctx, store, connection := openPostgresDB(t)
 	userID, vehicleID, emptyVehicleID, serviceTypeID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	for _, statement := range []struct {
-		query string
-		args  []any
-	}{
-		{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','odometer','driver@example.com')`, []any{userID}},
-		{`INSERT INTO vehicles(id,nickname,current_odometer_miles) VALUES($1,'Wagon',1000)`, []any{vehicleID}},
-		{`INSERT INTO vehicles(id,nickname) VALUES($1,'New car')`, []any{emptyVehicleID}},
-		{`INSERT INTO service_types(id,name) VALUES($1,'Test service')`, []any{serviceTypeID}},
-		{`INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,odometer_miles) VALUES($1,$2,'2026-10-01',$3,1400)`, []any{vehicleID, serviceTypeID, userID}},
-		{`INSERT INTO reminders(vehicle_id,service_type_id,interval_miles,starting_odometer_pending) VALUES($1,$2,5000,true)`, []any{emptyVehicleID, serviceTypeID}},
-	} {
-		if _, err = connection.Exec(ctx, statement.query, statement.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
+	execSQL(t, ctx, connection, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','odometer','driver@example.com')`, userID)
+	execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname,current_odometer_miles) VALUES($1,'Wagon',1000)`, vehicleID)
+	execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname) VALUES($1,'New car')`, emptyVehicleID)
+	execSQL(t, ctx, connection, `INSERT INTO service_types(id,name) VALUES($1,'Test service')`, serviceTypeID)
+	execSQL(t, ctx, connection, `INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,odometer_miles) VALUES($1,$2,'2026-10-01',$3,1400)`, vehicleID, serviceTypeID, userID)
+	execSQL(t, ctx, connection, `INSERT INTO reminders(vehicle_id,service_type_id,interval_miles,starting_odometer_pending) VALUES($1,$2,5000,true)`, emptyVehicleID, serviceTypeID)
 	readOn := time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC)
 	reading := func(vehicle uuid.UUID, miles int64) model.OdometerReading {
 		return model.OdometerReading{ID: uuid.New(), VehicleID: vehicle, ReadOn: readOn, OdometerMiles: miles, CreatedBy: userID, CreatedAt: time.Now()}

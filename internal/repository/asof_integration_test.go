@@ -1,7 +1,6 @@
 package repository_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -10,7 +9,6 @@ import (
 	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // asOfToday is the household date the date-boundary tests run on.
@@ -22,22 +20,11 @@ type dated struct {
 	miles int64
 }
 
-func execAll(t *testing.T, ctx context.Context, connection *pgx.Conn, statements ...[]any) {
-	t.Helper()
-	for _, statement := range statements {
-		if _, err := connection.Exec(ctx, statement[0].(string), statement[1:]...); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func TestPendingReminderStartsFromMileageAsOfToday(t *testing.T) {
-	ctx, store, connection := openSnoozeDB(t)
+	ctx, store, connection := openPostgresDB(t)
 	userID, reminderTypeID, recordTypeID := uuid.New(), uuid.New(), uuid.New()
-	execAll(t, ctx, connection,
-		[]any{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','asof-start','asof-start@example.com')`, userID},
-		[]any{`INSERT INTO service_types(id,name) VALUES($1,'As-of oil'),($2,'As-of tires')`, reminderTypeID, recordTypeID},
-	)
+	execSQL(t, ctx, connection, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','asof-start','asof-start@example.com')`, userID)
+	execSQL(t, ctx, connection, `INSERT INTO service_types(id,name) VALUES($1,'As-of oil'),($2,'As-of tires')`, reminderTypeID, recordTypeID)
 	past, future := asOfToday.AddDate(0, 0, -10), asOfToday.AddDate(0, 0, 60)
 	for _, tc := range []struct {
 		name string
@@ -70,13 +57,11 @@ func TestPendingReminderStartsFromMileageAsOfToday(t *testing.T) {
 			if tc.vehicle != nil {
 				vehicleMiles, vehicleOn = &tc.vehicle.miles, &tc.vehicle.on
 			}
-			execAll(t, ctx, connection,
-				[]any{`INSERT INTO vehicles(id,nickname,current_odometer_miles,current_odometer_on) VALUES($1,'Wagon',$2,$3)`, vehicleID, vehicleMiles, vehicleOn},
-				[]any{`INSERT INTO reminders(vehicle_id,service_type_id,interval_miles,starting_odometer_pending,enabled) VALUES($1,$2,5000,true,true)`, vehicleID, reminderTypeID},
-			)
+			execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname,current_odometer_miles,current_odometer_on) VALUES($1,'Wagon',$2,$3)`, vehicleID, vehicleMiles, vehicleOn)
+			execSQL(t, ctx, connection, `INSERT INTO reminders(vehicle_id,service_type_id,interval_miles,starting_odometer_pending,enabled) VALUES($1,$2,5000,true,true)`, vehicleID, reminderTypeID)
 			for _, record := range tc.records {
-				execAll(t, ctx, connection, []any{`INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,odometer_miles) VALUES($1,$2,$3,$4,$5)`,
-					vehicleID, recordTypeID, record.on, userID, record.miles})
+				execSQL(t, ctx, connection, `INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,odometer_miles) VALUES($1,$2,$3,$4,$5)`,
+					vehicleID, recordTypeID, record.on, userID, record.miles)
 			}
 
 			var err error
@@ -115,12 +100,10 @@ func TestPendingReminderStartsFromMileageAsOfToday(t *testing.T) {
 }
 
 func TestVehicleMileageAndLastRecordAsOfToday(t *testing.T) {
-	ctx, store, connection := openSnoozeDB(t)
+	ctx, store, connection := openPostgresDB(t)
 	userID, serviceTypeID := uuid.New(), uuid.New()
-	execAll(t, ctx, connection,
-		[]any{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','asof-vehicle','asof-vehicle@example.com')`, userID},
-		[]any{`INSERT INTO service_types(id,name) VALUES($1,'As-of service')`, serviceTypeID},
-	)
+	execSQL(t, ctx, connection, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','asof-vehicle','asof-vehicle@example.com')`, userID)
+	execSQL(t, ctx, connection, `INSERT INTO service_types(id,name) VALUES($1,'As-of service')`, serviceTypeID)
 	past, future := asOfToday.AddDate(0, 0, -10), asOfToday.AddDate(0, 0, 60)
 	for _, tc := range []struct {
 		name     string
@@ -146,14 +129,14 @@ func TestVehicleMileageAndLastRecordAsOfToday(t *testing.T) {
 				vehicleMiles, vehicleOn = &tc.vehicle.miles, &tc.vehicle.on
 			}
 			nickname := "As-of " + vehicleID.String()
-			execAll(t, ctx, connection, []any{`INSERT INTO vehicles(id,nickname,current_odometer_miles,current_odometer_on) VALUES($1,$2,$3,$4)`, vehicleID, nickname, vehicleMiles, vehicleOn})
+			execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname,current_odometer_miles,current_odometer_on) VALUES($1,$2,$3,$4)`, vehicleID, nickname, vehicleMiles, vehicleOn)
 			for _, reading := range tc.readings {
-				execAll(t, ctx, connection, []any{`INSERT INTO odometer_readings(id,vehicle_id,read_on,odometer_miles,created_by) VALUES($1,$2,$3,$4,$5)`,
-					uuid.New(), vehicleID, reading.on, reading.miles, userID})
+				execSQL(t, ctx, connection, `INSERT INTO odometer_readings(id,vehicle_id,read_on,odometer_miles,created_by) VALUES($1,$2,$3,$4,$5)`,
+					uuid.New(), vehicleID, reading.on, reading.miles, userID)
 			}
 			for _, record := range tc.records {
-				execAll(t, ctx, connection, []any{`INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,odometer_miles) VALUES($1,$2,$3,$4,$5)`,
-					vehicleID, serviceTypeID, record.on, userID, record.miles})
+				execSQL(t, ctx, connection, `INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,odometer_miles) VALUES($1,$2,$3,$4,$5)`,
+					vehicleID, serviceTypeID, record.on, userID, record.miles)
 			}
 
 			got, err := store.GetVehicle(ctx, vehicleID, asOfToday)
@@ -193,12 +176,10 @@ func TestVehicleMileageAndLastRecordAsOfToday(t *testing.T) {
 }
 
 func TestServiceDatedAheadEndsSnoozeOnItsDate(t *testing.T) {
-	ctx, store, connection := openSnoozeDB(t)
+	ctx, store, connection := openPostgresDB(t)
 	userID, oilID := uuid.New(), uuid.New()
-	execAll(t, ctx, connection,
-		[]any{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','asof-snooze','asof-snooze@example.com')`, userID},
-		[]any{`INSERT INTO service_types(id,name) VALUES($1,'As-of snooze oil')`, oilID},
-	)
+	execSQL(t, ctx, connection, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','asof-snooze','asof-snooze@example.com')`, userID)
+	execSQL(t, ctx, connection, `INSERT INTO service_types(id,name) VALUES($1,'As-of snooze oil')`, oilID)
 	// The six-month service was last done eight months ago, so the reminder is
 	// overdue. It was snoozed yesterday until a month from today.
 	snoozedOn, until := asOfToday.AddDate(0, 0, -1), asOfToday.AddDate(0, 1, 0)
@@ -228,10 +209,8 @@ func TestServiceDatedAheadEndsSnoozeOnItsDate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			vehicleID, reminderID := uuid.New(), uuid.New()
-			execAll(t, ctx, connection,
-				[]any{`INSERT INTO vehicles(id,nickname) VALUES($1,'Wagon')`, vehicleID},
-				[]any{`INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months,enabled,created_at) VALUES($1,$2,$3,6,true,$4)`, reminderID, vehicleID, oilID, older},
-			)
+			execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname) VALUES($1,'Wagon')`, vehicleID)
+			execSQL(t, ctx, connection, `INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months,enabled,created_at) VALUES($1,$2,$3,6,true,$4)`, reminderID, vehicleID, oilID, older)
 			record := func(on time.Time) model.Record {
 				created := on.Add(12 * time.Hour)
 				return model.Record{ID: uuid.New(), VehicleID: vehicleID, ServiceTypeID: oilID, CreatedBy: userID, OccurredOn: on, CreatedAt: created, UpdatedAt: created}
@@ -283,12 +262,10 @@ func TestServiceDatedAheadEndsSnoozeOnItsDate(t *testing.T) {
 }
 
 func TestServiceThatEndedSnoozeCannotReviveItWhenChangedLater(t *testing.T) {
-	ctx, store, connection := openSnoozeDB(t)
+	ctx, store, connection := openPostgresDB(t)
 	userID, oilID, tiresID := uuid.New(), uuid.New(), uuid.New()
-	execAll(t, ctx, connection,
-		[]any{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','asof-revive','asof-revive@example.com')`, userID},
-		[]any{`INSERT INTO service_types(id,name) VALUES($1,'Revive oil'),($2,'Revive tires')`, oilID, tiresID},
-	)
+	execSQL(t, ctx, connection, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','asof-revive','asof-revive@example.com')`, userID)
+	execSQL(t, ctx, connection, `INSERT INTO service_types(id,name) VALUES($1,'Revive oil'),($2,'Revive tires')`, oilID, tiresID)
 	// The six-month service was last done eight months ago, so the reminder is
 	// overdue. It was snoozed yesterday until a month from today, and today a
 	// service is booked ten days ahead. Twelve days from now that service has
@@ -330,10 +307,8 @@ func TestServiceThatEndedSnoozeCannotReviveItWhenChangedLater(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			vehicleID, reminderID := uuid.New(), uuid.New()
-			execAll(t, ctx, connection,
-				[]any{`INSERT INTO vehicles(id,nickname) VALUES($1,'Wagon')`, vehicleID},
-				[]any{`INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months,enabled,created_at) VALUES($1,$2,$3,6,true,$4)`, reminderID, vehicleID, oilID, lastService},
-			)
+			execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname) VALUES($1,'Wagon')`, vehicleID)
+			execSQL(t, ctx, connection, `INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months,enabled,created_at) VALUES($1,$2,$3,6,true,$4)`, reminderID, vehicleID, oilID, lastService)
 			record := func(on, created time.Time) model.Record {
 				return model.Record{ID: uuid.New(), VehicleID: vehicleID, ServiceTypeID: oilID, CreatedBy: userID, OccurredOn: on, CreatedAt: created, UpdatedAt: created}
 			}

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/testdb"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -76,7 +75,7 @@ func TestMigrateMissingDatabaseURLExit(t *testing.T) {
 }
 
 func TestRunMigratesPostgresAndLogsVersion(t *testing.T) {
-	databaseURL := freshSchemaURL(t)
+	databaseURL := testdb.UnmigratedURL(t)
 	t.Setenv("DATABASE_URL", databaseURL)
 	t.Setenv("DATABASE_URL_FILE", filepath.Join(t.TempDir(), "missing"))
 	t.Setenv("APP_TIMEZONE", "UTC")
@@ -221,39 +220,4 @@ func assertSchemaVersion(t *testing.T, databaseURL, want string) {
 	if got != want {
 		t.Fatalf("schema version = %s, want %s", got, want)
 	}
-}
-
-func freshSchemaURL(t *testing.T) string {
-	t.Helper()
-	baseURL := os.Getenv(testdb.EnvVar)
-	if baseURL == "" {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("%s must be set in CI", testdb.EnvVar)
-		}
-		t.Skipf("set %s to run PostgreSQL-backed tests", testdb.EnvVar)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	admin, err := pgx.Connect(ctx, baseURL)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	t.Cleanup(func() { _ = admin.Close(context.Background()) })
-	schema := "carma_migrate_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	quoted := pgx.Identifier{schema}.Sanitize()
-	if _, err = admin.Exec(ctx, `CREATE SCHEMA `+quoted); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cleanupCancel()
-		if _, err := admin.Exec(cleanupCtx, `DROP SCHEMA `+quoted+` CASCADE`); err != nil {
-			t.Errorf("drop schema %s: %v", schema, err)
-		}
-	})
-	scoped, err := testdb.WithParameter(baseURL, "search_path", schema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return scoped
 }
