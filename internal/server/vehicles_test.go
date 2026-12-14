@@ -49,6 +49,20 @@ func TestVehicleCurrentOdometerCreateEditAndValidation(t *testing.T) {
 	}
 }
 
+func TestVehicleValidationRerenderKeepsYearAndMileage(t *testing.T) {
+	f := setup(t)
+	v := createVehicle(t, f)
+	b, ct := formBody(t, map[string]string{"nickname": "   ", "year": "2019", "current_odometer": "61234"}, "", nil)
+	response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String(), b, ct)
+	body := response.Body.String()
+	if response.Code != http.StatusBadRequest || !strings.Contains(body, "Nickname is required.") {
+		t.Fatalf("status=%d body=%s", response.Code, body)
+	}
+	if !strings.Contains(body, `value="2019"`) || !strings.Contains(body, `value="61234"`) {
+		t.Fatalf("validation rerender dropped year or mileage: %s", body)
+	}
+}
+
 func TestVehicleEditShowsEffectiveRecordMileage(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
