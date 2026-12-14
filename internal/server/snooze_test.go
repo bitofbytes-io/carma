@@ -2,7 +2,6 @@ package server
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -15,28 +14,10 @@ import (
 func TestSnoozeHidesOverdueReminderUntilMatchingRecord(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
-	types, err := f.store.ListServiceTypes(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var oil, tires model.ServiceType
-	for _, serviceType := range types {
-		switch serviceType.Name {
-		case "Oil change":
-			oil = serviceType
-		case "Tire rotation":
-			tires = serviceType
-		}
-	}
-	months := 1
+	oil := serviceTypeNamed(t, f, "Oil change")
+	tires := serviceTypeNamed(t, f, "Tire rotation")
 	created := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
-	rm, err := f.store.UpsertReminder(t.Context(), model.Reminder{
-		ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: oil.ID, IntervalMonths: &months,
-		Enabled: true, CreatedAt: created, UpdatedAt: created,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rm := f.saveReminder(t, v, oil, model.Reminder{IntervalMonths: new(1), CreatedAt: created})
 	if body := f.do(t, http.MethodGet, "/", nil, "").Body.String(); !strings.Contains(body, "OVERDUE") || !strings.Contains(body, oil.Name) {
 		t.Fatalf("dashboard missing overdue reminder: %s", body)
 	}
@@ -47,11 +28,7 @@ func TestSnoozeHidesOverdueReminderUntilMatchingRecord(t *testing.T) {
 		}
 	}
 
-	snooze := url.Values{"preset": {"2w"}}
-	response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String()+"/reminders/"+rm.ID.String()+"/snooze", strings.NewReader(snooze.Encode()), "application/x-www-form-urlencoded")
-	if response.Code != http.StatusSeeOther {
-		t.Fatalf("snooze: %d %s", response.Code, response.Body.String())
-	}
+	f.postRedirect(t, "/vehicles/"+v.ID.String()+"/reminders/"+rm.ID.String()+"/snooze", url.Values{"preset": {"2w"}})
 	page = f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
 	if !strings.Contains(page, "snoozed until Aug 14, 2026") || !strings.Contains(page, `class="status snoozed"`) || !strings.Contains(page, "Clear snooze") {
 		t.Fatalf("snoozed reminder: %s", page)
@@ -65,31 +42,19 @@ func TestSnoozeHidesOverdueReminderUntilMatchingRecord(t *testing.T) {
 	}
 
 	update := url.Values{"service_type_id": {oil.ID.String()}, "months": {"2"}, "enabled": {"true"}}
-	updateReq := httptest.NewRequest(http.MethodPost, "http://example.com/vehicles/"+v.ID.String()+"/reminders", strings.NewReader(update.Encode()))
-	updateReq.AddCookie(f.cookie)
-	updateReq.Header.Set("Origin", "http://example.com")
-	updateReq.Header.Set("HX-Request", "true")
-	updateReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	updateW := httptest.NewRecorder()
-	f.router.ServeHTTP(updateW, updateReq)
+	updateW := f.postForm(t, "/vehicles/"+v.ID.String()+"/reminders", update, true)
 	rows, err := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if err != nil || updateW.Code != http.StatusOK || len(rows) != 1 || rows[0].IntervalMonths == nil || *rows[0].IntervalMonths != 2 || rows[0].SnoozedUntilOn == nil || rows[0].SnoozedUntilOn.Format(time.DateOnly) != "2026-08-14" {
 		t.Fatalf("saving the interval cleared the snooze: code=%d rows=%+v err=%v body=%s", updateW.Code, rows, err, updateW.Body.String())
 	}
 
-	other := model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: tires.ID, CreatedBy: f.user.ID, OccurredOn: created, CreatedAt: f.s.now(), UpdatedAt: f.s.now()}
-	if _, err = f.store.CreateRecord(t.Context(), other, nil, f.s.today()); err != nil {
-		t.Fatal(err)
-	}
+	f.recordOn(t, v, tires, created, nil, nil)
 	rows, _ = f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if len(rows) != 1 || rows[0].SnoozedUntilOn == nil {
 		t.Fatalf("unrelated record cleared the snooze: %+v", rows)
 	}
 
-	match := model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: created, CreatedAt: f.s.now().Add(time.Second), UpdatedAt: f.s.now().Add(time.Second)}
-	if _, err = f.store.CreateRecord(t.Context(), match, nil, f.s.today()); err != nil {
-		t.Fatal(err)
-	}
+	f.recordOn(t, v, oil, created, nil, nil)
 	rows, _ = f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if len(rows) != 1 || rows[0].SnoozedUntilOn != nil || rows[0].SnoozedUntilMiles != nil {
 		t.Fatalf("matching record left the snooze in place: %+v", rows)
@@ -101,57 +66,28 @@ func TestSnoozeHidesOverdueReminderUntilMatchingRecord(t *testing.T) {
 
 func TestSnoozePresetsCustomAndValidation(t *testing.T) {
 	f := setup(t)
-	v := createVehicle(t, f)
-	if response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"10000"}}, false); response.Code != http.StatusSeeOther {
-		t.Fatalf("odometer: %d %s", response.Code, response.Body.String())
-	}
-	types, _ := f.store.ListServiceTypes(t.Context())
-	miles := int64(1000)
-	start := int64(1000)
-	created := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	rm, err := f.store.UpsertReminder(t.Context(), model.Reminder{
-		ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMiles: &miles,
-		StartingOdometer: &start, Enabled: true, CreatedAt: created, UpdatedAt: created,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	v := createVehicleWithOdometer(t, f, "Ranger", "10000")
+	oil := serviceTypeNamed(t, f, "Oil change")
+	rm := f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(1000), StartingOdometer: i64p(1000)})
 	snoozeURL := "/vehicles/" + v.ID.String() + "/reminders/" + rm.ID.String() + "/snooze"
-	post := func(values url.Values, htmx bool) *httptest.ResponseRecorder {
-		t.Helper()
-		request := httptest.NewRequest(http.MethodPost, "http://example.com"+snoozeURL, strings.NewReader(values.Encode()))
-		request.AddCookie(f.cookie)
-		request.Header.Set("Origin", "http://example.com")
-		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		if htmx {
-			request.Header.Set("HX-Request", "true")
-		}
-		response := httptest.NewRecorder()
-		f.router.ServeHTTP(response, request)
-		return response
-	}
-
-	missing := post(url.Values{"preset": {"nope"}}, false)
+	missing := f.postForm(t, snoozeURL, url.Values{"preset": {"nope"}}, false)
 	if missing.Code != http.StatusBadRequest || !strings.Contains(missing.Body.String(), "Choose a snooze option.") {
 		t.Fatalf("unknown preset: %d %s", missing.Code, missing.Body.String())
 	}
-	empty := post(url.Values{"preset": {"custom"}}, true)
+	empty := f.postForm(t, snoozeURL, url.Values{"preset": {"custom"}}, true)
 	if empty.Code != http.StatusOK || strings.Contains(empty.Body.String(), "<html") || !strings.Contains(empty.Body.String(), "Choose a date or a mileage.") || !strings.Contains(empty.Body.String(), `id="snooze-`+rm.ID.String()+`" aria-controls="snooze-panel-`+rm.ID.String()+`" checked`) {
 		t.Fatalf("empty custom snooze: %d %s", empty.Code, empty.Body.String())
 	}
-	low := post(url.Values{"preset": {"custom"}, "until_miles": {"10000"}}, false)
+	low := f.postForm(t, snoozeURL, url.Values{"preset": {"custom"}, "until_miles": {"10000"}}, false)
 	if low.Code != http.StatusBadRequest || !strings.Contains(low.Body.String(), "Snooze mileage must be above the current reading.") {
 		t.Fatalf("low mileage: %d %s", low.Code, low.Body.String())
 	}
-	past := post(url.Values{"preset": {"custom"}, "until_on": {"2026-07-31"}}, false)
+	past := f.postForm(t, snoozeURL, url.Values{"preset": {"custom"}, "until_on": {"2026-07-31"}}, false)
 	if past.Code != http.StatusBadRequest || !strings.Contains(past.Body.String(), "Choose a snooze date after today.") {
 		t.Fatalf("past date: %d %s", past.Code, past.Body.String())
 	}
 
-	plus := post(url.Values{"preset": {"500mi"}}, false)
-	if plus.Code != http.StatusSeeOther {
-		t.Fatalf("+500: %d %s", plus.Code, plus.Body.String())
-	}
+	f.postRedirect(t, snoozeURL, url.Values{"preset": {"500mi"}})
 	page := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
 	if !strings.Contains(page, "snoozed until 10,500 mi") {
 		t.Fatalf("+500 result: %s", page)
@@ -160,10 +96,7 @@ func TestSnoozePresetsCustomAndValidation(t *testing.T) {
 		t.Fatalf("mileage snooze stayed overdue: %s", body)
 	}
 
-	custom := post(url.Values{"preset": {"custom"}, "until_on": {"2026-11-13"}, "until_miles": {"15500"}}, false)
-	if custom.Code != http.StatusSeeOther {
-		t.Fatalf("custom: %d %s", custom.Code, custom.Body.String())
-	}
+	f.postRedirect(t, snoozeURL, url.Values{"preset": {"custom"}, "until_on": {"2026-11-13"}, "until_miles": {"15500"}})
 	rows, _ := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if len(rows) != 1 || rows[0].SnoozedUntilOn == nil || rows[0].SnoozedUntilOn.Format(time.DateOnly) != "2026-11-13" || rows[0].SnoozedUntilMiles == nil || *rows[0].SnoozedUntilMiles != 15500 {
 		t.Fatalf("custom snooze stored %+v", rows)
@@ -173,7 +106,7 @@ func TestSnoozePresetsCustomAndValidation(t *testing.T) {
 		t.Fatalf("custom detail: %s", page)
 	}
 
-	cleared := post(url.Values{"preset": {"clear"}}, true)
+	cleared := f.postForm(t, snoozeURL, url.Values{"preset": {"clear"}}, true)
 	if cleared.Code != http.StatusOK || strings.Contains(cleared.Body.String(), "snoozed until") {
 		t.Fatalf("clear: %d %s", cleared.Code, cleared.Body.String())
 	}
@@ -181,7 +114,7 @@ func TestSnoozePresetsCustomAndValidation(t *testing.T) {
 	if len(rows) != 1 || rows[0].SnoozedUntilOn != nil || rows[0].SnoozedUntilMiles != nil {
 		t.Fatalf("clear left %+v", rows)
 	}
-	if response := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String()+"/reminders/"+uuid.NewString()+"/snooze", strings.NewReader(url.Values{"preset": {"2w"}}.Encode()), "application/x-www-form-urlencoded"); response.Code != http.StatusNotFound {
+	if response := f.postForm(t, "/vehicles/"+v.ID.String()+"/reminders/"+uuid.NewString()+"/snooze", url.Values{"preset": {"2w"}}, false); response.Code != http.StatusNotFound {
 		t.Fatalf("unknown reminder: %d", response.Code)
 	}
 }

@@ -4,14 +4,12 @@ import (
 	"bytes"
 	"mime/multipart"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
-	"github.com/google/uuid"
 )
 
 func TestCreateVehicleSeedsCheckedReminderPresets(t *testing.T) {
@@ -94,9 +92,7 @@ func TestMileagePresetWithoutOdometerStartsAtFirstReading(t *testing.T) {
 		t.Fatalf("pending flags=%v rows=%+v", pending, rows)
 	}
 
-	if response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"30000"}}, false); response.Code != http.StatusSeeOther {
-		t.Fatalf("odometer: %d %s", response.Code, response.Body.String())
-	}
+	f.postRedirect(t, "/vehicles/"+v.ID.String()+"/odometer", url.Values{"odometer_miles": {"30000"}})
 	rows, _ = f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	for _, row := range rows {
 		if row.ServiceTypeName == "Tire rotation" && (row.StartingOdometerPending || row.StartingOdometer == nil || *row.StartingOdometer != 30000) {
@@ -107,19 +103,11 @@ func TestMileagePresetWithoutOdometerStartsAtFirstReading(t *testing.T) {
 
 func TestNewReminderSnapshotsVehicleMileageAndIsNotImmediatelyOverdue(t *testing.T) {
 	f := setup(t)
-	b, ct := formBody(t, map[string]string{"nickname": "New car", "current_odometer": "1200"}, "", nil)
-	response := f.do(t, http.MethodPost, "/vehicles", b, ct)
-	if response.Code != http.StatusSeeOther {
-		t.Fatalf("create vehicle: %d %s", response.Code, response.Body.String())
-	}
-	vehicles, _ := f.store.ListVehicles(t.Context(), false, f.s.today())
-	v := vehicles[0]
-	types, _ := f.store.ListServiceTypes(t.Context())
-	values := url.Values{"service_type_id": {types[0].ID.String()}, "months": {"6"}, "miles": {"5000"}, "enabled": {"true"}}
-	response = f.do(t, http.MethodPost, "/vehicles/"+v.ID.String()+"/reminders", strings.NewReader(values.Encode()), "application/x-www-form-urlencoded")
-	if response.Code != http.StatusSeeOther {
-		t.Fatalf("create reminder: %d %s", response.Code, response.Body.String())
-	}
+	v := createVehicleWithOdometer(t, f, "New car", "1200")
+	oil := serviceTypeNamed(t, f, "Oil change")
+	f.postRedirect(t, "/vehicles/"+v.ID.String()+"/reminders", url.Values{
+		"service_type_id": {oil.ID.String()}, "months": {"6"}, "miles": {"5000"}, "enabled": {"true"},
+	})
 	rows, _ := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if len(rows) != 1 || rows[0].StartingOdometer == nil || *rows[0].StartingOdometer != 1200 || rows[0].StartingOdometerPending || !rows[0].CreatedAt.Equal(f.s.now()) {
 		t.Fatalf("reminder snapshot=%+v", rows)
@@ -133,34 +121,23 @@ func TestNewReminderSnapshotsVehicleMileageAndIsNotImmediatelyOverdue(t *testing
 func TestReminderDeleteHTMXAndConfirmations(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
-	types, _ := f.store.ListServiceTypes(t.Context())
-	months := 6
-	rm, _ := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMonths: &months, Enabled: true, CreatedAt: time.Now()})
-	page := f.do(t, "GET", "/vehicles/"+v.ID.String()+"/reminders", nil, "")
+	oil := serviceTypeNamed(t, f, "Oil change")
+	rm := f.saveReminder(t, v, oil, model.Reminder{IntervalMonths: new(6)})
+	path := "/vehicles/" + v.ID.String() + "/reminders"
+	page := f.do(t, http.MethodGet, path, nil, "")
 	body := page.Body.String()
-	for _, want := range []string{"hx-post=", "hx-target=\"#reminder-list\"", "hx-confirm=\"Delete this reminder?\"", rm.ID.String() + "/delete", `aria-label="Service type for ` + types[0].Name + ` reminder"`, `aria-label="Interval months for ` + types[0].Name + ` reminder"`, `aria-label="Interval miles for ` + types[0].Name + ` reminder"`, `aria-label="Enable ` + types[0].Name + ` reminder"`, `aria-label="Service type for new reminder"`, `aria-label="Interval months for new reminder"`, `aria-label="Interval miles for new reminder"`} {
+	for _, want := range []string{"hx-post=", "hx-target=\"#reminder-list\"", "hx-confirm=\"Delete this reminder?\"", rm.ID.String() + "/delete", `aria-label="Service type for ` + oil.Name + ` reminder"`, `aria-label="Interval months for ` + oil.Name + ` reminder"`, `aria-label="Interval miles for ` + oil.Name + ` reminder"`, `aria-label="Enable ` + oil.Name + ` reminder"`, `aria-label="Service type for new reminder"`, `aria-label="Interval months for new reminder"`, `aria-label="Interval miles for new reminder"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %s in reminders page", want)
 		}
 	}
-	update := url.Values{"service_type_id": {types[0].ID.String()}, "months": {"7"}, "enabled": {"true"}}.Encode()
-	updateReq := httptest.NewRequest("POST", "http://example.com/vehicles/"+v.ID.String()+"/reminders", strings.NewReader(update))
-	updateReq.AddCookie(f.cookie)
-	updateReq.Header.Set("Origin", "http://example.com")
-	updateReq.Header.Set("HX-Request", "true")
-	updateReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	updateW := httptest.NewRecorder()
-	f.router.ServeHTTP(updateW, updateReq)
+	update := url.Values{"service_type_id": {oil.ID.String()}, "months": {"7"}, "enabled": {"true"}}
+	updateW := f.postForm(t, path, update, true)
 	updated, _ := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if updateW.Code != 200 || len(updated) != 1 || updated[0].IntervalMonths == nil || *updated[0].IntervalMonths != 7 || strings.Contains(updateW.Body.String(), "<html") {
 		t.Fatalf("inline update failed: %d %+v %s", updateW.Code, updated, updateW.Body.String())
 	}
-	req := httptest.NewRequest("POST", "http://example.com/vehicles/"+v.ID.String()+"/reminders/"+rm.ID.String()+"/delete", strings.NewReader(""))
-	req.AddCookie(f.cookie)
-	req.Header.Set("Origin", "http://example.com")
-	req.Header.Set("HX-Request", "true")
-	w := httptest.NewRecorder()
-	f.router.ServeHTTP(w, req)
+	w := f.postForm(t, path+"/"+rm.ID.String()+"/delete", nil, true)
 	if w.Code != 200 || strings.Contains(w.Body.String(), "<html") || !strings.Contains(w.Body.String(), `id="reminder-list"`) {
 		t.Fatalf("bad delete partial: %d %s", w.Code, w.Body.String())
 	}
@@ -175,25 +152,15 @@ func TestReminderDeleteHTMXAndConfirmations(t *testing.T) {
 func TestReminderOverdueThenMatchingRecordClears(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
-	types, _ := f.store.ListServiceTypes(t.Context())
-	var oil model.ServiceType
-	for _, x := range types {
-		if x.Name == "Oil change" {
-			oil = x
-		}
-	}
-	m := 6
-	mi := int64(5000)
-	odo := int64(10000)
-	baseline := model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC), OdometerMiles: &odo, CreatedAt: time.Now()}
-	_, _ = f.store.CreateRecord(t.Context(), baseline, nil, f.s.today())
-	_, _ = f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: oil.ID, IntervalMonths: &m, IntervalMiles: &mi, Enabled: true, CreatedAt: time.Now()})
+	oil := serviceTypeNamed(t, f, "Oil change")
+	today := f.s.today()
+	f.recordOn(t, v, oil, today.AddDate(0, -7, 0), i64p(10000), nil)
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMonths: new(6), IntervalMiles: i64p(5000)})
 	w := f.do(t, "GET", "/", nil, "")
 	if !strings.Contains(w.Body.String(), "OVERDUE") {
 		t.Fatalf("dashboard missing overdue: %s", w.Body.String())
 	}
-	newOdo := int64(11000)
-	_, _ = f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC), OdometerMiles: &newOdo, CreatedAt: time.Now().Add(time.Second)}, nil, f.s.today())
+	f.recordOn(t, v, oil, today, i64p(11000), nil)
 	w = f.do(t, "GET", "/", nil, "")
 	if strings.Contains(w.Body.String(), "OVERDUE") {
 		t.Fatal("matching record did not clear reminder")
@@ -215,15 +182,9 @@ func TestTodayFollowsConfiguredTimeZone(t *testing.T) {
 	if !strings.Contains(form.Body.String(), `value="2026-07-30"`) {
 		t.Fatalf("new record did not default to the local date: %s", form.Body.String())
 	}
-	types, _ := f.store.ListServiceTypes(t.Context())
-	months := 6
-	baseline := model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC), CreatedAt: now}
-	if _, err = f.store.CreateRecord(t.Context(), baseline, nil, f.s.today()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMonths: &months, Enabled: true, CreatedAt: now}); err != nil {
-		t.Fatal(err)
-	}
+	oil := serviceTypeNamed(t, f, "Oil change")
+	f.recordOn(t, v, oil, time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC), nil, nil)
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMonths: new(6)})
 	if body := f.do(t, http.MethodGet, "/", nil, "").Body.String(); strings.Contains(body, "OVERDUE") || !strings.Contains(body, "DUE SOON") {
 		t.Fatalf("reminder due July 31 local was not due soon at 23:30 July 30 local: %s", body)
 	}

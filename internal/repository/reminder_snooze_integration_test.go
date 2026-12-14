@@ -17,7 +17,7 @@ func TestReminderSnoozeRoundTripAndMatchingRecord(t *testing.T) {
 	userID, vehicleID, otherVehicleID := uuid.New(), uuid.New(), uuid.New()
 	oilID, tireID := uuid.New(), uuid.New()
 	reminderID := uuid.New()
-	created := testToday.AddDate(0, -1, 0)
+	created := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	execSQL(t, ctx, connection, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','snooze','snooze@example.com')`, userID)
 	execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname,current_odometer_miles) VALUES($1,'Wagon',10000)`, vehicleID)
 	execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname) VALUES($1,'Other')`, otherVehicleID)
