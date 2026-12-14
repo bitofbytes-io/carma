@@ -284,6 +284,9 @@ func (p *Postgres) DeleteRecord(ctx context.Context, id uuid.UUID, today time.Ti
 		keys = append(keys, key)
 	}
 	rows.Close()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
 	tag, err := tx.Exec(ctx, `DELETE FROM records WHERE id=$1`, id)
 	if err != nil {
 		return nil, err
