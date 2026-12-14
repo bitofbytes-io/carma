@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -185,6 +186,33 @@ func TestInvalidNewVehicleCleansUploadWithoutWriting(t *testing.T) {
 		}
 		t.Fatalf("invalid upload was not deleted: %v", err)
 	}
+}
+
+func TestUnreadableVehiclePhotoIsReportedNotSkipped(t *testing.T) {
+	f := setup(t)
+	m := metrics.New()
+	f.s.EnableMetrics(m)
+	writeStore := &vehicleWriteErrorStore{Store: f.store, err: errors.New("must not write")}
+	f.s.store = writeStore
+	body, contentType := multipartFormBody(t, map[string]string{"nickname": "Outback"}, "photo", "", nil)
+	request := httptest.NewRequest(http.MethodPost, "http://example.com/vehicles", body)
+	request.AddCookie(f.cookie)
+	request.Header.Set("Origin", "http://example.com")
+	request.Header.Set("Content-Type", contentType)
+	// A submitted photo whose spooled content can no longer be opened.
+	request.MultipartForm = &multipart.Form{
+		Value: map[string][]string{"nickname": {"Outback"}},
+		File:  map[string][]*multipart.FileHeader{"photo": {{Filename: "car.jpg", Size: 1}}},
+	}
+	response := httptest.NewRecorder()
+	f.router.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest || writeStore.called {
+		t.Fatalf("status=%d called=%t body=%s", response.Code, writeStore.called, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "Photo could not be read") {
+		t.Fatalf("missing photo error: %s", response.Body.String())
+	}
+	assertUploadCounts(t, m, "vehicle_photo", 0, 1, 0)
 }
 
 // concurrentPhotoStore replaces the vehicle's photo after the handler has

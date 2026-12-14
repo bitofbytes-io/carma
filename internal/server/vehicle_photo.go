@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -11,12 +12,16 @@ import (
 )
 
 // savePhoto stores an uploaded vehicle photo and returns its key, or "" when
-// none was uploaded. If the form or the photo is invalid it stores nothing and
-// returns the validation message.
+// none was uploaded. If the form is invalid, or the photo is invalid or cannot
+// be read, it stores nothing and returns the validation message.
 func (s *Server) savePhoto(request *http.Request, validation string) (string, string) {
 	file, _, err := request.FormFile("photo")
-	if err != nil {
+	if errors.Is(err, http.ErrMissingFile) {
 		return "", validation
+	}
+	if err != nil {
+		s.metrics.Upload(uploadVehiclePhoto, metrics.ResultFailure)
+		return "", "Photo could not be read. Try uploading it again."
 	}
 	defer func() { _ = file.Close() }()
 	object, err := s.assets.Save(request.Context(), file, s.cfg.MaxUploadBytes)
