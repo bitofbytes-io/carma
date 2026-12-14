@@ -2,6 +2,7 @@ package reminder
 
 import (
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -53,6 +54,9 @@ func ResolveSnooze(preset, untilOn, untilMiles string, today time.Time, latest *
 	case SnoozePlus500Miles:
 		if latest == nil {
 			return Snooze{}, ErrSnoozeMileageUnknown
+		}
+		if *latest > math.MaxInt64-SnoozeMileStep {
+			return Snooze{}, ErrSnoozeMiles
 		}
 		miles := *latest + SnoozeMileStep
 		return Snooze{UntilMiles: &miles}, nil
