@@ -10,6 +10,26 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestHistoryPrintHidesCosts(t *testing.T) {
+	r := newTestRenderer(t)
+	oil, tires := int64(8900), int64(45050)
+	records := []model.Record{
+		{ServiceTypeName: "Oil change", CostCents: &oil},
+		{ServiceTypeName: "Tire replacement", CostCents: &tires},
+	}
+	page := PageData{Records: records, History: carmaexport.Summarize(records), HideCosts: true}
+
+	body := r.renderPage(t, "history-print", page)
+	if !strings.Contains(body, "Oil change") || !strings.Contains(body, "Tire replacement") {
+		t.Fatalf("hidden costs should keep service records:\n%s", body)
+	}
+	for _, absent := range []string{"Total spent", "$", "89.00", "450.50", "539.50", ">Cost</th>", `data-label="Cost"`} {
+		if strings.Contains(body, absent) {
+			t.Errorf("hidden costs still show %q:\n%s", absent, body)
+		}
+	}
+}
+
 func TestWarrantyBadgeAndHistoryColumn(t *testing.T) {
 	r := newTestRenderer(t)
 	until := time.Date(2028, 3, 3, 0, 0, 0, 0, time.UTC)
