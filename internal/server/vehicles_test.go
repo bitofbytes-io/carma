@@ -188,17 +188,12 @@ func TestVehiclePhotoValidationRerenderUsesPersistedPhoto(t *testing.T) {
 			if err != nil || persisted.PhotoKey != vehicle.PhotoKey {
 				t.Fatalf("validation changed persisted photo: vehicle=%+v err=%v", persisted, err)
 			}
-			if tracker.savedKey == "" || tracker.savedKey == vehicle.PhotoKey || tracker.deletedKey != tracker.savedKey {
-				t.Fatalf("transient upload cleanup saved=%q deleted=%q original=%q", tracker.savedKey, tracker.deletedKey, vehicle.PhotoKey)
-			}
-			if object, err := tracker.Open(t.Context(), tracker.savedKey); err == nil {
-				_ = object.Close()
-				t.Fatalf("transient upload remains at %q", tracker.savedKey)
-			} else if !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("checking transient upload cleanup: %v", err)
+			tracker.assertSingleUploadDeleted(t)
+			if tracker.deletedKey == vehicle.PhotoKey {
+				t.Fatalf("deleted original photo %q", vehicle.PhotoKey)
 			}
 			if hasPhoto {
-				assertPhotoExists(t, tracker, vehicle.PhotoKey)
+				assertUploadExists(t, tracker, vehicle.PhotoKey)
 			}
 		})
 	}
