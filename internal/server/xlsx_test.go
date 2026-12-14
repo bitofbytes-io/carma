@@ -57,8 +57,11 @@ func TestXLSXDownloadFiltersAndGroupsServiceHistory(t *testing.T) {
 	if err != nil || len(rows) != 4 {
 		t.Fatalf("rows=%v err=%v", rows, err)
 	}
-	if rows[1][2] != "Oil change" || rows[2][2] != "Tire rotation" || rows[3][0] != "Total" {
+	if rows[1][2] != "Oil change" || rows[2][2] != "Tire rotation" {
 		t.Fatalf("order=%v", rows)
+	}
+	if total := rows[3]; len(total) < 5 || total[0] != "Total" || total[4] != "$209.00" {
+		t.Fatalf("unfiltered total row=%v, want $209.00", total)
 	}
 
 	filtered := f.do(t, http.MethodGet, "/vehicles/"+outback.ID.String()+"/export.xlsx?q=Jiffy", nil, "")
@@ -66,6 +69,9 @@ func TestXLSXDownloadFiltersAndGroupsServiceHistory(t *testing.T) {
 	filteredRows, err := filteredBook.GetRows("Dan's Outback")
 	if err != nil || len(filteredRows) != 3 || filteredRows[1][3] != "Jiffy Lube" {
 		t.Fatalf("filtered=%v err=%v", filteredRows, err)
+	}
+	if total := filteredRows[2]; len(total) < 5 || total[0] != "Total" || total[4] != "$89.00" {
+		t.Fatalf("filtered total row=%v, want $89.00", total)
 	}
 
 	global := f.do(t, http.MethodGet, "/records/export.xlsx", nil, "")
