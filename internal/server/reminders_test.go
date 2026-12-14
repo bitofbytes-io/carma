@@ -137,6 +137,10 @@ func TestReminderDeleteHTMXAndConfirmations(t *testing.T) {
 	if updateW.Code != 200 || len(updated) != 1 || updated[0].IntervalMonths == nil || *updated[0].IntervalMonths != 7 || strings.Contains(updateW.Body.String(), "<html") {
 		t.Fatalf("inline update failed: %d %+v %s", updateW.Code, updated, updateW.Body.String())
 	}
+	other := createVehicleWithOdometer(t, f, "Other car", "100")
+	if w := f.postForm(t, "/vehicles/"+other.ID.String()+"/reminders/"+rm.ID.String()+"/delete", nil, true); w.Code != http.StatusNotFound {
+		t.Fatalf("delete through another vehicle: %d", w.Code)
+	}
 	w := f.postForm(t, path+"/"+rm.ID.String()+"/delete", nil, true)
 	if w.Code != 200 || strings.Contains(w.Body.String(), "<html") || !strings.Contains(w.Body.String(), `id="reminder-list"`) {
 		t.Fatalf("bad delete partial: %d %s", w.Code, w.Body.String())

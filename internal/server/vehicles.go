@@ -12,18 +12,15 @@ import (
 )
 
 func (s *Server) dashboard(response http.ResponseWriter, request *http.Request) {
-	data, err := s.base(request, "Garage")
-	if err != nil {
-		s.fail(response, err)
-		return
-	}
 	// The garage cards, attention list, and forecast share one household date.
 	today := s.today()
-	data.Vehicles, err = s.store.ListVehicles(request.Context(), false, today)
+	data, err := s.baseOn(request, "Garage", today)
 	if err != nil {
 		s.fail(response, err)
 		return
 	}
+	// The garage lists the same active vehicles as the navigation.
+	data.Vehicles = data.NavVehicles
 	if err = s.loadAttention(request.Context(), &data, today); err != nil {
 		s.fail(response, err)
 		return

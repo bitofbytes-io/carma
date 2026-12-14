@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/google/uuid"
 )
 
@@ -14,10 +15,15 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 		s.notFound(response, err)
 		return
 	}
-	data, err := s.base(request, vehicle.Nickname)
-	if err != nil {
-		s.fail(response, err)
-		return
+	today := s.today()
+	partial := isHTMX(request)
+	var data ui.PageData
+	if !partial {
+		data, err = s.baseOn(request, vehicle.Nickname, today)
+		if err != nil {
+			s.fail(response, err)
+			return
+		}
 	}
 	data.Vehicle = vehicle
 	data.RecordsURL = "/vehicles/" + vehicle.ID.String()
@@ -33,7 +39,11 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 		s.fail(response, err)
 		return
 	}
-	today := s.today()
+	data.WarrantyActive = s.warrantyActive(data.Records, vehicle)
+	if partial {
+		s.renderNamed(response, "vehicle", "records-section", data)
+		return
+	}
 	reminders, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, false, today)
 	if err != nil {
 		s.fail(response, err)
@@ -59,12 +69,6 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 			data.DismissedRecalls = append(data.DismissedRecalls, recall)
 		}
 	}
-	data.WarrantyActive = s.warrantyActive(data.Records, vehicle)
-	if isHTMX(request) {
-		s.renderNamed(response, "vehicle", "records-section", data)
-		return
-	}
-	// The spend card is outside the records section, so filter requests skip it.
 	data.SpendYear = today.Year()
 	data.Spend, err = s.store.VehicleSpend(request.Context(), vehicle.ID, today)
 	if err != nil {

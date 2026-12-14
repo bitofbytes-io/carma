@@ -3,8 +3,6 @@ package assets
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -19,16 +17,10 @@ import (
 type Object struct {
 	Key, ContentType string
 	Size             int64
-	Checksum         string
-}
-type ReadSeekCloser interface {
-	io.Reader
-	io.Seeker
-	io.Closer
 }
 type Store interface {
 	Save(context.Context, io.Reader, int64) (Object, error)
-	Open(context.Context, string) (ReadSeekCloser, error)
+	Open(context.Context, string) (io.ReadSeekCloser, error)
 	Delete(context.Context, string) error
 	// Ping checks that stored objects are reachable, e.g. that the asset
 	// volume is still mounted.
@@ -91,8 +83,7 @@ func (s *LocalStore) Save(_ context.Context, source io.Reader, max int64) (Objec
 	}
 	name := tmp.Name()
 	defer func() { _ = os.Remove(name) }()
-	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(tmp, h), br)
+	n, copyErr := io.Copy(tmp, br)
 	if syncErr := tmp.Sync(); copyErr == nil {
 		copyErr = syncErr
 	}
@@ -115,7 +106,7 @@ func (s *LocalStore) Save(_ context.Context, source io.Reader, max int64) (Objec
 	if err := os.Rename(name, dest); err != nil {
 		return Object{}, err
 	}
-	return Object{Key: key, ContentType: mime, Size: n, Checksum: hex.EncodeToString(h.Sum(nil))}, nil
+	return Object{Key: key, ContentType: mime, Size: n}, nil
 }
 func detect(b []byte) (string, string, bool) {
 	if len(b) >= 5 && string(b[:5]) == "%PDF-" {
@@ -138,7 +129,7 @@ func detect(b []byte) (string, string, bool) {
 	}
 	return "", "", false
 }
-func (s *LocalStore) Open(_ context.Context, key string) (ReadSeekCloser, error) {
+func (s *LocalStore) Open(_ context.Context, key string) (io.ReadSeekCloser, error) {
 	p, e := s.path(key)
 	if e != nil {
 		return nil, e

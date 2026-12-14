@@ -190,15 +190,8 @@ func (p *Postgres) CreateRecord(ctx context.Context, record model.Record, attach
 	if err != nil {
 		return record, err
 	}
-	for _, attachment := range attachments {
-		if _, err = tx.Exec(
-			ctx, `INSERT INTO attachments(id,record_id,original_filename,content_type,byte_size,storage_key,created_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7)`, attachment.ID,
-			attachment.RecordID, attachment.OriginalFilename, attachment.ContentType,
-			attachment.ByteSize, attachment.StorageKey, attachment.CreatedAt,
-		); err != nil {
-			return record, err
-		}
+	if err = insertAttachments(ctx, tx, record.ID, attachments); err != nil {
+		return record, err
 	}
 	// Logging the latest match for this service through today ends that
 	// reminder's deferral. A service dated later ends it on that date instead.

@@ -68,7 +68,7 @@ func TestDeleteAttachmentDefersAssetCleanupAfterMetadataDelete(t *testing.T) {
 	if len(events) != 2 || events[0] != "metadata" || events[1] != "asset" {
 		t.Fatalf("delete events=%v, want [metadata asset]", events)
 	}
-	if _, _, err := f.store.GetAttachment(t.Context(), attachment.ID); !errors.Is(err, repository.ErrNotFound) {
+	if _, err := f.store.GetAttachment(t.Context(), attachment.ID); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("attachment metadata remains: %v", err)
 	}
 	object, err := f.s.assets.Open(t.Context(), attachment.StorageKey)
@@ -105,7 +105,7 @@ func TestDeleteAttachmentRemovesMetadataBeforeAuthoritativeAssetKey(t *testing.T
 	if deletedKey != authoritativeObject.Key {
 		t.Fatalf("deleted key=%q, want authoritative key %q", deletedKey, authoritativeObject.Key)
 	}
-	if _, _, err := f.store.GetAttachment(t.Context(), attachment.ID); !errors.Is(err, repository.ErrNotFound) {
+	if _, err := f.store.GetAttachment(t.Context(), attachment.ID); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("attachment metadata remains: %v", err)
 	}
 	if object, err := f.s.assets.Open(t.Context(), authoritativeObject.Key); err == nil {
@@ -137,7 +137,7 @@ func TestDeleteAttachmentDatabaseFailureLeavesAssetIntact(t *testing.T) {
 	if len(events) != 1 || events[0] != "metadata" {
 		t.Fatalf("delete events=%v, want metadata only", events)
 	}
-	if _, stored, err := f.store.GetAttachment(t.Context(), attachment.ID); err != nil || stored.StorageKey != attachment.StorageKey {
+	if stored, err := f.store.GetAttachment(t.Context(), attachment.ID); err != nil || stored.StorageKey != attachment.StorageKey {
 		t.Fatalf("metadata changed: attachment=%+v err=%v", stored, err)
 	}
 	object, err := f.s.assets.Open(t.Context(), attachment.StorageKey)
@@ -159,7 +159,7 @@ func TestDeleteAttachmentMissingObjectCleanupIsIdempotent(t *testing.T) {
 	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/records/"+record.ID.String() {
 		t.Fatalf("status=%d location=%q", response.Code, response.Header().Get("Location"))
 	}
-	if _, _, err := f.store.GetAttachment(t.Context(), attachment.ID); !errors.Is(err, repository.ErrNotFound) {
+	if _, err := f.store.GetAttachment(t.Context(), attachment.ID); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("metadata remains: %v", err)
 	}
 }

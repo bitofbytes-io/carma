@@ -33,17 +33,15 @@ func scanVehicle(row pgx.Row) (model.Vehicle, error) {
 	return vehicle, err
 }
 
-// ListVehicles loads the vehicles with their mileage and last record through
-// the household date asOf.
+// ListVehicles loads the vehicles with their mileage through the household
+// date asOf, and the service type name and date of their last record by then.
 func (p *Postgres) ListVehicles(ctx context.Context, archived bool, asOf time.Time) ([]model.Vehicle, error) {
 	rows, err := p.pool.Query(ctx, `SELECT `+vehicleCols+`,
 		`+mileageAsOfSQL("$2")+`,
-		lr.id,lr.vehicle_id,lr.service_type_id,lr.created_by,lr.occurred_on,lr.odometer_miles,lr.cost_cents,
-			lr.vendor,lr.notes,lr.created_at,lr.updated_at,lr.service_type_name
+		lr.occurred_on,lr.service_type_name
 		FROM vehicles v
 		LEFT JOIN LATERAL (
-			SELECT r.id,r.vehicle_id,r.service_type_id,r.created_by,r.occurred_on,r.odometer_miles,r.cost_cents,
-			r.vendor,r.notes,r.created_at,r.updated_at,st.name AS service_type_name
+			SELECT r.occurred_on,st.name AS service_type_name
 			FROM records r
 			JOIN service_types st ON st.id=r.service_type_id
 			WHERE r.vehicle_id=v.id AND r.occurred_on <= $2::date
@@ -59,39 +57,21 @@ func (p *Postgres) ListVehicles(ctx context.Context, archived bool, asOf time.Ti
 	var vehicles []model.Vehicle
 	for rows.Next() {
 		var vehicle model.Vehicle
-		var recordID, recordVehicleID, typeID, createdBy *uuid.UUID
-		var occurred, created, updated *time.Time
-		var odometer, cost *int64
-		var vendor, notes, typeName *string
+		var occurred *time.Time
+		var typeName *string
 		err = rows.Scan(
 			&vehicle.ID, &vehicle.Nickname, &vehicle.Year,
 			&vehicle.Make, &vehicle.Model, &vehicle.Trim, &vehicle.VIN,
 			&vehicle.LicensePlate, &vehicle.PhotoKey, &vehicle.Notes,
 			&vehicle.ArchivedAt, &vehicle.CreatedAt, &vehicle.UpdatedAt,
-			&vehicle.CurrentOdometer, &vehicle.LatestOdometer, &recordID,
-			&recordVehicleID, &typeID, &createdBy,
-			&occurred, &odometer, &cost,
-			&vendor, &notes, &created,
-			&updated, &typeName,
+			&vehicle.CurrentOdometer, &vehicle.LatestOdometer,
+			&occurred, &typeName,
 		)
 		if err != nil {
 			return nil, err
 		}
-		if recordID != nil {
-			vehicle.LastRecord = &model.Record{
-				ID:              *recordID,
-				VehicleID:       *recordVehicleID,
-				ServiceTypeID:   *typeID,
-				CreatedBy:       *createdBy,
-				OccurredOn:      *occurred,
-				OdometerMiles:   odometer,
-				CostCents:       cost,
-				Vendor:          *vendor,
-				Notes:           *notes,
-				CreatedAt:       *created,
-				UpdatedAt:       *updated,
-				ServiceTypeName: *typeName,
-			}
+		if occurred != nil {
+			vehicle.LastRecord = &model.Record{OccurredOn: *occurred, ServiceTypeName: *typeName}
 		}
 		vehicles = append(vehicles, vehicle)
 	}

@@ -14,7 +14,13 @@ import (
 )
 
 func (s *Server) base(request *http.Request, title string) (ui.PageData, error) {
-	vehicles, err := s.store.ListVehicles(request.Context(), false, s.today())
+	return s.baseOn(request, title, s.today())
+}
+
+// baseOn lists the navigation's active vehicles through the household date
+// today, for pages that read other data through the same date.
+func (s *Server) baseOn(request *http.Request, title string, today time.Time) (ui.PageData, error) {
+	vehicles, err := s.store.ListVehicles(request.Context(), false, today)
 	return ui.PageData{
 		Title:         title,
 		Authenticated: true,

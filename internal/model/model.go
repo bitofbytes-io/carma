@@ -27,7 +27,9 @@ type Vehicle struct {
 	// stored when the mileage is written so it can feed mileage projections.
 	CurrentOdometerOn *time.Time
 	LatestOdometer    *int64
-	LastRecord        *Record
+	// LastRecord, set by ListVehicles, holds only the latest record's
+	// OccurredOn and ServiceTypeName.
+	LastRecord *Record
 }
 type ServiceType struct {
 	ID        uuid.UUID
