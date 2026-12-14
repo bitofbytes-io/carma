@@ -167,6 +167,7 @@ func TestHistorySheetNotesKeepLineBreaks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	css = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAll(css, []byte(" "))
 	notesRule := regexp.MustCompile(`\.history-sheet \.history-table td\.history-notes\s*\{[^}]*\bwhite-space:\s*pre-line;`)
 	if !notesRule.Match(css) {
 		t.Fatal("history sheet notes must use white-space: pre-line to preserve line breaks")
