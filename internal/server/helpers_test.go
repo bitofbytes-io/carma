@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -79,12 +80,33 @@ func setup(t *testing.T) fixture {
 func (f fixture) do(t *testing.T, method, path string, body io.Reader, contentType string) *httptest.ResponseRecorder {
 	t.Helper()
 	r := httptest.NewRequest(method, "http://example.com"+path, body)
-	r.AddCookie(f.cookie)
-	if method != "GET" {
-		r.Header.Set("Origin", "http://example.com")
-	}
 	if contentType != "" {
 		r.Header.Set("Content-Type", contentType)
+	}
+	return f.serve(r)
+}
+
+func (f fixture) postForm(t *testing.T, path string, fields url.Values, htmx bool) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, "http://example.com"+path, strings.NewReader(fields.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if htmx {
+		r.Header.Set("HX-Request", "true")
+	}
+	return f.serve(r)
+}
+
+func (f fixture) postRedirect(t *testing.T, path string, fields url.Values) {
+	t.Helper()
+	if w := f.postForm(t, path, fields, false); w.Code != http.StatusSeeOther {
+		t.Fatalf("POST %s: %d %s", path, w.Code, w.Body.String())
+	}
+}
+
+func (f fixture) serve(r *http.Request) *httptest.ResponseRecorder {
+	r.AddCookie(f.cookie)
+	if r.Method != http.MethodGet {
+		r.Header.Set("Origin", "http://example.com")
 	}
 	w := httptest.NewRecorder()
 	f.router.ServeHTTP(w, r)
@@ -124,6 +146,43 @@ func createVehicle(t *testing.T, f fixture) model.Vehicle {
 		t.Fatalf("vehicles=%v err=%v", vs, e)
 	}
 	return vs[0]
+}
+
+func (f fixture) editMileage(t *testing.T, v model.Vehicle, miles string) {
+	t.Helper()
+	body, contentType := formBody(t, map[string]string{"nickname": v.Nickname, "current_odometer": miles}, "", nil)
+	if w := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String(), body, contentType); w.Code != http.StatusSeeOther {
+		t.Fatalf("edit mileage: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func i64p(v int64) *int64 { return &v }
+
+func (f fixture) recordOn(t *testing.T, v model.Vehicle, service model.ServiceType, on time.Time, miles, cents *int64) {
+	t.Helper()
+	now := f.s.now()
+	_, err := f.store.CreateRecord(t.Context(), model.Record{
+		ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: service.ID, CreatedBy: f.user.ID,
+		OccurredOn: on, OdometerMiles: miles, CostCents: cents, CreatedAt: now, UpdatedAt: now,
+	}, nil, f.s.today())
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f fixture) saveReminder(t *testing.T, v model.Vehicle, service model.ServiceType, r model.Reminder) model.Reminder {
+	t.Helper()
+	r.ID, r.VehicleID, r.ServiceTypeID = uuid.New(), v.ID, service.ID
+	r.Enabled = true
+	if r.CreatedAt.IsZero() {
+		r.CreatedAt = f.s.now()
+	}
+	r.UpdatedAt = r.CreatedAt
+	saved, err := f.store.UpsertReminder(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return saved
 }
 
 func createAttachment(t *testing.T, f fixture) (model.Record, model.Attachment) {

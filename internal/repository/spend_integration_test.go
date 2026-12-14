@@ -1,40 +1,20 @@
 package repository_test
 
 import (
-	"context"
 	"math"
 	"testing"
 	"time"
 
-	"github.com/bitofbytes-io/carma/internal/repository"
-	"github.com/bitofbytes-io/carma/internal/testdb"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 func TestVehicleSpendPostgresIntegration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	scopedURL := testdb.URL(t)
-	connection, err := pgx.Connect(ctx, scopedURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = connection.Close(context.Background()) }()
-	store, err := repository.NewPostgres(ctx, scopedURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
+	ctx, store, connection := openPostgresDB(t)
 	userID, vehicleID, otherVehicleID, emptyVehicleID, tiresID, oilID, washID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	for _, statement := range []struct {
-		query string
-		args  []any
-	}{
-		{`INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','spend','driver@example.com')`, []any{userID}},
-		{`INSERT INTO vehicles(id,nickname) VALUES($1,'Wagon'),($2,'Other'),($3,'Empty')`, []any{vehicleID, otherVehicleID, emptyVehicleID}},
-		{`INSERT INTO service_types(id,name) VALUES($1,'Spend tires'),($2,'Spend oil'),($3,'Spend wash')`, []any{tiresID, oilID, washID}},
-		{`INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,cost_cents) VALUES
+	execSQL(t, ctx, connection, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','spend','driver@example.com')`, userID)
+	execSQL(t, ctx, connection, `INSERT INTO vehicles(id,nickname) VALUES($1,'Wagon'),($2,'Other'),($3,'Empty')`, vehicleID, otherVehicleID, emptyVehicleID)
+	execSQL(t, ctx, connection, `INSERT INTO service_types(id,name) VALUES($1,'Spend tires'),($2,'Spend oil'),($3,'Spend wash')`, tiresID, oilID, washID)
+	execSQL(t, ctx, connection, `INSERT INTO records(vehicle_id,service_type_id,occurred_on,created_by,cost_cents) VALUES
 			($1,$2,'2025-12-31',$5,60000),
 			($1,$3,'2025-06-01',$5,7500),
 			($1,$3,'2026-01-01',$5,8000),
@@ -42,12 +22,7 @@ func TestVehicleSpendPostgresIntegration(t *testing.T) {
 			($1,$3,'2026-08-01',$5,1000),
 			($1,$4,'2026-03-01',$5,NULL),
 			($1,$2,'2027-01-01',$5,100),
-			($6,$2,'2026-02-02',$5,99999)`, []any{vehicleID, tiresID, oilID, washID, userID, otherVehicleID}},
-	} {
-		if _, err := connection.Exec(ctx, statement.query, statement.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
+			($6,$2,'2026-02-02',$5,99999)`, vehicleID, tiresID, oilID, washID, userID, otherVehicleID)
 
 	// Today is Jul 31, 2026 in the household's time zone: the Aug 1 record is
 	// dated in the future and counts toward all time only.

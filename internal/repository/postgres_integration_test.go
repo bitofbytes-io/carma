@@ -11,6 +11,7 @@ import (
 	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/bitofbytes-io/carma/internal/testdb"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // newPostgresIntegrationStore returns a store on a fresh migrated schema.
@@ -19,6 +20,31 @@ func newPostgresIntegrationStore(t *testing.T) (context.Context, *repository.Pos
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
 	return ctx, testdb.Store(t)
+}
+
+func openPostgresDB(t *testing.T) (context.Context, *repository.Postgres, *pgx.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
+	scopedURL := testdb.URL(t)
+	connection, err := pgx.Connect(ctx, scopedURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connection.Close(context.Background()) })
+	store, err := repository.NewPostgres(ctx, scopedURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	return ctx, store, connection
+}
+
+func execSQL(t *testing.T, ctx context.Context, conn *pgx.Conn, query string, args ...any) {
+	t.Helper()
+	if _, err := conn.Exec(ctx, query, args...); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
 }
 
 func int64Pointer(value int64) *int64 { return &value }
@@ -37,6 +63,9 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 	underscore := record("00000000-0000-0000-0000-000000000002", car, tires, date(3, 5), int64Pointer(3000), nil, "Tire_Shop", "rotated")
 	plain := record("00000000-0000-0000-0000-000000000003", car, oil, date(5, 1), nil, int64Pointer(2000), "Tire Shop", "")
 	other := record("00000000-0000-0000-0000-000000000004", truck, oil, date(2, 1), int64Pointer(500), int64Pointer(100), "Other", "Tire pressure checked")
+	tied := record("00000000-0000-0000-0000-000000000006", truck, oil, other.OccurredOn, other.OdometerMiles, other.CostCents, `A\B`, "")
+	earlier := record("00000000-0000-0000-0000-000000000007", truck, oil, other.OccurredOn, other.OdometerMiles, other.CostCents, "AB", "")
+	earlier.CreatedAt = now.Add(-time.Second)
 	receipts := []model.Attachment{
 		{ID: uuid.New(), RecordID: percent.ID, OriginalFilename: "a.pdf", ContentType: "application/pdf", ByteSize: 10, StorageKey: "aa/" + uuid.NewString() + ".pdf", CreatedAt: now},
 		{ID: uuid.New(), RecordID: percent.ID, OriginalFilename: "b.jpg", ContentType: "image/jpeg", ByteSize: 20, StorageKey: "bb/" + uuid.NewString() + ".jpg", CreatedAt: now.Add(time.Second)},
@@ -55,7 +84,7 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, r := range []model.Record{percent, underscore, plain, other} {
+	for _, r := range []model.Record{percent, underscore, plain, other, tied, earlier} {
 		var attachments []model.Attachment
 		if r.ID == percent.ID {
 			attachments = receipts
@@ -72,9 +101,12 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		want  []model.Record
 	}{
 		{"vehicle default newest first", model.RecordQuery{VehicleID: &car.ID, Desc: true}, []model.Record{plain, underscore, percent}},
-		{"all vehicles", model.RecordQuery{Desc: true}, []model.Record{plain, underscore, other, percent}},
-		{"service type", model.RecordQuery{ServiceTypeID: &oil.ID, Desc: true}, []model.Record{plain, other, percent}},
-		{"inclusive date range", model.RecordQuery{From: &from, To: &to, Desc: true}, []model.Record{underscore, other}},
+		{"all vehicles", model.RecordQuery{Desc: true}, []model.Record{plain, underscore, tied, other, earlier, percent}},
+		{"service type", model.RecordQuery{ServiceTypeID: &oil.ID, Desc: true}, []model.Record{plain, tied, other, earlier, percent}},
+		{"inclusive date range", model.RecordQuery{From: &from, To: &to, Desc: true}, []model.Record{underscore, tied, other, earlier}},
+		{"mileage ties by creation then ID", model.RecordQuery{VehicleID: &truck.ID, Sort: "mileage"}, []model.Record{tied, other, earlier}},
+		{"cost ties by creation then ID", model.RecordQuery{VehicleID: &truck.ID, Sort: "cost", Desc: true}, []model.Record{tied, other, earlier}},
+		{"backslash is literal", model.RecordQuery{Search: `\`}, []model.Record{tied}},
 		{"percent is literal", model.RecordQuery{Search: "%", Desc: true}, []model.Record{percent}},
 		{"underscore is literal", model.RecordQuery{Search: "Tire_", Desc: true}, []model.Record{underscore}},
 		{"case-insensitive vendor and notes", model.RecordQuery{Search: "TIRE", Desc: true}, []model.Record{plain, underscore, other}},

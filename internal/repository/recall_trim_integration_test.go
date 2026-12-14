@@ -1,7 +1,6 @@
 package repository_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -10,23 +9,10 @@ import (
 	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/bitofbytes-io/carma/internal/testdb"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 func TestVehicleTrimAndRecallCheckStatusPostgresIntegration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	databaseURL := testdb.URL(t)
-	store, err := repository.NewPostgres(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(store.Close)
-	db, err := pgx.Connect(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	ctx, store, db := openPostgresDB(t)
 	year := 2024
 	now := time.Date(2026, time.November, 13, 12, 0, 0, 0, time.UTC)
 	vehicle, err := store.CreateVehicle(ctx, model.Vehicle{ID: uuid.New(), Nickname: "Benz", Year: &year, Make: "Mercedes-Benz", Model: "E-Class", Trim: "E450 4MATIC", CreatedAt: now, UpdatedAt: now}, nil)
