@@ -89,7 +89,7 @@ func Evaluate(r model.Reminder, today time.Time) Result {
 		if r.Baseline != nil {
 			baselineOdometer = r.Baseline.OdometerMiles
 		}
-		if baselineOdometer == nil {
+		if baselineOdometer == nil || *baselineOdometer > math.MaxInt64-*r.IntervalMiles {
 			if due {
 				res.Status = Due
 			} else if soon {
