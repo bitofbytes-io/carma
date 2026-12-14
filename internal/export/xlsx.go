@@ -157,29 +157,39 @@ func writeVehicleSheet(file *excelize.File, sheet string, records []model.Record
 }
 
 func writeRecordRow(file *excelize.File, sheet string, row int, record model.Record, dateStyle, costStyle, odometerStyle int) error {
-	dateCell, err := excelize.CoordinatesToCellName(colDate, row)
-	if err != nil {
-		return err
-	}
-	occurred := record.OccurredOn
-	day := time.Date(occurred.Year(), occurred.Month(), occurred.Day(), 0, 0, 0, 0, time.UTC)
-	if err = file.SetCellValue(sheet, dateCell, day); err != nil {
-		return err
-	}
-	if err = file.SetCellStyle(sheet, dateCell, dateCell, dateStyle); err != nil {
-		return err
-	}
-	if record.OdometerMiles != nil {
-		cell, err := excelize.CoordinatesToCellName(colOdometer, row)
+	writeDate := func(column int, date *time.Time) error {
+		if date == nil {
+			return nil
+		}
+		cell, err := excelize.CoordinatesToCellName(column, row)
 		if err != nil {
 			return err
 		}
-		if err = file.SetCellInt(sheet, cell, *record.OdometerMiles); err != nil {
+		day := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
+		if err = file.SetCellValue(sheet, cell, day); err != nil {
 			return err
 		}
-		if err = file.SetCellStyle(sheet, cell, cell, odometerStyle); err != nil {
+		return file.SetCellStyle(sheet, cell, cell, dateStyle)
+	}
+	writeMiles := func(column int, miles *int64) error {
+		if miles == nil {
+			return nil
+		}
+		cell, err := excelize.CoordinatesToCellName(column, row)
+		if err != nil {
 			return err
 		}
+		if err = file.SetCellInt(sheet, cell, *miles); err != nil {
+			return err
+		}
+		return file.SetCellStyle(sheet, cell, cell, odometerStyle)
+	}
+
+	if err := writeDate(colDate, &record.OccurredOn); err != nil {
+		return err
+	}
+	if err := writeMiles(colOdometer, record.OdometerMiles); err != nil {
+		return err
 	}
 	serviceCell, err := excelize.CoordinatesToCellName(colService, row)
 	if err != nil {
@@ -204,33 +214,10 @@ func writeRecordRow(file *excelize.File, sheet string, row int, record model.Rec
 			return err
 		}
 	}
-	if record.WarrantyUntilOn != nil {
-		cell, err := excelize.CoordinatesToCellName(colWarrantyDate, row)
-		if err != nil {
-			return err
-		}
-		until := record.WarrantyUntilOn
-		day := time.Date(until.Year(), until.Month(), until.Day(), 0, 0, 0, 0, time.UTC)
-		if err = file.SetCellValue(sheet, cell, day); err != nil {
-			return err
-		}
-		if err = file.SetCellStyle(sheet, cell, cell, dateStyle); err != nil {
-			return err
-		}
+	if err = writeDate(colWarrantyDate, record.WarrantyUntilOn); err != nil {
+		return err
 	}
-	if record.WarrantyUntilMiles != nil {
-		cell, err := excelize.CoordinatesToCellName(colWarrantyMiles, row)
-		if err != nil {
-			return err
-		}
-		if err = file.SetCellInt(sheet, cell, *record.WarrantyUntilMiles); err != nil {
-			return err
-		}
-		if err = file.SetCellStyle(sheet, cell, cell, odometerStyle); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeMiles(colWarrantyMiles, record.WarrantyUntilMiles)
 }
 
 func writeCost(file *excelize.File, sheet, cell string, cents int64, style int) error {

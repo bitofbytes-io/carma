@@ -12,51 +12,8 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestVehicleHistoryListsRecordsOldestFirstWithTotals(t *testing.T) {
-	f := setup(t)
-	v := createVehicle(t, f)
-	types, _ := f.store.ListServiceTypes(t.Context())
-	for _, fields := range []map[string]string{
-		{"occurred_on": "2026-05-02", "odometer": "61000", "cost": "450.50", "vendor": "Tire Barn", "notes": "four new tires"},
-		{"occurred_on": "2025-11-14", "odometer": "55000", "cost": "89.00", "vendor": "Jiffy Lube", "notes": "<b>synthetic</b>"},
-		{"occurred_on": "2026-01-20", "vendor": "Driveway"},
-	} {
-		fields["service_type_id"] = types[0].ID.String()
-		filename, file := "", []byte(nil)
-		if fields["vendor"] == "Jiffy Lube" {
-			filename, file = "receipt.pdf", []byte("%PDF-1.7\nreceipt")
-		}
-		b, ct := formBody(t, fields, filename, file)
-		if w := f.do(t, "POST", "/vehicles/"+v.ID.String()+"/records", b, ct); w.Code != 303 {
-			t.Fatalf("record: %d %s", w.Code, w.Body.String())
-		}
-	}
-
-	w := f.do(t, "GET", "/vehicles/"+v.ID.String()+"/history", nil, "")
-	body := w.Body.String()
-	if w.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s", w.Code, body)
-	}
-	for _, want := range []string{"2019 Subaru Outback", "Prepared Jul 31, 2026", "Total spent", "$539.50", "Receipts on file</dt><dd>1<", "Service records</dt><dd>3 · Nov 14, 2025 – May 2, 2026", "data-print-history", "&lt;b&gt;synthetic&lt;/b&gt;"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("history missing %q: %s", want, body)
-		}
-	}
-	first, second, third := strings.Index(body, "Jiffy Lube"), strings.Index(body, "Driveway"), strings.Index(body, "Tire Barn")
-	if first < 0 || first >= second || second >= third {
-		t.Fatalf("records not oldest first: %d %d %d", first, second, third)
-	}
-
-	vehiclePage := f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "")
-	if !strings.Contains(vehiclePage.Body.String(), `href="/vehicles/`+v.ID.String()+`/history/print"`) {
-		t.Fatal("vehicle page does not link to the printable history")
-	}
-	if missing := f.do(t, "GET", "/vehicles/"+uuid.NewString()+"/history", nil, ""); missing.Code != http.StatusNotFound {
-		t.Fatalf("unknown vehicle status=%d", missing.Code)
-	}
-}
-
-func TestVehicleHistoryPrintRendersCostsShownAndHidden(t *testing.T) {
+func setupHistory(t *testing.T) (fixture, model.Vehicle) {
+	t.Helper()
 	f := setup(t)
 	b, ct := formBody(t, map[string]string{
 		"nickname": "Dan's Outback", "year": "2019", "make": "Subaru", "model": "Outback",
@@ -92,15 +49,46 @@ func TestVehicleHistoryPrintRendersCostsShownAndHidden(t *testing.T) {
 			t.Fatalf("record: %d %s", w.Code, w.Body.String())
 		}
 	}
+	return f, v
+}
+
+func TestVehicleHistoryListsRecordsOldestFirstWithTotals(t *testing.T) {
+	f, v := setupHistory(t)
+	w := f.do(t, "GET", "/vehicles/"+v.ID.String()+"/history", nil, "")
+	body := w.Body.String()
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, body)
+	}
+	for _, want := range []string{"2019 Subaru Outback", "Prepared Jul 31, 2026", "Total spent", "$539.50", "Receipts on file</dt><dd>1<", "Service records</dt><dd>3 · Nov 14, 2025 – May 2, 2026", "data-print-history", "&lt;b&gt;synthetic&lt;/b&gt;"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("history missing %q: %s", want, body)
+		}
+	}
+	first, second, third := strings.Index(body, "Jiffy Lube"), strings.Index(body, "Driveway"), strings.Index(body, "Tire Barn")
+	if first < 0 || first >= second || second >= third {
+		t.Fatalf("records not oldest first: %d %d %d", first, second, third)
+	}
+
+	vehiclePage := f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "")
+	if !strings.Contains(vehiclePage.Body.String(), `href="/vehicles/`+v.ID.String()+`/history/print"`) {
+		t.Fatal("vehicle page does not link to the printable history")
+	}
+	if missing := f.do(t, "GET", "/vehicles/"+uuid.NewString()+"/history", nil, ""); missing.Code != http.StatusNotFound {
+		t.Fatalf("unknown vehicle status=%d", missing.Code)
+	}
+}
+
+func TestVehicleHistoryPrintRendersCostsShownAndHidden(t *testing.T) {
+	f, v := setupHistory(t)
 	reported := time.Date(2019, 6, 27, 0, 0, 0, 0, time.UTC)
-	if _, err = f.store.SaveRecallCheck(t.Context(), v, []model.Recall{
+	if _, err := f.store.SaveRecallCheck(t.Context(), v, []model.Recall{
 		{CampaignNumber: "19V493000", Component: "AIR BAGS", Summary: "The inflator may rupture.", Consequence: "Injury.", Remedy: "Replace the inflator.", ReportReceivedOn: &reported, ParkIt: true},
 		{CampaignNumber: "20V123000", Component: "SEATS", Summary: "Already fixed at the dealer."},
 	}, f.s.now(), f.s.now); err != nil {
 		t.Fatal(err)
 	}
 	dismissed := f.s.now()
-	if err = f.store.SetRecallDismissed(t.Context(), v.ID, "20V123000", &dismissed); err != nil {
+	if err := f.store.SetRecallDismissed(t.Context(), v.ID, "20V123000", &dismissed); err != nil {
 		t.Fatal(err)
 	}
 
@@ -141,7 +129,7 @@ func TestVehicleHistoryPrintRendersCostsShownAndHidden(t *testing.T) {
 	if strings.Contains(shownBody, "data-history-costs checked") {
 		t.Fatal("hide-costs toggle checked while costs are shown")
 	}
-	for _, absent := range []string{"Total spent", "$", `>Cost</th>`, `data-label="Cost"`} {
+	for _, absent := range []string{"Total spent", "$", "539.50", "89.00", "450.50", `>Cost</th>`, `data-label="Cost"`} {
 		if strings.Contains(hiddenBody, absent) {
 			t.Fatalf("costs hidden still has %q:\n%s", absent, hiddenBody)
 		}

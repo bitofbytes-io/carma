@@ -9,6 +9,7 @@ import (
 
 	carmaexport "github.com/bitofbytes-io/carma/internal/export"
 	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/google/uuid"
 )
 
@@ -30,30 +31,34 @@ func (s *Server) vehicleXLSX(response http.ResponseWriter, request *http.Request
 	s.writeXLSX(response, request, historyExportQuery(request, &vehicle.ID), "carma-"+slug(vehicle.Nickname)+"-"+s.now().Format("2006-01-02")+".xlsx")
 }
 
-// vehicleHistory renders the printable, sale-ready service history: every
-// record oldest first with its totals. The browser's print dialog saves it as a
-// PDF.
 func (s *Server) vehicleHistory(response http.ResponseWriter, request *http.Request) {
-	vehicle, err := s.getVehicle(request)
+	data, err := s.historyPageData(request)
 	if err != nil {
 		s.notFound(response, err)
 		return
 	}
+	s.render(response, http.StatusOK, "history", data)
+}
+
+// Both history pages show the vehicle's full service history, oldest first.
+func (s *Server) historyPageData(request *http.Request) (ui.PageData, error) {
+	vehicle, err := s.getVehicle(request)
+	if err != nil {
+		return ui.PageData{}, err
+	}
 	data, err := s.base(request, vehicle.Nickname+" service history")
 	if err != nil {
-		s.fail(response, err)
-		return
+		return ui.PageData{}, err
 	}
 	data.Vehicle = vehicle
 	data.Records, err = s.store.ListRecords(request.Context(), carmaexport.Query(&vehicle.ID))
 	if err != nil {
-		s.fail(response, err)
-		return
+		return ui.PageData{}, err
 	}
 	data.History = carmaexport.Summarize(data.Records)
 	data.Generated = s.today()
 	data.WarrantyActive = s.warrantyActive(data.Records, vehicle)
-	s.render(response, http.StatusOK, "history", data)
+	return data, nil
 }
 
 func (s *Server) globalCSV(response http.ResponseWriter, request *http.Request) {

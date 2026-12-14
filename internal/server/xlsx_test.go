@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +13,7 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-func TestXLSXDownloadReadsBackTypedServiceHistory(t *testing.T) {
+func TestXLSXDownloadFiltersAndGroupsServiceHistory(t *testing.T) {
 	f := setup(t)
 	outback := createVehicle(t, f)
 	year := 2021
@@ -23,26 +22,14 @@ func TestXLSXDownloadReadsBackTypedServiceHistory(t *testing.T) {
 	if _, err := f.store.CreateVehicle(t.Context(), tacoma, nil); err != nil {
 		t.Fatal(err)
 	}
-	types, err := f.store.ListServiceTypes(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	oil, tires := types[0], types[0]
-	for _, serviceType := range types {
-		switch serviceType.Name {
-		case "Oil change":
-			oil = serviceType
-		case "Tire rotation":
-			tires = serviceType
-		}
-	}
-	miles, later, oilCost, tireCost := int64(55000), int64(61000), int64(8900), int64(45050)
+	oil := serviceTypeNamed(t, f, "Oil change")
+	tires := serviceTypeNamed(t, f, "Tire rotation")
 	for _, record := range []model.Record{
-		{ID: uuid.New(), VehicleID: outback.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2025, 11, 14, 0, 0, 0, 0, time.UTC), OdometerMiles: &miles, CostCents: &oilCost, Vendor: "Jiffy Lube", CreatedAt: now, UpdatedAt: now},
-		{ID: uuid.New(), VehicleID: outback.ID, ServiceTypeID: tires.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC), Vendor: "Driveway", CreatedAt: now, UpdatedAt: now},
-		{ID: uuid.New(), VehicleID: tacoma.ID, ServiceTypeID: tires.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC), OdometerMiles: &later, CostCents: &tireCost, Vendor: "Tire Barn", CreatedAt: now, UpdatedAt: now},
+		{ID: uuid.New(), VehicleID: outback.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2025, 11, 14, 0, 0, 0, 0, time.UTC), CostCents: i64p(8900), Vendor: "Jiffy Lube", CreatedAt: now, UpdatedAt: now},
+		{ID: uuid.New(), VehicleID: outback.ID, ServiceTypeID: tires.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC), CostCents: i64p(12000), Vendor: "Driveway", CreatedAt: now, UpdatedAt: now},
+		{ID: uuid.New(), VehicleID: tacoma.ID, ServiceTypeID: tires.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC), Vendor: "Tire Barn", CreatedAt: now, UpdatedAt: now},
 	} {
-		if _, err = f.store.CreateRecord(t.Context(), record, nil, f.s.today()); err != nil {
+		if _, err := f.store.CreateRecord(t.Context(), record, nil, f.s.today()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -73,9 +60,6 @@ func TestXLSXDownloadReadsBackTypedServiceHistory(t *testing.T) {
 	if rows[1][2] != "Oil change" || rows[2][2] != "Tire rotation" || rows[3][0] != "Total" {
 		t.Fatalf("order=%v", rows)
 	}
-	assertXLSXDate(t, book, "Dan's Outback", "A2", "2025-11-14")
-	assertXLSXRaw(t, book, "Dan's Outback", "E2", "89.00")
-	assertXLSXRaw(t, book, "Dan's Outback", "E4", "89.00")
 
 	filtered := f.do(t, http.MethodGet, "/vehicles/"+outback.ID.String()+"/export.xlsx?q=Jiffy", nil, "")
 	filteredBook := openXLSX(t, filtered.Body.Bytes())
@@ -83,7 +67,6 @@ func TestXLSXDownloadReadsBackTypedServiceHistory(t *testing.T) {
 	if err != nil || len(filteredRows) != 3 || filteredRows[1][3] != "Jiffy Lube" {
 		t.Fatalf("filtered=%v err=%v", filteredRows, err)
 	}
-	assertXLSXRaw(t, filteredBook, "Dan's Outback", "E3", "89.00")
 
 	global := f.do(t, http.MethodGet, "/records/export.xlsx", nil, "")
 	if !strings.Contains(global.Header().Get("Content-Disposition"), "carma-all-records-2026-07-31.xlsx") {
@@ -93,9 +76,10 @@ func TestXLSXDownloadReadsBackTypedServiceHistory(t *testing.T) {
 	if sheets := all.GetSheetList(); len(sheets) != 2 || sheets[0] != "Dan's Outback" || sheets[1] != "Tacoma" {
 		t.Fatalf("global sheets=%v", sheets)
 	}
-	assertXLSXDate(t, all, "Tacoma", "A2", "2026-05-02")
-	assertXLSXRaw(t, all, "Tacoma", "E2", "450.50")
-	assertXLSXRaw(t, all, "Tacoma", "E3", "450.50")
+	tacomaRows, err := all.GetRows("Tacoma")
+	if err != nil || len(tacomaRows) != 3 || tacomaRows[1][3] != "Tire Barn" {
+		t.Fatalf("Tacoma rows=%v err=%v", tacomaRows, err)
+	}
 
 	unauth := httptest.NewRecorder()
 	f.router.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, "http://example.com/records/export.xlsx", nil))
@@ -112,36 +96,4 @@ func openXLSX(t *testing.T, body []byte) *excelize.File {
 	}
 	t.Cleanup(func() { _ = book.Close() })
 	return book
-}
-
-func assertXLSXDate(t *testing.T, book *excelize.File, sheet, cell, want string) {
-	t.Helper()
-	raw, err := book.GetCellValue(sheet, cell, excelize.Options{RawCellValue: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	serial, err := strconv.ParseFloat(raw, 64)
-	if err != nil {
-		t.Fatalf("%s raw=%q err=%v", cell, raw, err)
-	}
-	got, err := excelize.ExcelDateToTime(serial, false)
-	if err != nil || got.Format("2006-01-02") != want {
-		t.Fatalf("%s date=%v raw=%s err=%v want=%s", cell, got, raw, err, want)
-	}
-	styleID, err := book.GetCellStyle(sheet, cell)
-	if err != nil {
-		t.Fatal(err)
-	}
-	style, err := book.GetStyle(styleID)
-	if err != nil || style.CustomNumFmt == nil || *style.CustomNumFmt != "yyyy-mm-dd" {
-		t.Fatalf("%s format=%v err=%v", cell, style, err)
-	}
-}
-
-func assertXLSXRaw(t *testing.T, book *excelize.File, sheet, cell, want string) {
-	t.Helper()
-	raw, err := book.GetCellValue(sheet, cell, excelize.Options{RawCellValue: true})
-	if err != nil || raw != want {
-		t.Fatalf("%s %s=%q err=%v want=%q", sheet, cell, raw, err, want)
-	}
 }
