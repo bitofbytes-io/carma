@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"net/url"
 	"os"
 	"sync"
 	"time"
@@ -11,16 +10,12 @@ import (
 	"github.com/bitofbytes-io/carma/internal/assets"
 	"github.com/bitofbytes-io/carma/internal/auth"
 	"github.com/bitofbytes-io/carma/internal/config"
-	carmaexport "github.com/bitofbytes-io/carma/internal/export"
 	"github.com/bitofbytes-io/carma/internal/metrics"
 	"github.com/bitofbytes-io/carma/internal/middleware"
-	"github.com/bitofbytes-io/carma/internal/model"
-	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
-	"github.com/google/uuid"
 )
 
 type Server struct {
@@ -85,59 +80,6 @@ func New(cfg *config.Config, store repository.Store, assetStore assets.Store, au
 
 		readyTimeout: readyTimeout,
 	}, nil
-}
-
-type pageData struct {
-	Title, Error, Flash, Redirect, RecordsURL string
-	Authenticated, Development, Editing       bool
-	User                                      *model.User
-	NavVehicles, Vehicles                     []model.Vehicle
-	Vehicle                                   model.Vehicle
-	Record                                    model.Record
-	Records                                   []model.Record
-	Types                                     []model.ServiceType
-	// Vendors are distinct shops already used in the household, most recent
-	// first, suggested on the record form.
-	Vendors              []string
-	Attachments          []model.Attachment
-	Reminders, Attention []reminder.Result
-	// SnoozeReminderID is the reminder whose snooze form failed, so that panel
-	// stays open beside Error.
-	SnoozeReminderID uuid.UUID
-	Params           url.Values
-	OdometerForm     ui.OdometerForm
-	ReminderPresets  []ui.ReminderPreset
-	// Forecast is the dashboard's expected services over the next 12 months.
-	Forecast reminder.Forecast
-	// Recalls are the vehicle page's NHTSA campaigns, open and dismissed.
-	Recalls, DismissedRecalls []model.Recall
-	// RecallsCheckedAt is when the vehicle's recalls were last checked, or nil
-	// if they never were.
-	RecallsCheckedAt *time.Time
-	// RecallAlerts are the dashboard's vehicles with open recalls.
-	RecallAlerts []ui.RecallAlert
-	// VINDecode shows the vehicle form's "Decode VIN" button; VINMessage is
-	// the outcome of a decode.
-	VINDecode  bool
-	VINMessage string
-	VINError   bool
-	// History totals the printable history's records, dated Generated.
-	// HideCosts drops prices from the buyer print view when costs=hidden.
-	History   carmaexport.HistorySummary
-	Generated time.Time
-	HideCosts bool
-	// Spend is the vehicle page's cost summary for SpendYear and all time.
-	Spend     model.SpendSummary
-	SpendYear int
-	// CostPerMile relates Spend to the odometer. Its figures are nil when the
-	// vehicle has no two mileage points to measure by.
-	CostPerMile model.CostPerMileSummary
-	// WarrantyActive holds the IDs of the listed records whose warranty still
-	// covers the vehicle. Only pages that know one vehicle set it.
-	WarrantyActive map[uuid.UUID]bool
-	// LogAgainFrom is the source record when the new-record form was opened
-	// from Log again. Empty on a blank form and when editing.
-	LogAgainFrom string
 }
 
 func (s *Server) Router() http.Handler {

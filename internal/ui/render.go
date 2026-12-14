@@ -9,15 +9,71 @@ import (
 	"strings"
 	"time"
 
+	carmaexport "github.com/bitofbytes-io/carma/internal/export"
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/nhtsa"
 	"github.com/bitofbytes-io/carma/internal/reminder"
+	"github.com/google/uuid"
 )
 
 //go:embed templates/*.html
 var files embed.FS
 
 type Renderer struct{ pages map[string]*template.Template }
+
+// PageData supplies the base layout and the fields used by each page.
+type PageData struct {
+	Title, Error, Redirect, RecordsURL  string
+	Authenticated, Development, Editing bool
+	User                                *model.User
+	NavVehicles, Vehicles               []model.Vehicle
+	Vehicle                             model.Vehicle
+	Record                              model.Record
+	Records                             []model.Record
+	Types                               []model.ServiceType
+	// Vendors are distinct shops already used in the household, most recent
+	// first, suggested on the record form.
+	Vendors              []string
+	Attachments          []model.Attachment
+	Reminders, Attention []reminder.Result
+	// SnoozeReminderID is the reminder whose snooze form failed, so that panel
+	// stays open beside Error.
+	SnoozeReminderID uuid.UUID
+	Params           url.Values
+	OdometerForm     OdometerForm
+	ReminderPresets  []ReminderPreset
+	// Forecast is the dashboard's expected services over the next 12 months.
+	Forecast reminder.Forecast
+	// Recalls are the vehicle page's NHTSA campaigns, open and dismissed.
+	Recalls, DismissedRecalls []model.Recall
+	// RecallsCheckedAt is when the vehicle's recalls were last checked, or nil
+	// if they never were.
+	RecallsCheckedAt *time.Time
+	// RecallAlerts are the dashboard's vehicles with open recalls.
+	RecallAlerts []RecallAlert
+	// VINDecode shows the vehicle form's "Decode VIN" button; VINMessage is
+	// the outcome of a decode.
+	VINDecode  bool
+	VINMessage string
+	VINError   bool
+	// History totals the printable history's records, dated Generated.
+	// HideCosts drops prices from the buyer print view when costs=hidden.
+	History   carmaexport.HistorySummary
+	Generated time.Time
+	HideCosts bool
+	// Spend is the vehicle page's cost summary for SpendYear and all time.
+	Spend     model.SpendSummary
+	SpendYear int
+	// CostPerMile relates Spend to the odometer. Its figures are nil when the
+	// vehicle has no two mileage points to measure by.
+	CostPerMile model.CostPerMileSummary
+	// WarrantyActive holds the IDs of the listed records whose warranty still
+	// covers the vehicle. Only pages that know one vehicle set it.
+	WarrantyActive map[uuid.UUID]bool
+	// LogAgainFrom is the source record when the new-record form was opened
+	// from Log again. Empty on a blank form and when editing.
+	LogAgainFrom string
+}
 
 // OdometerForm is the quick mileage update control for one vehicle. Return is
 // the page showing it: "dashboard" or "vehicle".
@@ -124,13 +180,11 @@ func funcs(assetURL func(name string) string) template.FuncMap {
 	}
 }
 
-func (r *Renderer) Render(w io.Writer, page string, data any) error {
-	t := r.pages[page]
-	if t == nil {
-		return fmt.Errorf("unknown page %s", page)
-	}
-	return t.ExecuteTemplate(w, "base", data)
+func (r *Renderer) Render(w io.Writer, page string, data PageData) error {
+	return r.RenderNamed(w, page, "base", data)
 }
+
+// RenderNamed also serves partials that take a narrower value, such as OdometerForm.
 func (r *Renderer) RenderNamed(w io.Writer, page, name string, data any) error {
 	t := r.pages[page]
 	if t == nil {

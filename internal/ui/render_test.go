@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"bytes"
 	"math"
 	"os"
 	"path/filepath"
@@ -11,46 +10,37 @@ import (
 
 func newTestRenderer(t *testing.T) *Renderer {
 	t.Helper()
-	r, err := NewWithAssets(func(name string) string { return "/static/" + name })
+	r, err := NewWithAssets(func(name string) string { return "/static/" + name + "?v=test" })
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r
 }
 
-func TestBaseTemplateDeclaresSupportedColorSchemes(t *testing.T) {
-	r := newTestRenderer(t)
-	type data struct {
-		Title         string
-		Authenticated bool
-		Development   bool
-		Error         string
-		Flash         string
-		Redirect      string
+func (r *Renderer) renderPage(t *testing.T, page string, data PageData) string {
+	t.Helper()
+	var body strings.Builder
+	if err := r.Render(&body, page, data); err != nil {
+		t.Fatalf("render %s: %v", page, err)
 	}
-	var b bytes.Buffer
-	if err := r.Render(&b, "login", data{}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(b.String(), `<meta name="color-scheme" content="light dark">`) {
-		t.Fatal("base template does not advertise light and dark color schemes")
-	}
+	return body.String()
 }
 
-func TestBaseTemplateLinksStaticFilesThroughAssetURLs(t *testing.T) {
-	r, err := NewWithAssets(func(name string) string { return "/static/" + name + "?v=test" })
-	if err != nil {
-		t.Fatal(err)
+func (r *Renderer) renderPartial(t *testing.T, page, name string, data PageData) string {
+	t.Helper()
+	var body strings.Builder
+	if err := r.RenderNamed(&body, page, name, data); err != nil {
+		t.Fatalf("render %s/%s: %v", page, name, err)
 	}
-	var b bytes.Buffer
-	type data struct {
-		Title, Error, Flash, Redirect string
-		Authenticated, Development    bool
+	return body.String()
+}
+
+func TestBaseTemplateHead(t *testing.T) {
+	r := newTestRenderer(t)
+	body := r.renderPage(t, "login", PageData{})
+	if !strings.Contains(body, `<meta name="color-scheme" content="light dark">`) {
+		t.Error("base template does not advertise light and dark color schemes")
 	}
-	if err := r.Render(&b, "login", data{}); err != nil {
-		t.Fatal(err)
-	}
-	body := b.String()
 	for _, name := range []string{"favicon.svg", "styles.css", "htmx.min.js", "app.js"} {
 		if !strings.Contains(body, `="/static/`+name+`?v=test"`) {
 			t.Errorf("base template does not link %s by its asset URL: %s", name, body)
@@ -66,23 +56,15 @@ func TestBaseTemplateLinksStaticFilesThroughAssetURLs(t *testing.T) {
 
 func TestLoginTemplateRendersAuthenticationVariantsWithoutInviteOnlyFooter(t *testing.T) {
 	r := newTestRenderer(t)
-	type data struct {
-		Title         string
-		Authenticated bool
-		Development   bool
-		Error         string
-		Flash         string
-		Redirect      string
-	}
 	tests := []struct {
 		name      string
-		data      data
+		data      PageData
 		want      []string
 		doNotWant []string
 	}{
 		{
 			name: "Google sign-in",
-			data: data{
+			data: PageData{
 				Error:    "This Google account is not authorized for Carma.",
 				Redirect: "/vehicles/123?sort=cost&direction=desc",
 			},
@@ -97,7 +79,7 @@ func TestLoginTemplateRendersAuthenticationVariantsWithoutInviteOnlyFooter(t *te
 		},
 		{
 			name: "development login",
-			data: data{Development: true},
+			data: PageData{Development: true},
 			want: []string{
 				`<form method="post" action="/login"><button class="primary wide">Continue as local developer</button></form>`,
 			},
@@ -110,11 +92,7 @@ func TestLoginTemplateRendersAuthenticationVariantsWithoutInviteOnlyFooter(t *te
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var b bytes.Buffer
-			if err := r.Render(&b, "login", tt.data); err != nil {
-				t.Fatal(err)
-			}
-			body := b.String()
+			body := r.renderPage(t, "login", tt.data)
 			for _, want := range tt.want {
 				if !strings.Contains(body, want) {
 					t.Errorf("missing login markup %q in %s", want, body)

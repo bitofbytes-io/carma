@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -15,26 +14,10 @@ func TestDashboardOdometerFormSitsOutsideCardLink(t *testing.T) {
 	r := newTestRenderer(t)
 	miles := int64(62410)
 	vehicle := model.Vehicle{ID: uuid.New(), Nickname: "Wagon", LatestOdometer: &miles}
-	type data struct {
-		Title, Error, Flash string
-		Authenticated       bool
-		User                *model.User
-		NavVehicles         []model.Vehicle
-		Vehicles            []model.Vehicle
-		Attention           []reminder.Result
-		Forecast            reminder.Forecast
-		OdometerForm        OdometerForm
-
-		RecallAlerts []RecallAlert
-	}
-	var b bytes.Buffer
-	if err := r.Render(&b, "dashboard", data{Authenticated: true, User: &model.User{}, Vehicles: []model.Vehicle{vehicle}}); err != nil {
-		t.Fatal(err)
-	}
-	body := b.String()
-	card := body[strings.Index(body, `id="vehicle-card-`+vehicle.ID.String()+`"`):]
+	body := r.renderPage(t, "dashboard", PageData{Authenticated: true, User: &model.User{}, Vehicles: []model.Vehicle{vehicle}})
+	_, card, found := strings.Cut(body, `id="vehicle-card-`+vehicle.ID.String()+`"`)
 	link, form := strings.Index(card, `<a class="vehicle-link"`), strings.Index(card, `<form class="odometer-form"`)
-	if link < 0 || form < 0 || !strings.Contains(card[link:form], "</a>") {
+	if !found || link < 0 || form < link || !strings.Contains(card[link:form], "</a>") {
 		t.Fatalf("mileage form is not after the card link: %s", card)
 	}
 	for _, want := range []string{"62410 mi", `name="return" value="dashboard"`, `aria-label="Current mileage for Wagon"`, `id="attention"`, `id="forecast"`} {
@@ -43,36 +26,18 @@ func TestDashboardOdometerFormSitsOutsideCardLink(t *testing.T) {
 		}
 	}
 
-	b.Reset()
-	update := data{OdometerForm: OdometerForm{Vehicle: vehicle, Return: "dashboard"}}
-	if err := r.RenderNamed(&b, "dashboard", "odometer-update", update); err != nil {
-		t.Fatal(err)
-	}
-	if body = b.String(); !strings.Contains(body, `id="vehicle-card-`+vehicle.ID.String()+`"`) || !strings.Contains(body, `<div hx-swap-oob="innerHTML:#attention">`) || !strings.Contains(body, `<div hx-swap-oob="innerHTML:#forecast">`) || strings.Contains(body, "<html") {
+	update := PageData{OdometerForm: OdometerForm{Vehicle: vehicle, Return: "dashboard"}}
+	body = r.renderPartial(t, "dashboard", "odometer-update", update)
+	if !strings.Contains(body, `id="vehicle-card-`+vehicle.ID.String()+`"`) || !strings.Contains(body, `<div hx-swap-oob="innerHTML:#attention">`) || !strings.Contains(body, `<div hx-swap-oob="innerHTML:#forecast">`) || strings.Contains(body, "<html") {
 		t.Fatalf("odometer update partial: %s", body)
 	}
 }
 
 func TestDashboardForecastSection(t *testing.T) {
 	r := newTestRenderer(t)
-	type data struct {
-		Title, Error, Flash string
-		Authenticated       bool
-		User                *model.User
-		NavVehicles         []model.Vehicle
-		Vehicles            []model.Vehicle
-		Attention           []reminder.Result
-		Forecast            reminder.Forecast
-		OdometerForm        OdometerForm
-		RecallAlerts        []RecallAlert
-	}
 	render := func(t *testing.T, forecast reminder.Forecast) string {
 		t.Helper()
-		var b bytes.Buffer
-		if err := r.RenderNamed(&b, "dashboard", "forecast-body", data{Forecast: forecast}); err != nil {
-			t.Fatal(err)
-		}
-		return b.String()
+		return r.renderPartial(t, "dashboard", "forecast-body", PageData{Forecast: forecast})
 	}
 
 	t.Run("lists services with dates and costs", func(t *testing.T) {

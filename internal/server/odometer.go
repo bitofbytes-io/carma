@@ -71,7 +71,7 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 		http.Redirect(response, request, "/", http.StatusSeeOther)
 		return
 	}
-	var data pageData
+	var data ui.PageData
 	if data.OdometerForm.Vehicle, err = s.dashboardVehicle(request.Context(), vehicle, today); err != nil {
 		s.fail(response, err)
 		return

@@ -95,7 +95,7 @@ func (s *Server) DrainRecallChecks(ctx context.Context) {
 // due-soon reminders, and vehicles with open recalls) and its 12-month forecast.
 // today is the household date used for reminder inputs, evaluation, and costs,
 // so a request that crosses midnight still uses one date.
-func (s *Server) loadAttention(ctx context.Context, data *pageData, today time.Time) error {
+func (s *Server) loadAttention(ctx context.Context, data *ui.PageData, today time.Time) error {
 	reminders, err := s.store.ListRemindersAsOf(ctx, nil, false, today)
 	if err != nil {
 		return err
@@ -143,7 +143,7 @@ func (s *Server) decodeVIN(response http.ResponseWriter, request *http.Request) 
 		http.Error(response, "Invalid form", http.StatusBadRequest)
 		return
 	}
-	data := pageData{VINDecode: true}
+	data := ui.PageData{VINDecode: true}
 	data.Vehicle.VIN = strings.TrimSpace(request.PostFormValue("vin"))
 	data.Vehicle.Make = strings.TrimSpace(request.PostFormValue("make"))
 	data.Vehicle.Model = strings.TrimSpace(request.PostFormValue("model"))

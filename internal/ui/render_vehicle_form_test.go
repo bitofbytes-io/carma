@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 
@@ -43,22 +42,7 @@ func TestVehicleFormShowsExistingPhotoOnlyWhenEditingSavedPhoto(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			type data struct {
-				Title, Error, Flash string
-				Authenticated       bool
-				Editing             bool
-				Vehicle             model.Vehicle
-				ReminderPresets     []ReminderPreset
-
-				VINDecode  bool
-				VINMessage string
-				VINError   bool
-			}
-			var b bytes.Buffer
-			if err := r.Render(&b, "vehicle-form", data{Editing: tt.editing, Vehicle: tt.vehicle}); err != nil {
-				t.Fatal(err)
-			}
-			body := b.String()
+			body := r.renderPage(t, "vehicle-form", PageData{Editing: tt.editing, Vehicle: tt.vehicle})
 			for _, want := range []string{
 				`<label for="vehicle-photo">Photo</label>`,
 				`id="vehicle-photo" type="file" name="photo"`,
@@ -100,23 +84,8 @@ func TestVehicleFormShowsExistingPhotoOnlyWhenEditingSavedPhoto(t *testing.T) {
 
 func TestVehicleFormOffersReminderPresetsOnlyWhenAdding(t *testing.T) {
 	r := newTestRenderer(t)
-	type data struct {
-		Title, Error, Flash string
-		Authenticated       bool
-		Editing             bool
-		Vehicle             model.Vehicle
-		ReminderPresets     []ReminderPreset
-
-		VINDecode  bool
-		VINMessage string
-		VINError   bool
-	}
 	presets := ReminderPresets([]string{"oil change"})
-	var b bytes.Buffer
-	if err := r.Render(&b, "vehicle-form", data{ReminderPresets: presets}); err != nil {
-		t.Fatal(err)
-	}
-	body := b.String()
+	body := r.renderPage(t, "vehicle-form", PageData{ReminderPresets: presets})
 	for _, want := range []string{
 		"Starter reminders",
 		`name="reminder_preset" value="Oil change" checked>`,
@@ -129,34 +98,19 @@ func TestVehicleFormOffersReminderPresetsOnlyWhenAdding(t *testing.T) {
 		}
 	}
 
-	b.Reset()
-	if err := r.Render(&b, "vehicle-form", data{Editing: true, Vehicle: model.Vehicle{ID: uuid.New(), Nickname: "Wagon"}, ReminderPresets: presets}); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(b.String(), "reminder_preset") {
-		t.Fatalf("edit form offers reminder presets: %s", b.String())
+	body = r.renderPage(t, "vehicle-form", PageData{Editing: true, Vehicle: model.Vehicle{ID: uuid.New(), Nickname: "Wagon"}, ReminderPresets: presets})
+	if strings.Contains(body, "reminder_preset") {
+		t.Fatalf("edit form offers reminder presets: %s", body)
 	}
 }
 
 func TestVehicleIdentityOffersVINDecodeOnlyWhenEnabled(t *testing.T) {
 	r := newTestRenderer(t)
-	type identity struct {
-		Vehicle             model.Vehicle
-		VINDecode, VINError bool
-		VINMessage          string
-	}
-	var b bytes.Buffer
-	if err := r.RenderNamed(&b, "vehicle-form", "vehicle-identity", identity{Vehicle: model.Vehicle{VIN: "1HGCM82633A004352"}}); err != nil {
-		t.Fatal(err)
-	}
-	if body := b.String(); strings.Contains(body, "Decode VIN") || !strings.Contains(body, `value="1HGCM82633A004352"`) {
+	body := r.renderPartial(t, "vehicle-form", "vehicle-identity", PageData{Vehicle: model.Vehicle{VIN: "1HGCM82633A004352"}})
+	if strings.Contains(body, "Decode VIN") || !strings.Contains(body, `value="1HGCM82633A004352"`) {
 		t.Fatalf("decode disabled: %s", body)
 	}
-	b.Reset()
-	if err := r.RenderNamed(&b, "vehicle-form", "vehicle-identity", identity{VINDecode: true, VINError: true, VINMessage: "NHTSA could not decode this VIN."}); err != nil {
-		t.Fatal(err)
-	}
-	body := b.String()
+	body = r.renderPartial(t, "vehicle-form", "vehicle-identity", PageData{VINDecode: true, VINError: true, VINMessage: "NHTSA could not decode this VIN."})
 	for _, want := range []string{`id="vehicle-identity"`, `hx-post="/vehicles/vin-decode"`, `hx-target="#vehicle-identity"`, `type="button"`, `class="vin-message full vin-error"`, "could not decode"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("decode enabled missing %q: %s", want, body)

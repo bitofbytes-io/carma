@@ -15,6 +15,7 @@ import (
 	"github.com/bitofbytes-io/carma/internal/config"
 	"github.com/bitofbytes-io/carma/internal/middleware"
 	"github.com/bitofbytes-io/carma/internal/repository"
+	"github.com/bitofbytes-io/carma/internal/ui"
 )
 
 const (
@@ -30,7 +31,7 @@ const (
 
 func (s *Server) loginPage(response http.ResponseWriter, request *http.Request) {
 	target, _ := safeRedirectTarget(request.URL.Query().Get("redirect"))
-	data := pageData{
+	data := ui.PageData{
 		Title:       "Sign in",
 		Development: s.cfg.AuthMode == config.AuthDevelopment,
 		Error:       loginErrorMessage(request.URL.Query().Get("error")),
