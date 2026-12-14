@@ -70,8 +70,9 @@ func ParseCents(raw string) (int64, error) {
 			file += "0"
 		}
 		if file != "" {
+			// ParseInt accepts a sign, but the cents must be bare digits.
 			frac, err = strconv.ParseInt(file, 10, 64)
-			if err != nil {
+			if err != nil || strings.ContainsAny(file, "+-") {
 				return 0, ErrInvalidCost
 			}
 		}
