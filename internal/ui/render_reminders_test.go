@@ -26,8 +26,18 @@ func TestRemindersTemplateUsesLabeledResponsiveStructure(t *testing.T) {
 		Authenticated: true, User: &model.User{}, Vehicle: vehicle,
 		Types: []model.ServiceType{serviceType}, Reminders: []reminder.Result{row},
 	})
+	header, _, _ := strings.Cut(body, `class="reminder-row reminder-entry"`)
 	for _, want := range []string{
-		`class="reminder-row header" aria-hidden="true"`,
+		`class="reminder-row header" aria-hidden="true"`, `class="reminder-header-fields"`,
+		">Service type<", ">Every (months)<", ">Every (miles)<", ">Status<", ">Enabled<", ">Actions<",
+	} {
+		var found bool
+		_, header, found = strings.Cut(header, want)
+		if !found {
+			t.Fatalf("missing or out-of-order reminder heading %q", want)
+		}
+	}
+	for _, want := range []string{
 		`class="reminder-row reminder-entry"`,
 		`class="reminder-field reminder-enabled"`,
 		`class="reminder-actions"`,
