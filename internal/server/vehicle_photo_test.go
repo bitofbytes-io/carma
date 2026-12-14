@@ -3,32 +3,17 @@ package server
 import (
 	"context"
 	"errors"
-	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/bitofbytes-io/carma/internal/assets"
 	"github.com/bitofbytes-io/carma/internal/metrics"
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/repository"
 )
-
-func assertPhotoExists(t *testing.T, store assets.Store, key string) {
-	t.Helper()
-	photo, err := store.Open(t.Context(), key)
-	if err != nil {
-		t.Fatalf("photo %q missing: %v", key, err)
-	}
-	defer func() { _ = photo.Close() }()
-	if _, err := io.ReadAll(photo); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestInvalidNewVehicleCleansUploadWithoutWriting(t *testing.T) {
 	f := setup(t)
@@ -41,15 +26,7 @@ func TestInvalidNewVehicleCleansUploadWithoutWriting(t *testing.T) {
 	if response.Code != http.StatusBadRequest || writeStore.called {
 		t.Fatalf("status=%d called=%t", response.Code, writeStore.called)
 	}
-	if tracker.savedKey == "" || tracker.deletedKey != tracker.savedKey {
-		t.Fatalf("saved=%q deleted=%q", tracker.savedKey, tracker.deletedKey)
-	}
-	if photo, err := tracker.Open(t.Context(), tracker.savedKey); !errors.Is(err, os.ErrNotExist) {
-		if photo != nil {
-			_ = photo.Close()
-		}
-		t.Fatalf("invalid upload was not deleted: %v", err)
-	}
+	tracker.assertSingleUploadDeleted(t)
 }
 
 func TestUnreadableVehiclePhotoIsReportedNotSkipped(t *testing.T) {
@@ -125,6 +102,6 @@ func TestVehicleEditWithoutUploadKeepsConcurrentlyReplacedPhoto(t *testing.T) {
 	if tracker.deletedKey != "" {
 		t.Fatalf("edit without upload deleted %q", tracker.deletedKey)
 	}
-	assertPhotoExists(t, tracker, concurrent.Key)
+	assertUploadExists(t, tracker, concurrent.Key)
 	assertUploadCounts(t, m, "vehicle_photo", 0, 0, 0)
 }

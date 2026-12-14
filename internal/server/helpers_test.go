@@ -3,11 +3,13 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -33,13 +35,14 @@ type fixture struct {
 
 type trackingAssetStore struct {
 	assets.Store
-	savedKey, deletedKey string
+	savedKeys  []string
+	deletedKey string
 }
 
 func (s *trackingAssetStore) Save(ctx context.Context, source io.Reader, max int64) (assets.Object, error) {
 	object, err := s.Store.Save(ctx, source, max)
 	if err == nil {
-		s.savedKey = object.Key
+		s.savedKeys = append(s.savedKeys, object.Key)
 	}
 	return object, err
 }
@@ -47,6 +50,37 @@ func (s *trackingAssetStore) Save(ctx context.Context, source io.Reader, max int
 func (s *trackingAssetStore) Delete(ctx context.Context, key string) error {
 	s.deletedKey = key
 	return s.Store.Delete(ctx, key)
+}
+
+func (s *trackingAssetStore) assertSingleUploadDeleted(t *testing.T) {
+	t.Helper()
+	if len(s.savedKeys) != 1 || s.deletedKey == "" || s.deletedKey != s.savedKeys[0] {
+		t.Fatalf("saved=%q deleted=%q", s.savedKeys, s.deletedKey)
+	}
+	assertUploadMissing(t, s, s.deletedKey)
+}
+
+func assertUploadMissing(t *testing.T, store assets.Store, key string) {
+	t.Helper()
+	upload, err := store.Open(t.Context(), key)
+	if upload != nil {
+		_ = upload.Close()
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("opening upload %q: got %v, want os.ErrNotExist", key, err)
+	}
+}
+
+func assertUploadExists(t *testing.T, store assets.Store, key string) {
+	t.Helper()
+	upload, err := store.Open(t.Context(), key)
+	if err != nil {
+		t.Fatalf("upload %q missing: %v", key, err)
+	}
+	defer func() { _ = upload.Close() }()
+	if _, err := io.ReadAll(upload); err != nil {
+		t.Fatalf("reading upload %q: %v", key, err)
+	}
 }
 
 type deleteSessionErrorStore struct {

@@ -356,6 +356,7 @@ func TestLogAgainPrefillsLatestKnownMileage(t *testing.T) {
 		want          string
 	}{
 		{name: "missing"},
+		{name: "source only", source: i64p(62410), want: "62410"},
 		{name: "stored", stored: "70100", source: i64p(62410), want: "70100"},
 		{name: "higher record", stored: "50000", source: i64p(80000), want: "80000"},
 		{name: "later record", stored: "60000", source: i64p(62410), later: i64p(71000), want: "71000"},

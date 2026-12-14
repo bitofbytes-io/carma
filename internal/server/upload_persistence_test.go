@@ -5,8 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -141,46 +139,49 @@ func TestUploadRetainedAfterPersistenceError(t *testing.T) {
 					if response.Code != http.StatusInternalServerError || !writeStore.called {
 						t.Fatalf("status=%d called=%t body=%s", response.Code, writeStore.called, response.Body.String())
 					}
-					if tracker.savedKey == "" || tracker.deletedKey != "" {
-						t.Fatalf("saved=%q deleted=%q", tracker.savedKey, tracker.deletedKey)
+					if len(tracker.savedKeys) != len(operation.files) || tracker.deletedKey != "" {
+						t.Fatalf("saved=%q deleted=%q, want %d saves and no deletes", tracker.savedKeys, tracker.deletedKey, len(operation.files))
 					}
 					assertUploadCounts(t, m, operation.kind, 0, len(operation.files), 0)
-					assertPhotoExists(t, tracker, tracker.savedKey)
 					if kept != "" {
-						assertPhotoExists(t, tracker, kept)
+						assertUploadExists(t, tracker, kept)
+					}
+					if persist && operation.kind == "vehicle_photo" {
+						vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today())
+						if err != nil || len(vehicles) != 1 || vehicles[0].PhotoKey != tracker.savedKeys[0] {
+							t.Fatalf("want one active vehicle with photo %q, vehicles=%+v err=%v", tracker.savedKeys[0], vehicles, err)
+						}
 					}
 
 					keys, err := f.store.ListReferencedAssetKeys(t.Context())
 					if err != nil {
 						t.Fatal(err)
 					}
-					if referenced := slices.Contains(keys, tracker.savedKey); referenced != persist {
-						t.Fatalf("upload referenced=%t, want %t", referenced, persist)
+					referenced := make(map[string]struct{}, len(keys))
+					for _, key := range keys {
+						referenced[key] = struct{}{}
 					}
-					if kept != "" && !persist && !slices.Contains(keys, kept) {
+					for _, key := range tracker.savedKeys {
+						assertUploadExists(t, tracker, key)
+						if _, ok := referenced[key]; ok != persist {
+							t.Fatalf("upload %q referenced=%t, want %t", key, ok, persist)
+						}
+					}
+					if _, ok := referenced[kept]; kept != "" && !persist && !ok {
 						t.Fatalf("failed update dropped photo %q: referenced=%q", kept, keys)
 					}
 
 					// After the retention period, existing cleanup preserves a committed
 					// upload and removes uploads whose writes never committed.
-					referenced := make(map[string]struct{}, len(keys))
-					for _, key := range keys {
-						referenced[key] = struct{}{}
-					}
 					if _, err := localAssets.Prune(t.Context(), referenced, time.Now().Add(time.Hour)); err != nil {
 						t.Fatal(err)
 					}
-					upload, err := tracker.Open(t.Context(), tracker.savedKey)
-					if persist {
-						if err != nil {
-							t.Fatalf("cleanup removed committed upload: %v", err)
+					for _, key := range tracker.savedKeys {
+						if persist {
+							assertUploadExists(t, tracker, key)
+						} else {
+							assertUploadMissing(t, tracker, key)
 						}
-						_ = upload.Close()
-					} else if !errors.Is(err, os.ErrNotExist) {
-						if upload != nil {
-							_ = upload.Close()
-						}
-						t.Fatalf("unreferenced upload was not pruned: %v", err)
 					}
 				})
 			}
@@ -200,7 +201,5 @@ func TestInvalidReceiptUploadCleansSavedFilesWithoutWriting(t *testing.T) {
 	if response.Code != http.StatusBadRequest || writeStore.called {
 		t.Fatalf("status=%d called=%t", response.Code, writeStore.called)
 	}
-	if tracker.savedKey == "" || tracker.deletedKey != tracker.savedKey {
-		t.Fatalf("saved=%q deleted=%q", tracker.savedKey, tracker.deletedKey)
-	}
+	tracker.assertSingleUploadDeleted(t)
 }
