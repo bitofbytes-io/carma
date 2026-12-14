@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/google/uuid"
 )
 
@@ -14,10 +15,15 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 		s.notFound(response, err)
 		return
 	}
-	data, err := s.base(request, vehicle.Nickname)
-	if err != nil {
-		s.fail(response, err)
-		return
+	today := s.today()
+	partial := isHTMX(request)
+	var data ui.PageData
+	if !partial {
+		data, err = s.baseOn(request, vehicle.Nickname, today)
+		if err != nil {
+			s.fail(response, err)
+			return
+		}
 	}
 	data.Vehicle = vehicle
 	data.RecordsURL = "/vehicles/" + vehicle.ID.String()
@@ -34,13 +40,10 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 	data.WarrantyActive = s.warrantyActive(data.Records, vehicle)
-	if isHTMX(request) {
+	if partial {
 		s.renderNamed(response, "vehicle", "records-section", data)
 		return
 	}
-	// The reminder, recall, and spend cards are outside the records section,
-	// so filter requests skip them.
-	today := s.today()
 	reminders, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, false, today)
 	if err != nil {
 		s.fail(response, err)

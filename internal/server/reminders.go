@@ -10,6 +10,7 @@ import (
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/reminder"
+	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -21,12 +22,7 @@ func (s *Server) remindersPage(response http.ResponseWriter, request *http.Reque
 		s.notFound(response, err)
 		return
 	}
-	data, err := s.reminderPageData(request, vehicle)
-	if err != nil {
-		s.fail(response, err)
-		return
-	}
-	s.render(response, 200, "reminders", data)
+	s.writeReminders(response, request, vehicle, "", uuid.Nil)
 }
 
 func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Request) {
@@ -57,8 +53,7 @@ func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Requ
 		ServiceTypeID:  serviceTypeID,
 		IntervalMonths: months,
 		IntervalMiles:  miles,
-		// Count from today's mileage, which getVehicle reads through today, so
-		// a record dated later does not move the starting point ahead.
+		// LatestOdometer excludes readings and service records dated after today.
 		StartingOdometer: vehicle.LatestOdometer,
 		// With no mileage reached yet, the first valid check-in becomes the
 		// baseline of a mileage reminder.
@@ -71,11 +66,7 @@ func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Requ
 		s.fail(response, err)
 		return
 	}
-	if isHTMX(request) {
-		s.renderReminderList(response, request, vehicle)
-		return
-	}
-	http.Redirect(response, request, "/vehicles/"+vehicle.ID.String()+"/reminders", http.StatusSeeOther)
+	s.reminderChanged(response, request, vehicle)
 }
 
 func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Request) {
@@ -126,11 +117,7 @@ func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Requ
 		s.notFound(response, err)
 		return
 	}
-	if isHTMX(request) {
-		s.renderReminderList(response, request, vehicle)
-		return
-	}
-	http.Redirect(response, request, "/vehicles/"+vehicle.ID.String()+"/reminders", http.StatusSeeOther)
+	s.reminderChanged(response, request, vehicle)
 }
 
 func snoozeFormError(err error) (string, bool) {
@@ -163,58 +150,66 @@ func (s *Server) deleteReminder(response http.ResponseWriter, request *http.Requ
 		http.NotFound(response, request)
 		return
 	}
-	if err = s.store.DeleteReminder(request.Context(), vehicle.ID, id); err != nil {
-		s.notFound(response, err)
+	err = s.store.DeleteReminder(request.Context(), vehicle.ID, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		http.NotFound(response, request)
 		return
 	}
-	if isHTMX(request) {
-		s.renderReminderList(response, request, vehicle)
+	if err != nil {
+		s.fail(response, err)
 		return
 	}
-	http.Redirect(response, request, "/vehicles/"+vehicle.ID.String()+"/reminders", http.StatusSeeOther)
+	s.reminderChanged(response, request, vehicle)
 }
 
-func (s *Server) renderReminderList(response http.ResponseWriter, request *http.Request, vehicle model.Vehicle) {
+func (s *Server) reminderChanged(response http.ResponseWriter, request *http.Request, vehicle model.Vehicle) {
+	if !isHTMX(request) {
+		http.Redirect(response, request, "/vehicles/"+vehicle.ID.String()+"/reminders", http.StatusSeeOther)
+		return
+	}
 	s.writeReminders(response, request, vehicle, "", uuid.Nil)
 }
 
-// writeReminders renders the reminder list. A form error on a full-page POST
-// is a 400 document; htmx receives the list partial so the message can swap in.
+// HTMX posts replace only the list, including when a snooze form has an error.
 func (s *Server) writeReminders(response http.ResponseWriter, request *http.Request, vehicle model.Vehicle, formError string, snoozeID uuid.UUID) {
-	data, err := s.reminderPageData(request, vehicle)
-	if err != nil {
-		s.fail(response, err)
-		return
-	}
-	data.Error = formError
-	data.SnoozeReminderID = snoozeID
-	if formError != "" && !isHTMX(request) {
-		s.render(response, http.StatusBadRequest, "reminders", data)
-		return
-	}
-	response.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err = s.ui.RenderNamed(response, "reminders", "reminder-list", data); err != nil {
-		s.fail(response, err)
-	}
-}
-
-func (s *Server) reminderPageData(request *http.Request, vehicle model.Vehicle) (ui.PageData, error) {
-	data, err := s.base(request, "Reminders")
-	if err != nil {
-		return data, err
+	partial := request.Method == http.MethodPost && isHTMX(request)
+	today := s.today()
+	var data ui.PageData
+	var err error
+	if !partial {
+		data, err = s.baseOn(request, "Reminders", today)
+		if err != nil {
+			s.fail(response, err)
+			return
+		}
 	}
 	data.Vehicle = vehicle
+	data.Error = formError
+	data.SnoozeReminderID = snoozeID
 	data.Types, err = s.store.ListServiceTypes(request.Context())
 	if err != nil {
-		return data, err
+		s.fail(response, err)
+		return
 	}
-	today := s.today()
 	rows, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, true, today)
 	if err != nil {
-		return data, err
+		s.fail(response, err)
+		return
 	}
 	data.Reminders, err = s.evaluateReminders(request.Context(), rows, today)
-	return data, err
+	if err != nil {
+		s.fail(response, err)
+		return
+	}
+	if partial {
+		s.renderNamed(response, "reminders", "reminder-list", data)
+		return
+	}
+	status := http.StatusOK
+	if formError != "" {
+		status = http.StatusBadRequest
+	}
+	s.render(response, status, "reminders", data)
 }
 
 // evaluateReminders evaluates reminders on today, projecting mileage intervals
