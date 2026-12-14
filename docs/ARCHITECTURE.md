@@ -165,7 +165,7 @@ dated ahead, as they did before.
 
 Mileage intervals are also projected to a date. A second query loads the last 12
 months of each vehicle's `odometer_readings` and record mileages, and
-`reminder.EstimateMilesPerDay` fits a least-squares line through them (at least two
+`reminder.estimateMileage` fits a least-squares line through them (at least two
 points spanning 14 days, with increasing mileage). The projected due date is
 `today + miles left / miles per day`; a projection within 30 days makes the reminder
 due soon, but only an actual reading makes it overdue, so email is unaffected.
