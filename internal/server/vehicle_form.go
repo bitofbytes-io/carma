@@ -83,22 +83,29 @@ func vehicleFromForm(request *http.Request) (model.Vehicle, string) {
 		LicensePlate: strings.TrimSpace(request.FormValue("license_plate")),
 		Notes:        strings.TrimSpace(request.FormValue("notes")),
 	}
+	msg := ""
 	if vehicle.Nickname == "" {
-		return vehicle, "Nickname is required."
+		msg = "Nickname is required."
 	}
 	if raw := strings.TrimSpace(request.FormValue("year")); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1886 || n > 9999 {
-			return vehicle, "Year is invalid."
+			if msg == "" {
+				msg = "Year is invalid."
+			}
+		} else {
+			vehicle.Year = &n
 		}
-		vehicle.Year = &n
 	}
 	if raw := strings.TrimSpace(request.FormValue("current_odometer")); raw != "" {
 		n, err := model.ParseOdometerMiles(raw)
 		if err != nil {
-			return vehicle, "Current odometer must be a nonnegative whole number."
+			if msg == "" {
+				msg = "Current odometer must be a nonnegative whole number."
+			}
+		} else {
+			vehicle.CurrentOdometer = &n
 		}
-		vehicle.CurrentOdometer = &n
 	}
-	return vehicle, ""
+	return vehicle, msg
 }
