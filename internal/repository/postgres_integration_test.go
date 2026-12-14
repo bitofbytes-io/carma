@@ -66,6 +66,9 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 	tied := record("00000000-0000-0000-0000-000000000006", truck, oil, other.OccurredOn, other.OdometerMiles, other.CostCents, `A\B`, "")
 	earlier := record("00000000-0000-0000-0000-000000000007", truck, oil, other.OccurredOn, other.OdometerMiles, other.CostCents, "AB", "")
 	earlier.CreatedAt = now.Add(-time.Second)
+	backfilled := record("00000000-0000-0000-0000-000000000008", truck, oil, date(1, 15), other.OdometerMiles, other.CostCents, "Backfilled", "")
+	backfilled.CreatedAt = now.Add(time.Second)
+	backfilled.UpdatedAt = backfilled.CreatedAt
 	receipts := []model.Attachment{
 		{ID: uuid.New(), RecordID: percent.ID, OriginalFilename: "a.pdf", ContentType: "application/pdf", ByteSize: 10, StorageKey: "aa/" + uuid.NewString() + ".pdf", CreatedAt: now},
 		{ID: uuid.New(), RecordID: percent.ID, OriginalFilename: "b.jpg", ContentType: "image/jpeg", ByteSize: 20, StorageKey: "bb/" + uuid.NewString() + ".jpg", CreatedAt: now.Add(time.Second)},
@@ -84,7 +87,7 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, r := range []model.Record{percent, underscore, plain, other, tied, earlier} {
+	for _, r := range []model.Record{percent, underscore, plain, other, tied, earlier, backfilled} {
 		var attachments []model.Attachment
 		if r.ID == percent.ID {
 			attachments = receipts
@@ -101,11 +104,11 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		want  []model.Record
 	}{
 		{"vehicle default newest first", model.RecordQuery{VehicleID: &car.ID, Desc: true}, []model.Record{plain, underscore, percent}},
-		{"all vehicles", model.RecordQuery{Desc: true}, []model.Record{plain, underscore, tied, other, earlier, percent}},
-		{"service type", model.RecordQuery{ServiceTypeID: &oil.ID, Desc: true}, []model.Record{plain, tied, other, earlier, percent}},
+		{"all vehicles", model.RecordQuery{Desc: true}, []model.Record{plain, underscore, tied, other, earlier, backfilled, percent}},
+		{"service type", model.RecordQuery{ServiceTypeID: &oil.ID, Desc: true}, []model.Record{plain, tied, other, earlier, backfilled, percent}},
 		{"inclusive date range", model.RecordQuery{From: &from, To: &to, Desc: true}, []model.Record{underscore, tied, other, earlier}},
-		{"mileage ties by creation then ID", model.RecordQuery{VehicleID: &truck.ID, Sort: "mileage"}, []model.Record{tied, other, earlier}},
-		{"cost ties by creation then ID", model.RecordQuery{VehicleID: &truck.ID, Sort: "cost", Desc: true}, []model.Record{tied, other, earlier}},
+		{"mileage ties by newest occurrence then creation then ID", model.RecordQuery{VehicleID: &truck.ID, Sort: "mileage"}, []model.Record{tied, other, earlier, backfilled}},
+		{"cost ties by newest occurrence then creation then ID", model.RecordQuery{VehicleID: &truck.ID, Sort: "cost", Desc: true}, []model.Record{tied, other, earlier, backfilled}},
 		{"backslash is literal", model.RecordQuery{Search: `\`}, []model.Record{tied}},
 		{"percent is literal", model.RecordQuery{Search: "%", Desc: true}, []model.Record{percent}},
 		{"underscore is literal", model.RecordQuery{Search: "Tire_", Desc: true}, []model.Record{underscore}},
