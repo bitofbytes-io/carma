@@ -119,20 +119,34 @@ func formBody(t *testing.T, fields map[string]string, filename string, file []by
 
 func multipartFormBody(t *testing.T, fields map[string]string, fileField, filename string, file []byte) (*bytes.Buffer, string) {
 	t.Helper()
-	var b bytes.Buffer
-	mw := multipart.NewWriter(&b)
-	for k, v := range fields {
-		_ = mw.WriteField(k, v)
-	}
+	var files []namedFile
 	if filename != "" {
-		p, e := mw.CreateFormFile(fileField, filename)
-		if e != nil {
-			t.Fatal(e)
-		}
-		_, _ = p.Write(file)
+		files = []namedFile{{filename, file}}
 	}
-	_ = mw.Close()
-	return &b, mw.FormDataContentType()
+	return multipartFormBodyFiles(t, fields, fileField, files)
+}
+
+type namedFile struct {
+	name string
+	data []byte
+}
+
+func multipartFormBodyFiles(t *testing.T, fields map[string]string, fileField string, files []namedFile) (*bytes.Buffer, string) {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for key, value := range fields {
+		_ = writer.WriteField(key, value)
+	}
+	for _, file := range files {
+		part, err := writer.CreateFormFile(fileField, file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write(file.data)
+	}
+	_ = writer.Close()
+	return &body, writer.FormDataContentType()
 }
 
 func createVehicle(t *testing.T, f fixture) model.Vehicle {

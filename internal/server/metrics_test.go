@@ -1,10 +1,8 @@
 package server
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -95,20 +93,9 @@ func TestUploadsAreCountedByKindAndResult(t *testing.T) {
 		t.Fatalf("service types=%v err=%v", types, err)
 	}
 	// The PDF saved before the unsupported file is cleaned up with it.
-	var batch bytes.Buffer
-	mw := multipart.NewWriter(&batch)
-	for k, v := range map[string]string{"occurred_on": "2026-07-30", "service_type_id": types[0].ID.String(), "odometer": "1000"} {
-		_ = mw.WriteField(k, v)
-	}
-	for _, file := range []struct{ name, content string }{{"receipt.pdf", "%PDF-1.7\nreceipt"}, {"notes.txt", "plain text"}} {
-		part, err := mw.CreateFormFile("receipts", file.name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = part.Write([]byte(file.content))
-	}
-	_ = mw.Close()
-	if w := f.do(t, http.MethodPost, "/vehicles/"+vehicles[0].ID.String()+"/records", &batch, mw.FormDataContentType()); w.Code != http.StatusBadRequest {
+	b, ct = multipartFormBodyFiles(t, map[string]string{"occurred_on": "2026-07-30", "service_type_id": types[0].ID.String(), "odometer": "1000"},
+		"receipts", []namedFile{{"receipt.pdf", []byte("%PDF-1.7\nreceipt")}, {"notes.txt", []byte("plain text")}})
+	if w := f.do(t, http.MethodPost, "/vehicles/"+vehicles[0].ID.String()+"/records", b, ct); w.Code != http.StatusBadRequest {
 		t.Fatalf("unsupported receipt status=%d", w.Code)
 	}
 
