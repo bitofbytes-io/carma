@@ -3,10 +3,10 @@ package server
 import (
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"mime"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,13 +14,12 @@ import (
 	"github.com/bitofbytes-io/carma/internal/assets"
 	"github.com/bitofbytes-io/carma/internal/metrics"
 	"github.com/bitofbytes-io/carma/internal/model"
-	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
 func (s *Server) addAttachments(response http.ResponseWriter, request *http.Request) {
-	record, _, err := s.getRecord(request)
+	record, err := s.recordByID(request)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -29,10 +28,11 @@ func (s *Server) addAttachments(response http.ResponseWriter, request *http.Requ
 		s.multipartError(response, err)
 		return
 	}
-	attachments, keys, err := s.saveUploads(request, record.ID, "receipts")
+	attachments, err := s.saveUploads(request, record.ID)
 	if err != nil {
-		s.cleanup(request, keys)
-		http.Error(response, err.Error(), 400)
+		if msg := s.rejectReceipts(response, request, attachments, err); msg != "" {
+			http.Error(response, msg, 400)
+		}
 		return
 	}
 	if len(attachments) == 0 {
@@ -40,41 +40,32 @@ func (s *Server) addAttachments(response http.ResponseWriter, request *http.Requ
 		return
 	}
 	if err = s.store.AddAttachments(request.Context(), record.ID, attachments); err != nil {
-		s.countUploads(uploadReceipt, metrics.ResultFailure, keys)
-		deferUploadCleanup(record.ID, keys, err)
+		s.countReceipts(metrics.ResultFailure, attachments)
+		deferUploadCleanup(record.ID, attachments, err)
 		s.fail(response, err)
 		return
 	}
-	s.countUploads(uploadReceipt, metrics.ResultSuccess, keys)
+	s.countReceipts(metrics.ResultSuccess, attachments)
 	http.Redirect(response, request, "/records/"+record.ID.String(), http.StatusSeeOther)
 }
 
-func (s *Server) saveUploads(request *http.Request, recordID uuid.UUID, field string) ([]model.Attachment, []string, error) {
+func (s *Server) saveUploads(request *http.Request, recordID uuid.UUID) ([]model.Attachment, error) {
 	if request.MultipartForm == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
 	var attachments []model.Attachment
-	var keys []string
-	// On an asset error the caller deletes files already saved, so those are
-	// refused. Successful batches are counted by the caller after persistence.
-	count := func(result string) {
-		s.countUploads(uploadReceipt, result, keys)
-	}
-	for _, header := range request.MultipartForm.File[field] {
+	for _, header := range request.MultipartForm.File["receipts"] {
 		file, err := header.Open()
 		if err != nil {
 			s.metrics.Upload(uploadReceipt, metrics.ResultFailure)
-			count(metrics.ResultRejected)
-			return attachments, keys, err
+			return attachments, err
 		}
 		object, err := s.assets.Save(request.Context(), file, s.cfg.MaxUploadBytes)
 		_ = file.Close()
 		if err != nil {
 			s.metrics.Upload(uploadReceipt, uploadResult(err))
-			count(metrics.ResultRejected)
-			return attachments, keys, fmt.Errorf("%s: %w", safeFilename(header.Filename), err)
+			return attachments, fmt.Errorf("%s: %w", safeFilename(header.Filename), err)
 		}
-		keys = append(keys, object.Key)
 		attachments = append(attachments, model.Attachment{
 			ID:               uuid.New(),
 			RecordID:         recordID,
@@ -85,13 +76,31 @@ func (s *Server) saveUploads(request *http.Request, recordID uuid.UUID, field st
 			CreatedAt:        s.now(),
 		})
 	}
-	return attachments, keys, nil
+	return attachments, nil
 }
 
 const (
 	uploadReceipt      = "receipt"
 	uploadVehiclePhoto = "vehicle_photo"
 )
+
+// Reject a partially staged batch before any database write. Only expose
+// messages for known validation errors to the client.
+func (s *Server) rejectReceipts(w http.ResponseWriter, r *http.Request, attachments []model.Attachment, err error) string {
+	s.countReceipts(metrics.ResultRejected, attachments)
+	for _, a := range attachments {
+		s.deleteAsset(r, a.StorageKey)
+	}
+	switch {
+	case errors.Is(err, assets.ErrUnsupported):
+		return "Unsupported receipt format. Choose a PDF, JPEG, PNG, WebP or HEIC file."
+	case errors.Is(err, assets.ErrTooLarge):
+		return "A receipt exceeds the upload limit."
+	default:
+		s.fail(w, err)
+		return ""
+	}
+}
 
 // uploadResult classifies an assets.Save outcome for the uploads metric.
 func uploadResult(err error) string {
@@ -106,7 +115,12 @@ func uploadResult(err error) string {
 }
 
 func (s *Server) attachment(response http.ResponseWriter, request *http.Request) {
-	attachment, err := s.findAttachment(request)
+	id, err := uuid.Parse(chi.URLParam(request, "attachmentID"))
+	if err != nil {
+		http.NotFound(response, request)
+		return
+	}
+	attachment, err := s.store.GetAttachment(request.Context(), id)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -115,63 +129,48 @@ func (s *Server) attachment(response http.ResponseWriter, request *http.Request)
 }
 
 func (s *Server) deleteAttachment(response http.ResponseWriter, request *http.Request) {
-	attachment, err := s.findAttachment(request)
-	if err != nil {
-		s.notFound(response, err)
-		return
-	}
-	key, err := s.store.DeleteAttachment(request.Context(), attachment.ID)
-	if err != nil {
-		s.notFound(response, err)
-		return
-	}
-	if err = s.assets.Delete(request.Context(), key); err != nil {
-		slog.Warn("attachment asset cleanup deferred", "storage_key", key, "error", err)
-	}
-	redirectAfterPost(response, request, "/records/"+attachment.RecordID.String())
-}
-
-func (s *Server) findAttachment(request *http.Request) (model.Attachment, error) {
 	id, err := uuid.Parse(chi.URLParam(request, "attachmentID"))
-	if err != nil {
-		return model.Attachment{}, repository.ErrNotFound
-	}
-	return s.store.GetAttachment(request.Context(), id)
-}
-
-func (s *Server) serveObject(response http.ResponseWriter, request *http.Request, key, name, contentType string) {
-	file, err := s.assets.Open(request.Context(), key)
 	if err != nil {
 		http.NotFound(response, request)
 		return
 	}
-	defer func() { _ = file.Close() }()
-	end, err := file.Seek(0, io.SeekEnd)
+	recordID, key, err := s.store.DeleteAttachment(request.Context(), id)
+	if err != nil {
+		s.notFound(response, err)
+		return
+	}
+	s.deleteAsset(request, key)
+	redirectAfterPost(response, request, "/records/"+recordID.String())
+}
+
+func (s *Server) serveObject(response http.ResponseWriter, request *http.Request, key, name, contentType string) {
+	file, err := s.assets.Open(request.Context(), key)
+	if errors.Is(err, os.ErrNotExist) {
+		http.NotFound(response, request)
+		return
+	}
 	if err != nil {
 		s.fail(response, err)
 		return
 	}
-	_, _ = file.Seek(0, io.SeekStart)
+	defer func() { _ = file.Close() }()
 	response.Header().Set("Content-Type", contentType)
 	response.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": safeFilename(name)}))
 	http.ServeContent(response, request, name, time.Time{}, file)
-	_ = end
 }
 
-func (s *Server) cleanup(request *http.Request, keys []string) {
-	for _, key := range keys {
-		if err := s.assets.Delete(request.Context(), key); err != nil {
-			slog.Warn("asset cleanup failed", "key", key, "error", err)
-		}
+func (s *Server) deleteAsset(request *http.Request, key string) {
+	if err := s.assets.Delete(request.Context(), key); err != nil {
+		slog.Warn("asset cleanup deferred", "key", key, "error", err)
 	}
 }
 
 // deferUploadCleanup keeps receipts saved for a failed write. The write may
 // have committed even when its result was not received, so orphan cleanup
 // checks references before pruning retained uploads.
-func deferUploadCleanup(recordID uuid.UUID, keys []string, err error) {
-	for _, key := range keys {
-		slog.Warn("receipt cleanup deferred", "record_id", recordID, "storage_key", key, "error", err)
+func deferUploadCleanup(recordID uuid.UUID, attachments []model.Attachment, err error) {
+	for _, a := range attachments {
+		slog.Warn("receipt cleanup deferred", "record_id", recordID, "storage_key", a.StorageKey, "error", err)
 	}
 }
 
@@ -204,11 +203,8 @@ func contentTypeForKey(key string) string {
 	}
 }
 
-// countUploads counts only new files, never an absent upload on an edit.
-func (s *Server) countUploads(kind, result string, keys []string) {
-	for _, key := range keys {
-		if key != "" {
-			s.metrics.Upload(kind, result)
-		}
+func (s *Server) countReceipts(result string, attachments []model.Attachment) {
+	for range attachments {
+		s.metrics.Upload(uploadReceipt, result)
 	}
 }

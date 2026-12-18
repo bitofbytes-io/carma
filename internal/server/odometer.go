@@ -113,14 +113,9 @@ func (s *Server) odometerFormError(response http.ResponseWriter, request *http.R
 // dashboardVehicle reloads vehicle as the dashboard lists it, with its last
 // record through today, falling back to vehicle when it is not listed there.
 func (s *Server) dashboardVehicle(ctx context.Context, vehicle model.Vehicle, today time.Time) (model.Vehicle, error) {
-	vehicles, err := s.store.ListVehicles(ctx, false, today)
-	if err != nil {
-		return vehicle, err
+	card, err := s.store.DashboardVehicle(ctx, vehicle.ID, today)
+	if errors.Is(err, repository.ErrNotFound) {
+		return vehicle, nil
 	}
-	for _, listed := range vehicles {
-		if listed.ID == vehicle.ID {
-			return listed, nil
-		}
-	}
-	return vehicle, nil
+	return card, err
 }

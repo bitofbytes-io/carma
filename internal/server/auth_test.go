@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bitofbytes-io/carma/internal/assets"
 	"github.com/bitofbytes-io/carma/internal/auth"
 	"github.com/bitofbytes-io/carma/internal/config"
 	"github.com/bitofbytes-io/carma/internal/middleware"
 	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/bitofbytes-io/carma/internal/testdb"
 	"github.com/google/uuid"
 )
@@ -79,31 +79,8 @@ func TestGoogleCallbackAcceptsAllowlistedAndFriendlyRejectsOthers(t *testing.T) 
 		{"allowlisted", true, true, true}, {"not allowlisted", false, true, false}, {"unverified", true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testdb.Store(t)
-			a, _ := assets.NewLocalStore(t.TempDir())
-			cfg := &config.Config{AppEnv: "production", AuthMode: config.AuthGoogle, SessionTTL: 90 * 24 * time.Hour, MaxUploadBytes: 25 << 20}
-			svc := auth.NewService(store, cfg.SessionTTL, nil)
 			g := fakeGoogle{claims: auth.Claims{Subject: "sub", Email: "person@example.com", Name: "Person", EmailVerified: tc.verified}, allowed: tc.allowed}
-			srv, e := New(cfg, store, a, svc, g)
-			if e != nil {
-				t.Fatal(e)
-			}
-			router := srv.Router()
-			start := httptest.NewRecorder()
-			router.ServeHTTP(start, httptest.NewRequest("GET", "https://carma.example/api/auth/google", nil))
-			var state *http.Cookie
-			for _, c := range start.Result().Cookies() {
-				if c.Name == oauthStateCookie {
-					state = c
-				}
-			}
-			if state == nil {
-				t.Fatal("missing state cookie")
-			}
-			cb := httptest.NewRequest("GET", "https://carma.example/api/auth/google/callback?state="+url.QueryEscape(state.Value)+"&code=ok", nil)
-			cb.AddCookie(state)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, cb)
+			w := completeLogin(t, googleRouter(t, testdb.Store(t), g), "")
 			hasSession := false
 			for _, c := range w.Result().Cookies() {
 				if c.Name == middleware.CookieName && c.Value != "" {
@@ -134,21 +111,8 @@ func TestGoogleCallbackReportsIdentityConflict(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a, _ := assets.NewLocalStore(t.TempDir())
-	cfg := &config.Config{AppEnv: "production", AuthMode: config.AuthGoogle, SessionTTL: time.Hour, MaxUploadBytes: 25 << 20}
 	g := fakeGoogle{claims: auth.Claims{Subject: "sub-a", Email: "b@example.com", EmailVerified: true}, allowed: true}
-	srv, err := New(cfg, store, a, auth.NewService(store, cfg.SessionTTL, nil), g)
-	if err != nil {
-		t.Fatal(err)
-	}
-	router := srv.Router()
-	start := httptest.NewRecorder()
-	router.ServeHTTP(start, httptest.NewRequest("GET", "https://carma.example/api/auth/google", nil))
-	state := start.Result().Cookies()[0]
-	callback := httptest.NewRequest("GET", "https://carma.example/api/auth/google/callback?state="+url.QueryEscape(state.Value)+"&code=ok", nil)
-	callback.AddCookie(state)
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, callback)
+	response := completeLogin(t, googleRouter(t, store, g), "")
 	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/login?error="+loginErrorConflict {
 		t.Fatalf("status=%d location=%q", response.Code, response.Header().Get("Location"))
 	}
@@ -159,54 +123,45 @@ func TestGoogleCallbackReportsIdentityConflict(t *testing.T) {
 	}
 }
 
+const testGoogleSecret = "state-signing-secret"
+
+func googleRouter(t *testing.T, store repository.Store, g fakeGoogle) http.Handler {
+	t.Helper()
+	cfg := &config.Config{AppEnv: "production", AuthMode: config.AuthGoogle, GoogleClientSecret: testGoogleSecret, SessionTTL: 90 * 24 * time.Hour}
+	srv, err := New(cfg, store, nil, auth.NewService(store, cfg.SessionTTL, nil), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv.Router()
+}
+
+func completeLogin(t *testing.T, router http.Handler, requestedTarget string) *httptest.ResponseRecorder {
+	t.Helper()
+	start := httptest.NewRecorder()
+	startRequest := httptest.NewRequest("GET", "https://carma.example/api/auth/google?redirect="+url.QueryEscape(requestedTarget), nil)
+	router.ServeHTTP(start, startRequest)
+
+	var state *http.Cookie
+	for _, cookie := range start.Result().Cookies() {
+		if cookie.Name == oauthStateCookie {
+			state = cookie
+			break
+		}
+	}
+	if state == nil {
+		t.Fatal("missing OAuth state cookie")
+	}
+
+	callback := httptest.NewRequest("GET", "https://carma.example/api/auth/google/callback?state="+url.QueryEscape(state.Value)+"&code=ok", nil)
+	callback.AddCookie(state)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, callback)
+	return response
+}
+
 func TestGoogleOAuthPreservesOnlySafeDeepLinks(t *testing.T) {
-	store := testdb.Store(t)
-	a, err := assets.NewLocalStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := &config.Config{
-		AppEnv:             "production",
-		AuthMode:           config.AuthGoogle,
-		GoogleClientSecret: "state-signing-secret",
-		SessionTTL:         90 * 24 * time.Hour,
-		MaxUploadBytes:     25 << 20,
-	}
-	svc := auth.NewService(store, cfg.SessionTTL, nil)
-	g := fakeGoogle{
-		claims:  auth.Claims{Subject: "sub", Email: "person@example.com", Name: "Person", EmailVerified: true},
-		allowed: true,
-	}
-	srv, err := New(cfg, store, a, svc, g)
-	if err != nil {
-		t.Fatal(err)
-	}
-	router := srv.Router()
-
-	completeLogin := func(t *testing.T, requestedTarget string) *httptest.ResponseRecorder {
-		t.Helper()
-		start := httptest.NewRecorder()
-		startRequest := httptest.NewRequest("GET", "https://carma.example/api/auth/google?redirect="+url.QueryEscape(requestedTarget), nil)
-		router.ServeHTTP(start, startRequest)
-
-		var state *http.Cookie
-		for _, cookie := range start.Result().Cookies() {
-			if cookie.Name == oauthStateCookie {
-				state = cookie
-				break
-			}
-		}
-		if state == nil {
-			t.Fatal("missing OAuth state cookie")
-		}
-
-		callback := httptest.NewRequest("GET", "https://carma.example/api/auth/google/callback?state="+url.QueryEscape(state.Value)+"&code=ok", nil)
-		callback.AddCookie(state)
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, callback)
-		return response
-	}
-
+	g := fakeGoogle{claims: auth.Claims{Subject: "sub", Email: "person@example.com", Name: "Person", EmailVerified: true}, allowed: true}
+	router := googleRouter(t, testdb.Store(t), g)
 	deepLink := "/vehicles/123?sort=cost&direction=asc"
 	login := httptest.NewRecorder()
 	router.ServeHTTP(login, httptest.NewRequest("GET", "https://carma.example/login?redirect="+url.QueryEscape(deepLink), nil))
@@ -214,43 +169,27 @@ func TestGoogleOAuthPreservesOnlySafeDeepLinks(t *testing.T) {
 		t.Fatalf("login did not preserve deep link: %d %s", login.Code, login.Body.String())
 	}
 
-	if response := completeLogin(t, deepLink); response.Code != http.StatusSeeOther || response.Header().Get("Location") != deepLink {
+	if response := completeLogin(t, router, deepLink); response.Code != http.StatusSeeOther || response.Header().Get("Location") != deepLink {
 		t.Fatalf("safe redirect: %d %q", response.Code, response.Header().Get("Location"))
 	}
 
-	for _, unsafe := range []string{
-		"https://evil.example/steal",
-		"//evil.example/steal",
-		`/%2f%2fevil.example/steal`,
-		`/\evil.example/steal`,
-		`/%5c%5cevil.example/steal`,
-		`/%zz`,
-	} {
-		t.Run("reject "+unsafe, func(t *testing.T) {
-			response := completeLogin(t, unsafe)
-			if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/" {
-				t.Fatalf("unsafe redirect %q: %d %q", unsafe, response.Code, response.Header().Get("Location"))
-			}
-		})
+	if response := completeLogin(t, router, "//evil.example/steal"); response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/" {
+		t.Fatalf("unsafe redirect: %d %q", response.Code, response.Header().Get("Location"))
+	}
+}
+
+func TestSafeRedirectTargetRejectsUnsafePaths(t *testing.T) {
+	for _, raw := range []string{"https://evil.example/steal", "//evil.example/steal", `/%2f%2fevil.example/steal`, `/\evil.example/steal`, `/%5c%5cevil.example/steal`, `/%zz`} {
+		if got, ok := safeRedirectTarget(raw); ok || got != "/" {
+			t.Errorf("target %q: got (%q,%t)", raw, got, ok)
+		}
 	}
 }
 
 func TestGoogleOAuthRejectsTamperedState(t *testing.T) {
-	store := testdb.Store(t)
-	a, err := assets.NewLocalStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := &config.Config{AppEnv: "production", AuthMode: config.AuthGoogle, GoogleClientSecret: "state-signing-secret", SessionTTL: 90 * 24 * time.Hour, MaxUploadBytes: 25 << 20}
-	svc := auth.NewService(store, cfg.SessionTTL, nil)
 	g := fakeGoogle{claims: auth.Claims{Subject: "sub", Email: "person@example.com", Name: "Person", EmailVerified: true}, allowed: true}
-	srv, err := New(cfg, store, a, svc, g)
-	if err != nil {
-		t.Fatal(err)
-	}
-	router := srv.Router()
-
-	state, err := signedOAuthState("nonce", "/vehicles/123", cfg.GoogleClientSecret)
+	router := googleRouter(t, testdb.Store(t), g)
+	state, err := signedOAuthState("nonce", "/vehicles/123", testGoogleSecret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +212,11 @@ func TestGoogleOAuthRejectsTamperedState(t *testing.T) {
 }
 
 func TestLoginPageAllowsOnlyKnownErrorCodes(t *testing.T) {
-	f := setup(t)
+	srv, err := New(&config.Config{}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := srv.Router()
 	for _, tc := range []struct {
 		code, message string
 	}{
@@ -284,7 +227,7 @@ func TestLoginPageAllowsOnlyKnownErrorCodes(t *testing.T) {
 	} {
 		response := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, "http://example.com/login?error="+url.QueryEscape(tc.code), nil)
-		f.router.ServeHTTP(response, request)
+		router.ServeHTTP(response, request)
 		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), tc.message) {
 			t.Fatalf("known code %q: status=%d body=%s", tc.code, response.Code, response.Body.String())
 		}
@@ -293,7 +236,7 @@ func TestLoginPageAllowsOnlyKnownErrorCodes(t *testing.T) {
 	attackerText := `<script>ATTACKER-CONTROLLED</script>`
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "http://example.com/login?error="+url.QueryEscape(attackerText), nil)
-	f.router.ServeHTTP(response, request)
+	router.ServeHTTP(response, request)
 	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "ATTACKER-CONTROLLED") {
 		t.Fatalf("unknown error rendered attacker text: status=%d body=%s", response.Code, response.Body.String())
 	}

@@ -129,3 +129,9 @@
   </table></div>
   {{else}}<p>No service records yet.</p>{{end}}
 {{end}}
+
+{{define "receipt-input"}}
+  <input type="file" name="receipts" multiple accept="application/pdf,image/jpeg,image/png,image/webp,image/heic"
+    capture="environment">
+  <small>PDF, JPEG, PNG, WebP, or HEIC{{with .MaxUploadBytes}} · {{uploadLimit .}} each{{end}}. On a phone you can use the camera.</small>
+{{end}}

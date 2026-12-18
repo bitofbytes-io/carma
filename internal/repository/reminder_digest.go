@@ -95,9 +95,3 @@ func (p *Postgres) ReleaseReminderDigest(ctx context.Context, id uuid.UUID) erro
 func (p *Postgres) TryReminderDigestLock(ctx context.Context) (func(context.Context) error, bool, error) {
 	return p.tryAdvisoryLock(ctx, reminderDigestAdvisoryLockID, "reminder digest")
 }
-
-// dateOnly formats t's calendar date in its own location, so a local Monday is
-// stored as that Monday whatever the session time zone.
-func dateOnly(t time.Time) string {
-	return t.Format("2006-01-02")
-}

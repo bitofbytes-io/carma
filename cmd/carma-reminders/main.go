@@ -57,7 +57,7 @@ func run(args []string, output io.Writer) error {
 		return err
 	}
 	defer store.Close()
-	sender, err := mailer.NewSMTP(cfg.ReminderEmail.SMTPHost, cfg.ReminderEmail.SMTPUsername, cfg.ReminderEmail.SMTPPassword, cfg.ReminderEmail.FromAddress, cfg.ReminderEmail.FromName)
+	sender, err := mailer.FromConfig(cfg.ReminderEmail)
 	if err != nil {
 		return err
 	}

@@ -39,9 +39,11 @@ func TestWriteMessageUsesSafeHeadersAndHidesEnvelopeRecipients(t *testing.T) {
 	}
 }
 
-func TestWriteMessageRejectsHeaderInjection(t *testing.T) {
-	if err := writeMessage(&bytes.Buffer{}, time.Now(), "Carma", "carma@bitofbytes.io", "<id@example.com>", Message{Subject: "safe\r\nBcc: victim@example.com"}); err == nil {
-		t.Fatal("header injection accepted")
+func TestSendRejectsHeaderInjectionBeforeConnecting(t *testing.T) {
+	sender := &SMTP{}
+	_, err := sender.Send(t.Context(), Message{Recipients: []string{"one@example.com"}, Subject: "safe\r\nBcc: victim@example.com"})
+	if err == nil || !strings.Contains(err.Error(), "invalid newline") {
+		t.Fatalf("invalid subject: %v", err)
 	}
 }
 
@@ -57,6 +59,7 @@ type smtpFixtureOptions struct {
 	rejectRecipientNumber int
 	rejectData            bool
 	rejectDataCommand     bool
+	dropFinalReply        bool
 }
 
 func TestSMTPImplicitTLSAuthenticatedDelivery(t *testing.T) {
@@ -152,7 +155,7 @@ func TestSMTPFinalDATARejectionIsSanitized(t *testing.T) {
 	sender.tlsConfig.RootCAs = roots
 	_, err := sender.Send(context.Background(), Message{Recipients: []string{"private@example.com"}, Subject: "subject", Body: "rejected body"})
 	var statusErr *SMTPStatusError
-	if !errors.As(err, &statusErr) || statusErr.Code != 554 || statusErr.Class != 5 {
+	if !errors.As(err, &statusErr) || statusErr.Code != 554 || statusErr.Class != 5 || DeliveryUncertain(err) {
 		t.Fatalf("status error = %#v, err=%v", statusErr, err)
 	}
 	if strings.Contains(err.Error(), "private@example.com") || strings.Contains(err.Error(), "private relay detail") {
@@ -360,6 +363,10 @@ func startSMTPServer(t *testing.T, certificate tls.Certificate, username, passwo
 						data.WriteString(dataLine)
 					}
 					got.data = data.String()
+					if err == nil && options.dropFinalReply {
+						done <- nil
+						return
+					}
 					if err == nil {
 						if options.rejectData {
 							err = writeReply("554 private@example.com rejected: private relay detail\r\n")
@@ -386,4 +393,21 @@ func startSMTPServer(t *testing.T, certificate tls.Certificate, username, passwo
 		}
 	}()
 	return listener.Addr().String(), capture, done
+}
+
+func TestSMTPLostFinalReplyPreservesMessageID(t *testing.T) {
+	serverTLS, roots := testTLSCertificate(t)
+	address, capture, done := startSMTPServer(t, serverTLS, "carma", "password", false, smtpFixtureOptions{dropFinalReply: true})
+	sender, _ := NewSMTP(address, "carma", "password", "carma@bitofbytes.io", "Carma")
+	sender.tlsConfig.RootCAs = roots
+	id, err := sender.Send(t.Context(), Message{Recipients: []string{"one@example.com"}, Subject: "subject", Body: "sent body"})
+	if !DeliveryUncertain(err) || id == "" {
+		t.Fatalf("messageID=%q error=%v", id, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := <-capture; !strings.Contains(got.data, "Message-ID: "+id) || !strings.Contains(got.data, "sent body") {
+		t.Fatalf("unexpected message: %s", got.data)
+	}
 }

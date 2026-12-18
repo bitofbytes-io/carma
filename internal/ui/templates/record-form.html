@@ -3,7 +3,7 @@
 <form method="post" {{if not .Editing}}enctype="multipart/form-data"{{end}}
   action="{{if .Editing}}/records/{{.Record.ID}}{{else}}/vehicles/{{.Vehicle.ID}}/records{{if .LogAgainFrom}}?from={{.LogAgainFrom}}{{end}}{{end}}"
   class="form-grid">
-  <label>Date <input type="date" name="occurred_on" required value="{{iso .Record.OccurredOn}}"></label>
+  <label>Date <input type="date" name="occurred_on" required value="{{if not .Record.OccurredOn.IsZero}}{{iso .Record.OccurredOn}}{{end}}"></label>
   <label>
     Service type
     <select name="service_type_id" required>
@@ -33,9 +33,7 @@
   {{if not .Editing}}
     <label class="full upload">
       Receipts
-      <input type="file" name="receipts" multiple accept="application/pdf,image/jpeg,image/png,image/webp,image/heic"
-        capture="environment">
-      <small>PDF, JPEG, PNG, WebP, or HEIC · 25 MiB each. On a phone you can use the camera.</small>
+      {{template "receipt-input" .}}
     </label>
   {{end}}
   <div class="actions full">

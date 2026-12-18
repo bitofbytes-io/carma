@@ -8,37 +8,58 @@ import (
 	"strings"
 
 	"github.com/bitofbytes-io/carma/internal/metrics"
+	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/google/uuid"
 )
 
-// savePhoto stores an uploaded vehicle photo and returns its key, or "" when
-// none was uploaded. If the form is invalid, or the photo is invalid or cannot
-// be read, it stores nothing and returns the validation message.
-func (s *Server) savePhoto(request *http.Request, validation string) (string, string) {
-	file, _, err := request.FormFile("photo")
+// Reject invalid fields before saving any file. The caller can skip preset
+// lookup too when the text fields are already invalid.
+func (s *Server) invalidVehicle(w http.ResponseWriter, r *http.Request, v model.Vehicle, editing bool, validation string) bool {
+	if validation == "" {
+		return false
+	}
+	if r.MultipartForm != nil && len(r.MultipartForm.File["photo"]) != 0 {
+		s.metrics.Upload(uploadVehiclePhoto, metrics.ResultRejected)
+	}
+	s.vehicleFormError(w, r, v, editing, validation)
+	return true
+}
+
+func (s *Server) savePhoto(w http.ResponseWriter, r *http.Request, v model.Vehicle, editing bool) (string, bool) {
+	file, _, err := r.FormFile("photo")
 	if errors.Is(err, http.ErrMissingFile) {
-		return "", validation
+		return "", true
 	}
 	if err != nil {
 		s.metrics.Upload(uploadVehiclePhoto, metrics.ResultFailure)
-		return "", "Photo could not be read. Try uploading it again."
+		s.fail(w, err)
+		return "", false
 	}
 	defer func() { _ = file.Close() }()
-	object, err := s.assets.Save(request.Context(), file, s.cfg.MaxUploadBytes)
+	object, err := s.assets.Save(r.Context(), file, s.cfg.MaxUploadBytes)
 	if err != nil {
-		s.metrics.Upload(uploadVehiclePhoto, uploadResult(err))
-		return "", "Photo must be JPEG, PNG, WebP, or HEIC and within the upload limit."
+		result := uploadResult(err)
+		s.metrics.Upload(uploadVehiclePhoto, result)
+		if result == metrics.ResultRejected {
+			s.vehicleFormError(w, r, v, editing, "Photo must be JPEG, PNG, WebP, or HEIC and within the upload limit.")
+		} else {
+			s.fail(w, err)
+		}
+		return "", false
 	}
 	if !strings.HasPrefix(object.ContentType, "image/") {
-		validation = "Vehicle photo must be an image."
-	}
-	if validation != "" {
-		// A photo discarded with an invalid form is refused, not stored.
 		s.metrics.Upload(uploadVehiclePhoto, metrics.ResultRejected)
-		_ = s.assets.Delete(request.Context(), object.Key)
-		return "", validation
+		s.deleteAsset(r, object.Key)
+		s.vehicleFormError(w, r, v, editing, "Vehicle photo must be an image.")
+		return "", false
 	}
-	return object.Key, ""
+	return object.Key, true
+}
+
+func (s *Server) countPhoto(key, result string) {
+	if key != "" {
+		s.metrics.Upload(uploadVehiclePhoto, result)
+	}
 }
 
 // deferPhotoCleanup keeps a new photo whose vehicle write failed: the write may
@@ -51,8 +72,12 @@ func deferPhotoCleanup(vehicleID uuid.UUID, photoKey string, err error) {
 }
 
 func (s *Server) vehiclePhoto(response http.ResponseWriter, request *http.Request) {
-	vehicle, err := s.getVehicle(request)
-	if err != nil || vehicle.PhotoKey == "" {
+	vehicle, err := s.getVehicle(request, s.today())
+	if err != nil {
+		s.notFound(response, err)
+		return
+	}
+	if vehicle.PhotoKey == "" {
 		http.NotFound(response, request)
 		return
 	}

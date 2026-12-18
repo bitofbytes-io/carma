@@ -115,10 +115,7 @@ func (r *Runner) Run(ctx context.Context, options Options) (report Report, runEr
 		if recipientErr != nil {
 			return fmt.Errorf("list reminder recipients: %w", recipientErr)
 		}
-		recipients = NormalizeRecipients(rawRecipients)
-		if r.allowed != nil {
-			recipients = slices.DeleteFunc(recipients, func(email string) bool { return !r.allowed(email) })
-		}
+		recipients = allowedRecipients(rawRecipients, r.allowed)
 		recipientsLoaded = true
 		report.RecipientCount = len(recipients)
 		return nil
@@ -196,6 +193,14 @@ func (r *Runner) Run(ctx context.Context, options Options) (report Report, runEr
 		r.logger.Info("reminder email sent", "reminder_id", candidate.ID, "recipient_count", len(recipients), "message_id", messageID)
 	}
 	return report, errors.Join(sendErrors...)
+}
+
+func allowedRecipients(raw []string, allowed func(string) bool) []string {
+	recipients := NormalizeRecipients(raw)
+	if allowed != nil {
+		recipients = slices.DeleteFunc(recipients, func(email string) bool { return !allowed(email) })
+	}
+	return recipients
 }
 
 func NormalizeRecipients(values []string) []string {

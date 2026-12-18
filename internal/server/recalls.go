@@ -12,10 +12,9 @@ import (
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/nhtsa"
-	"github.com/bitofbytes-io/carma/internal/reminder"
+	"github.com/bitofbytes-io/carma/internal/recallcheck"
 	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 )
 
 // VINDecoder looks up a vehicle's make, model, and year from its VIN.
@@ -46,7 +45,7 @@ func (s *Server) EnableRecallCheck(checker RecallChecker) {
 // checkRecallsSoon starts a recall check for a saved vehicle in the
 // background. The request does not wait for it, and a failure is only logged:
 // the scheduled check retries the vehicle.
-func (s *Server) checkRecallsSoon(vehicle model.Vehicle) {
+func (s *Server) checkRecallsSoon(vehicle model.Vehicle, previous *model.Vehicle) {
 	if s.recallChecker == nil || vehicle.ArchivedAt != nil {
 		return
 	}
@@ -58,6 +57,12 @@ func (s *Server) checkRecallsSoon(vehicle model.Vehicle) {
 	s.recallChecks.Go(func() {
 		ctx, cancel := context.WithTimeout(s.recallCtx, recallCheckTimeout)
 		defer cancel()
+		if previous != nil && vehicle.SameRecallIdentity(*previous) {
+			checked, err := s.store.RecallCheckedAt(ctx, vehicle.ID)
+			if err == nil && checked != nil && checked.After(vehicle.UpdatedAt.Add(-recallcheck.CheckAge)) {
+				return
+			}
+		}
 		if err := s.recallChecker.CheckVehicle(ctx, vehicle); err != nil {
 			slog.Warn("recall check after save failed", "vehicle_id", vehicle.ID, "error", err)
 		}
@@ -89,46 +94,6 @@ func (s *Server) DrainRecallChecks(ctx context.Context) {
 		s.cancelRecallChecks()
 		<-done
 	}
-}
-
-// loadAttention fills the dashboard's "Needs attention" lists (overdue and
-// due-soon reminders, and vehicles with open recalls) and its 12-month forecast.
-// today is the household date used for reminder inputs, evaluation, and costs,
-// so a request that crosses midnight still uses one date.
-func (s *Server) loadAttention(ctx context.Context, data *ui.PageData, today time.Time) error {
-	reminders, err := s.store.ListRemindersAsOf(ctx, nil, false, today)
-	if err != nil {
-		return err
-	}
-	evaluated, err := s.evaluateReminders(ctx, reminders, today)
-	if err != nil {
-		return err
-	}
-	data.Attention = nil
-	for _, result := range evaluated {
-		if result.Status == reminder.Due || result.Status == reminder.Soon {
-			data.Attention = append(data.Attention, result)
-		}
-	}
-	vehicleIDs := make([]uuid.UUID, 0, len(reminders))
-	seen := map[uuid.UUID]bool{}
-	for _, schedule := range reminders {
-		if !seen[schedule.VehicleID] {
-			seen[schedule.VehicleID] = true
-			vehicleIDs = append(vehicleIDs, schedule.VehicleID)
-		}
-	}
-	averages, err := s.store.ServiceCostAverages(ctx, vehicleIDs, today)
-	if err != nil {
-		return err
-	}
-	data.Forecast = reminder.BuildForecast(evaluated, averages, today)
-	recalls, err := s.store.ListRecalls(ctx, nil, false)
-	if err != nil {
-		return err
-	}
-	data.RecallAlerts = ui.GroupRecalls(recalls)
-	return nil
 }
 
 // decodeVIN answers the vehicle form's "Decode VIN" button with the identity
@@ -193,7 +158,7 @@ func (s *Server) restoreRecall(response http.ResponseWriter, request *http.Reque
 }
 
 func (s *Server) setRecallDismissed(response http.ResponseWriter, request *http.Request, dismissedAt *time.Time) {
-	vehicle, err := s.getVehicle(request)
+	vehicle, err := s.getVehicle(request, s.today())
 	if err != nil {
 		s.notFound(response, err)
 		return

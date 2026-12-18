@@ -52,34 +52,15 @@ flowchart LR
   `"error"` on each failed check. Failure causes are logged, never returned. Stack
   healthchecks and Uptime Kuma move to `/ready` in `home_swarm` (BOB-13).
 
-## Repository layout (planned)
+## Entry points
 
-```
-carma/
-├── cmd/
-│   ├── carma/            # main server binary
-│   └── carma-migrate/    # migration runner (built into the same image)
-├── internal/
-│   ├── auth/             # Google OIDC, sessions, allowlist (ported from dined)
-│   ├── config/           # env + /run/secrets *_FILE loading (getEnvOrFile pattern)
-│   ├── handler/          # HTTP handlers (pages, records, vehicles, reminders, export)
-│   ├── middleware/       # auth, session cookies
-│   ├── model/            # domain types + validation
-│   ├── repository/       # pgx SQL for vehicles/records/attachments/reminders
-│   ├── assets/           # filesystem asset store (ported from noted)
-│   ├── reminder/         # due-status computation
-│   ├── reminderemail/    # scheduler, runner, and message rendering
-│   ├── mailer/           # implicit-TLS SMTP client
-│   ├── export/           # CSV and XLSX writers
-│   └── ui/               # html/template views, HTMX partials
-├── migrations/           # 001_..., embedded via embed.go
-├── static/               # styles.css, htmx.min.js, favicons
-├── docs/                 # this documentation
-├── Dockerfile
-├── Makefile
-├── local.mk.example
-└── .github/workflows/ci.yml
-```
+- `cmd/carma` starts HTTP handling in `internal/server` and schedules background
+  jobs. `internal/ui` renders pages and HTMX fragments. `internal/repository`
+  owns PostgreSQL queries and `internal/assets` stores uploads.
+- `cmd/carma-reminders` runs the email, digest and recall jobs on demand.
+  It shares `internal/reminderemail`, `internal/mailer` and `internal/recallcheck`
+  with the server.
+- `cmd/carma-migrate` applies the embedded SQL in `migrations`.
 
 ## Request handling
 
@@ -299,7 +280,7 @@ precedents and sufficient for one image:
 
 ```mermaid
 sequenceDiagram
-  participant GH as GitHub Actions (ubuntu-24.04-arm)
+  participant GH as GitHub Actions (ubuntu-26.04-arm)
   participant TS as Tailscale (tag:ci)
   participant REG as registry.tail209cfc.ts.net
   participant CR as crystal1 post-receive hook

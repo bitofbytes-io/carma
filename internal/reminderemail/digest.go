@@ -115,7 +115,7 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 	if err != nil {
 		return report, fmt.Errorf("list reminders: %w", err)
 	}
-	points, err := r.store.ListMileagePoints(ctx, reminder.ProjectionVehicles(reminders), today.AddDate(0, -reminder.EstimateWindowMonths, 0))
+	points, err := r.store.ListMileagePoints(ctx, reminder.ProjectionVehicles(reminders), reminder.ProjectionStart(today))
 	if err != nil {
 		return report, fmt.Errorf("list mileage points: %w", err)
 	}
@@ -144,10 +144,7 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 	if err != nil {
 		return report, fmt.Errorf("list reminder recipients: %w", err)
 	}
-	recipients := NormalizeRecipients(rawRecipients)
-	if r.allowed != nil {
-		recipients = slices.DeleteFunc(recipients, func(email string) bool { return !r.allowed(email) })
-	}
+	recipients := allowedRecipients(rawRecipients, r.allowed)
 	report.RecipientCount = len(recipients)
 	if len(recipients) == 0 {
 		return report, errors.New("no valid reminder email recipients")
@@ -180,8 +177,14 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 	recordContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), digestRecordTimeout)
 	defer cancel()
 	if err != nil {
-		r.logger.Error("reminder digest failed", "week_start", report.WeekStart.Format(time.DateOnly), "recipient_count", len(recipients), "error", err)
 		err = fmt.Errorf("send reminder digest: %w", err)
+		if mailer.DeliveryUncertain(err) {
+			// The relay may already have accepted DATA. Retain both the week
+			// and the campaign claims, without recording a confirmed send.
+			r.logger.Error("digest delivery uncertain, reservation retained", "digest_id", digest.ID, "message_id", messageID, "error", err)
+			return report, err
+		}
+		r.logger.Error("reminder digest failed", "week_start", report.WeekStart.Format(time.DateOnly), "recipient_count", len(recipients), "error", err)
 		if releaseErr := r.store.ReleaseReminderDigest(recordContext, digest.ID); releaseErr != nil {
 			err = errors.Join(err, fmt.Errorf("release reminder digest: %w", releaseErr))
 		}

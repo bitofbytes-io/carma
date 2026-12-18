@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -192,6 +193,8 @@ func TestUploadRetainedAfterPersistenceError(t *testing.T) {
 func TestInvalidReceiptUploadCleansSavedFilesWithoutWriting(t *testing.T) {
 	f := setup(t)
 	vehicle, fields := recordFields(t, f)
+	m := metrics.New()
+	f.s.EnableMetrics(m)
 	tracker := &trackingAssetStore{Store: f.s.assets}
 	f.s.assets = tracker
 	writeStore := &writeErrorStore{Store: f.store, err: errors.New("must not write")}
@@ -202,4 +205,32 @@ func TestInvalidReceiptUploadCleansSavedFilesWithoutWriting(t *testing.T) {
 		t.Fatalf("status=%d called=%t", response.Code, writeStore.called)
 	}
 	tracker.assertSingleUploadDeleted(t)
+	assertUploadCounts(t, m, "receipt", 0, 0, 2)
+}
+
+type fullDisk struct{ assets.Store }
+
+func (fullDisk) Save(context.Context, io.Reader, int64) (assets.Object, error) {
+	return assets.Object{}, errors.New("write /private/mount/temporary/upload: no space left")
+}
+
+func TestUploadStorageFailureReturnsGenericServerError(t *testing.T) {
+	f := setup(t)
+	record, _ := createAttachment(t, f)
+	fields := map[string]string{"occurred_on": "2026-07-30", "service_type_id": record.ServiceTypeID.String()}
+	f.s.assets = fullDisk{f.s.assets}
+	for _, tc := range []struct {
+		path, field string
+		values      map[string]string
+	}{
+		{"/vehicles/" + record.VehicleID.String() + "/records", "receipts", fields},
+		{"/records/" + record.ID.String() + "/attachments", "receipts", nil},
+		{"/vehicles", "photo", map[string]string{"nickname": "Wagon"}},
+	} {
+		body, contentType := multipartFormBodyFiles(t, tc.values, tc.field, []namedFile{{"new.png", []byte("\x89PNG\r\n\x1a\nnew")}})
+		w := f.do(t, http.MethodPost, tc.path, body, contentType)
+		if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "/private/mount/") {
+			t.Errorf("%s: %d %s", tc.path, w.Code, w.Body.String())
+		}
+	}
 }

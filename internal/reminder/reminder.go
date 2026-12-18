@@ -33,11 +33,12 @@ const (
 )
 
 type Result struct {
-	Reminder   model.Reminder
-	Status     Status
-	Detail     string
-	DueDate    *time.Time
-	DueMileage *int64
+	Reminder             model.Reminder
+	Status               Status
+	Detail               string
+	NeedsStartingMileage bool
+	DueDate              *time.Time
+	DueMileage           *int64
 	// MilesLeft is set while a known mileage interval has not been reached.
 	MilesLeft *int64
 	// ProjectedDueDate estimates when MilesLeft runs out at the vehicle's
@@ -89,6 +90,12 @@ func Evaluate(r model.Reminder, today time.Time) Result {
 		if r.Baseline != nil {
 			baselineOdometer = r.Baseline.OdometerMiles
 		}
+		if r.Baseline == nil && baselineOdometer == nil && !r.StartingOdometerPending {
+			// Older time-only reminders could gain a mileage interval without
+			// ever capturing a baseline. Don't guess when tracking began.
+			res.NeedsStartingMileage = true
+			res.Detail = "No starting mileage. Save this reminder to start tracking from the current mileage."
+		}
 		if baselineOdometer == nil || *baselineOdometer > math.MaxInt64-*r.IntervalMiles {
 			if due {
 				res.Status = Due
@@ -135,6 +142,9 @@ func Evaluate(r model.Reminder, today time.Time) Result {
 	}
 	return res
 }
+
+// ProjectionStart is the inclusive lower bound for mileage estimates.
+func ProjectionStart(today time.Time) time.Time { return today.AddDate(0, -EstimateWindowMonths, 0) }
 
 // ProjectionVehicles returns the vehicles with enabled mileage reminders or
 // mileage snoozes, whose mileage history EvaluateAll uses to project due dates
@@ -190,7 +200,7 @@ func estimateMileage(points []model.MileagePoint, today time.Time) mileageEstima
 	}
 	if last-first < minEstimateSpanDays {
 		// A reading on or after this date spans enough days from the first.
-		from := today.AddDate(0, -EstimateWindowMonths, 0)
+		from := ProjectionStart(today)
 		next := time.Date(from.Year(), from.Month(), from.Day()+int(first)+minEstimateSpanDays, 0, 0, 0, 0, today.Location())
 		if !next.After(today) {
 			return mileageEstimate{hint: "log mileage again to estimate a date"}
@@ -220,7 +230,7 @@ func estimateMileage(points []model.MileagePoint, today time.Time) mileageEstima
 // windowPoints returns the points dated in the EstimateWindowMonths up to
 // today as days into that window and miles, with the first and last day seen.
 func windowPoints(points []model.MileagePoint, today time.Time) (xs, ys []float64, first, last int64) {
-	from, to := dayNumber(today.AddDate(0, -EstimateWindowMonths, 0)), dayNumber(today)
+	from, to := dayNumber(ProjectionStart(today)), dayNumber(today)
 	first, last = to-from, 0
 	for _, point := range points {
 		day := dayNumber(point.On)

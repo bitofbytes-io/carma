@@ -15,8 +15,10 @@ import (
 	"github.com/bitofbytes-io/carma/internal/repository"
 )
 
-func TestInvalidNewVehicleCleansUploadWithoutWriting(t *testing.T) {
+func TestInvalidNewVehicleSkipsUploadAndDatabaseWrite(t *testing.T) {
 	f := setup(t)
+	m := metrics.New()
+	f.s.EnableMetrics(m)
 	tracker := &trackingAssetStore{Store: f.s.assets}
 	f.s.assets = tracker
 	writeStore := &writeErrorStore{Store: f.store, err: errors.New("must not write")}
@@ -26,7 +28,8 @@ func TestInvalidNewVehicleCleansUploadWithoutWriting(t *testing.T) {
 	if response.Code != http.StatusBadRequest || writeStore.called {
 		t.Fatalf("status=%d called=%t", response.Code, writeStore.called)
 	}
-	tracker.assertSingleUploadDeleted(t)
+	tracker.assertNoUpload(t)
+	assertUploadCounts(t, m, "vehicle_photo", 0, 0, 1)
 }
 
 func TestUnreadableVehiclePhotoIsReportedNotSkipped(t *testing.T) {
@@ -44,10 +47,10 @@ func TestUnreadableVehiclePhotoIsReportedNotSkipped(t *testing.T) {
 	// The otherwise valid submission's photo can no longer be opened.
 	request.MultipartForm.File["photo"][0] = &multipart.FileHeader{Filename: "car.png", Size: 1}
 	response := f.serve(request)
-	if response.Code != http.StatusBadRequest || writeStore.called {
+	if response.Code != http.StatusInternalServerError || writeStore.called {
 		t.Fatalf("status=%d called=%t body=%s", response.Code, writeStore.called, response.Body.String())
 	}
-	if !strings.Contains(response.Body.String(), "Photo could not be read") {
+	if !strings.Contains(response.Body.String(), "Something went wrong") {
 		t.Fatalf("missing photo error: %s", response.Body.String())
 	}
 	assertUploadCounts(t, m, "vehicle_photo", 0, 1, 0)

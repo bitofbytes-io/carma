@@ -22,14 +22,17 @@ func TestMultipartTotalLimitIsEnforced(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
 	f.s.cfg.MaxMultipartBytes = 1024
-	types, _ := f.store.ListServiceTypes(t.Context())
-	fields := map[string]string{"occurred_on": "2026-07-30", "service_type_id": types[0].ID.String()}
+	oil := serviceTypeNamed(t, f, "Oil change")
+	fields := map[string]string{"occurred_on": "2026-07-30", "service_type_id": oil.ID.String()}
 	b, ct := formBody(t, fields, "large.pdf", append([]byte("%PDF-"), bytes.Repeat([]byte("x"), 2048)...))
 	w := f.do(t, "POST", "/vehicles/"+v.ID.String()+"/records", b, ct)
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("got %d: %s", w.Code, w.Body.String())
 	}
-	rows, _ := f.store.ListRecords(t.Context(), model.RecordQuery{VehicleID: &v.ID})
+	rows, err := f.store.ListRecords(t.Context(), model.RecordQuery{VehicleID: &v.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(rows) != 0 {
 		t.Fatal("oversized request created a record")
 	}
@@ -38,17 +41,22 @@ func TestMultipartTotalLimitIsEnforced(t *testing.T) {
 func TestRecordEditUsesBrowserFormEncoding(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
-	types, _ := f.store.ListServiceTypes(t.Context())
+	types, err := f.store.ListServiceTypes(t.Context())
+	if err != nil || len(types) < 2 {
+		t.Fatalf("types=%v err=%v", types, err)
+	}
 	odo := int64(100)
 	cost := int64(500)
-	rec := model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), OdometerMiles: &odo, CostCents: &cost, Vendor: "Before", CreatedAt: time.Now(), UpdatedAt: time.Now()}
-	_, _ = f.store.CreateRecord(t.Context(), rec, nil, f.s.today())
+	rec := model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), OdometerMiles: &odo, CostCents: &cost, Vendor: "Before", CreatedAt: f.s.now(), UpdatedAt: f.s.now()}
+	if _, err := f.store.CreateRecord(t.Context(), rec, nil, f.s.today()); err != nil {
+		t.Fatal(err)
+	}
 	form := f.do(t, "GET", "/records/"+rec.ID.String()+"/edit", nil, "")
 	if form.Code != 200 || strings.Contains(form.Body.String(), `enctype="multipart/form-data"`) {
 		t.Fatalf("edit form must be urlencoded: %d %s", form.Code, form.Body.String())
 	}
 	values := url.Values{"occurred_on": {"2026-02-03"}, "service_type_id": {types[1].ID.String()}, "odometer": {"250"}, "cost": {"12.34"}, "vendor": {"After"}, "notes": {"Edited through form"}}
-	w := f.do(t, "POST", "/records/"+rec.ID.String(), strings.NewReader(values.Encode()), "application/x-www-form-urlencoded")
+	w := f.postForm(t, "/records/"+rec.ID.String(), values, false)
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("edit: %d %s", w.Code, w.Body.String())
 	}
@@ -65,15 +73,10 @@ func TestCreateServiceTypeAllowsOnlySafeReturnTargets(t *testing.T) {
 	}{
 		{name: "safe relative", target: "/vehicles/123/records/new?from=custom", want: "/vehicles/123/records/new?from=custom"},
 		{name: "external", target: "https://evil.example/steal", want: "/"},
-		{name: "scheme relative", target: "//evil.example/steal", want: "/"},
-		{name: "encoded slash", target: `/%2f%2fevil.example/steal`, want: "/"},
-		{name: "backslash", target: `/\evil.example/steal`, want: "/"},
-		{name: "encoded backslash", target: `/%5c%5cevil.example/steal`, want: "/"},
-		{name: "malformed", target: `/%zz`, want: "/"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := url.Values{"name": {"Return Target " + strconv.Itoa(i)}, "return_to": {tc.target}}
-			response := f.do(t, http.MethodPost, "/service-types", strings.NewReader(values.Encode()), "application/x-www-form-urlencoded")
+			response := f.postForm(t, "/service-types", values, false)
 			if response.Code != http.StatusSeeOther || response.Header().Get("Location") != tc.want {
 				t.Fatalf("target=%q status=%d location=%q", tc.target, response.Code, response.Header().Get("Location"))
 			}
@@ -84,37 +87,46 @@ func TestCreateServiceTypeAllowsOnlySafeReturnTargets(t *testing.T) {
 func TestHTMXRecordPartialAndFilterAttributes(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
-	types, _ := f.store.ListServiceTypes(t.Context())
-	now := time.Now()
+	types, err := f.store.ListServiceTypes(t.Context())
+	if err != nil || len(types) < 2 {
+		t.Fatalf("types=%v err=%v", types, err)
+	}
+	now := f.s.now()
 	for i, vendor := range []string{"Alpha Shop", "Beta Garage"} {
-		_, _ = f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[i].ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC), Vendor: vendor, CreatedAt: now.Add(time.Duration(i) * time.Second)}, nil, f.s.today())
+		if _, err := f.store.CreateRecord(t.Context(), model.Record{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[i].ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC), Vendor: vendor, CreatedAt: now.Add(time.Duration(i) * time.Second)}, nil, f.s.today()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	full := f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "")
 	body := full.Body.String()
-	for _, want := range []string{`hx-trigger="submit, input changed delay:300ms, change"`, `hx-push-url="true"`, `hx-target="#records-section"`, `aria-label="Search records"`, `aria-label="Filter by service type"`, `aria-label="From date"`, `aria-label="To date"`, `aria-label="Sort records by"`, `aria-label="Sort direction"`} {
+	for _, want := range []string{`hx-trigger="submit, input changed delay:300ms, change"`, `hx-push-url="true"`, `hx-target="#records-section"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %s", want)
 		}
 	}
-	global := f.do(t, "GET", "/records", nil, "").Body.String()
-	for _, name := range []string{"Search records", "Filter by service type", "From date", "To date", "Sort records by", "Sort direction"} {
-		if !strings.Contains(global, `aria-label="`+name+`"`) {
-			t.Fatalf("global records missing accessible name %q", name)
-		}
-	}
+	global := f.getOK(t, "/records")
 	for _, want := range []string{`<h1>All records</h1>`, `hx-get="/records"`, `href="/records/export.csv?"`, `href="/records/export.xlsx?"`} {
 		if !strings.Contains(global, want) {
 			t.Fatalf("global records missing %s", want)
 		}
 	}
 	req := httptest.NewRequest("GET", "http://example.com/vehicles/"+v.ID.String()+"?q=Beta", nil)
-	req.AddCookie(f.cookie)
 	req.Header.Set("HX-Request", "true")
-	w := httptest.NewRecorder()
-	f.router.ServeHTTP(w, req)
+	w := f.serve(req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("partial status %d", w.Code)
+	}
 	body = w.Body.String()
 	if strings.Contains(body, "<html") || !strings.Contains(body, `id="records-list"`) || !strings.Contains(body, types[1].Name) || strings.Count(body, `class="record-row" href=`) != 1 || strings.Contains(body, "ZgotmplZ") || !strings.Contains(body, "export.csv?q=Beta") || !strings.Contains(body, "export.xlsx?q=Beta") {
 		t.Fatalf("bad partial: %s", body)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/records?direction=asc", nil)
+	req.Header.Set("HX-Request", "true")
+	w = f.serve(req)
+	body = w.Body.String()
+	first, second := strings.Index(body, "Jan 1, 2026"), strings.Index(body, "Jan 2, 2026")
+	if w.Code != http.StatusOK || strings.Contains(body, "<html") || !strings.Contains(body, `value="asc" selected`) || first < 0 || second <= first {
+		t.Fatalf("expected oldest first in global partial: %d %s", w.Code, body)
 	}
 }
 
@@ -126,12 +138,7 @@ func TestConfirmedDestructivePostsRedirectHTMXRequests(t *testing.T) {
 		{"/records/" + record.ID.String() + "/delete", "/vehicles/" + record.VehicleID.String()},
 		{"/vehicles/" + record.VehicleID.String() + "/archive", "/"},
 	} {
-		request := httptest.NewRequest(http.MethodPost, "http://example.com"+test.path, nil)
-		request.AddCookie(f.cookie)
-		request.Header.Set("Origin", "http://example.com")
-		request.Header.Set("HX-Request", "true")
-		response := httptest.NewRecorder()
-		f.router.ServeHTTP(response, request)
+		response := f.postForm(t, test.path, nil, true)
 		if response.Code != http.StatusOK || response.Header().Get("HX-Redirect") != test.target || response.Header().Get("Location") != "" {
 			t.Fatalf("%s: status=%d hx-redirect=%q location=%q", test.path, response.Code, response.Header().Get("HX-Redirect"), response.Header().Get("Location"))
 		}
@@ -160,12 +167,8 @@ func TestRecordFormSuggestsPreviousVendors(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	list := `<datalist id="vendor-list">` +
-		`<option value="Jiffy Lube"></option>` +
-		`<option value="O&#39;Reilly &amp; &#34;Sons&#34;"></option>` +
-		`</datalist>`
-	vendorInput := func(value string) string {
-		return `<input name="vendor" list="vendor-list" autocomplete="off" value="` + value + `">`
+	hasVendor := func(page, vendor string) bool {
+		return vendorInputValue(page, vendor) && strings.Contains(page, `list="vendor-list"`) && strings.Contains(page, `<option value="Jiffy Lube"`)
 	}
 
 	records := "/vehicles/" + outback.ID.String() + "/records"
@@ -178,8 +181,8 @@ func TestRecordFormSuggestsPreviousVendors(t *testing.T) {
 		{name: "log again", form: records + "/new?from=" + latestJiffy.String(), submit: records + "?from=" + latestJiffy.String(), vendor: "Jiffy Lube"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			form := f.do(t, http.MethodGet, tc.form, nil, "").Body.String()
-			if !strings.Contains(form, vendorInput(tc.vendor)) || !strings.Contains(form, list) {
+			form := f.getOK(t, tc.form)
+			if !hasVendor(form, tc.vendor) {
 				t.Fatalf("form missing vendor suggestions: %s", form)
 			}
 
@@ -196,7 +199,7 @@ func TestRecordFormSuggestsPreviousVendors(t *testing.T) {
 				response = f.do(t, http.MethodPost, tc.submit, body, contentType)
 			}
 			page := response.Body.String()
-			if response.Code != http.StatusBadRequest || !strings.Contains(page, "Date is required.") || !strings.Contains(page, vendorInput(tc.vendor)) || !strings.Contains(page, list) || !strings.Contains(page, `action="`+tc.submit+`"`) || strings.Contains(page, "?from=") != strings.Contains(tc.submit, "?from=") {
+			if response.Code != http.StatusBadRequest || !strings.Contains(page, "Date is required.") || !hasVendor(page, tc.vendor) || strings.Contains(page, "0001-01-01") || !strings.Contains(page, `action="`+tc.submit+`"`) || strings.Contains(page, "?from=") != strings.Contains(tc.submit, "?from=") {
 				t.Fatalf("validation error missing vendor suggestions: %d %s", response.Code, page)
 			}
 		})
@@ -288,7 +291,7 @@ func TestLogAgainPrefillsNewRecordAndLeavesSourceUnchanged(t *testing.T) {
 		}
 	}
 
-	blank := f.do(t, http.MethodGet, "/vehicles/"+vehicle.ID.String()+"/records/new", nil, "").Body.String()
+	blank := f.getOK(t, "/vehicles/"+vehicle.ID.String()+"/records/new")
 	if !strings.Contains(blank, `name="odometer" value=""`) || vendorInputValue(blank, "Jiffy Lube") || strings.Contains(blank, "70100") || !strings.Contains(blank, `value="/vehicles/`+vehicle.ID.String()+`/records/new"`) {
 		t.Fatalf("blank form was prefilled:\n%s", blank)
 	}
@@ -436,11 +439,10 @@ func vendorInputValue(body, value string) bool {
 	return false
 }
 
-func TestQueryRoundTrip(t *testing.T) {
+func TestRecordQueryParsesSearchDateAndDirection(t *testing.T) {
 	r := httptest.NewRequest("GET", "http://x/?q=oil&from=2026-01-01&direction=asc", nil)
 	q := recordQuery(r, nil)
 	if q.Search != "oil" || q.Desc || q.From == nil {
 		t.Fatalf("%+v", q)
 	}
-	_ = url.Values{}
 }

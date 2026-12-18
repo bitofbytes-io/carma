@@ -86,12 +86,13 @@ func (p *Postgres) SaveRecallCheck(ctx context.Context, vehicle model.Vehicle, r
 	if err != nil {
 		return 0, err
 	}
-	if current.Year == nil || *current.Year != *vehicle.Year || current.Make != vehicle.Make || current.Model != vehicle.Model ||
-		current.Trim != vehicle.Trim || current.VIN != vehicle.VIN {
+	if !current.SameRecallIdentity(vehicle) {
 		return 0, ErrStaleVehicle
 	}
 	var lastCheckedAt time.Time
-	err = tx.QueryRow(ctx, `SELECT checked_at FROM vehicle_recall_checks WHERE vehicle_id=$1`, vehicle.ID).Scan(&lastCheckedAt)
+	var covered bool
+	err = tx.QueryRow(ctx, `SELECT checked_at,model_year=$2 AND make=$3 AND model=$4
+		FROM vehicle_recall_checks WHERE vehicle_id=$1`, vehicle.ID, *vehicle.Year, vehicle.Make, vehicle.Model).Scan(&lastCheckedAt, &covered)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return 0, err
 	}
@@ -99,12 +100,6 @@ func (p *Postgres) SaveRecallCheck(ctx context.Context, vehicle model.Vehicle, r
 		return 0, ErrStaleCheck
 	}
 	checkedAt := now()
-	var covered bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM vehicle_recall_checks
-		WHERE vehicle_id=$1 AND model_year=$2 AND make=$3 AND model=$4)`,
-		vehicle.ID, *vehicle.Year, vehicle.Make, vehicle.Model).Scan(&covered); err != nil {
-		return 0, err
-	}
 	campaigns := make([]string, 0, len(recalls))
 	for _, recall := range recalls {
 		campaigns = append(campaigns, recall.CampaignNumber)

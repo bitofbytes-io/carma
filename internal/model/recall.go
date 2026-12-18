@@ -30,3 +30,9 @@ type RecallKey struct {
 	VehicleID      uuid.UUID
 	CampaignNumber string
 }
+
+// SameRecallIdentity compares all inputs to a vehicle's recall check.
+func (v Vehicle) SameRecallIdentity(other Vehicle) bool {
+	return v.Year != nil && other.Year != nil && *v.Year == *other.Year &&
+		v.Make == other.Make && v.Model == other.Model && v.Trim == other.Trim && v.VIN == other.VIN
+}

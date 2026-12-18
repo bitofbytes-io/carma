@@ -61,20 +61,24 @@ for the vehicle's VIN (when the VIN is valid) and to the vehicle page, where it 
 be dismissed. Weeks with nothing to report send nothing. Preview it without
 sending using `/app/carma-reminders --digest --dry-run`; `--digest` alone sends this
 week's digest now unless it has already gone out, nothing is due, or it is still
-before Monday 08:00 household time (each of these is a no-op, not a failure).
+before Monday 08:00 household time. A definite failure before acceptance releases
+the week and recall reservations for retry. If the final SMTP reply is lost, check
+the relay logs using the logged message ID. Carma keeps the reservations to avoid
+a duplicate, so an unaccepted digest can be missed.
 `/app/carma-reminders --check-recalls` runs the recall check once for every vehicle
 due one, without sending email.
 
 NHTSA lookups are always on. The vehicle form has a "Decode VIN" button that fills
 in year, make, model, and trim from NHTSA's free vPIC API, and a recall check, under
 its own advisory lock, fetches NHTSA safety recalls for each active vehicle's year,
-make, and model about once a week. A vehicle is also checked in the background as soon
-as it is added or edited. NHTSA files some recalls under trim names (such as
+make, and model about once a week. Adding a vehicle or changing its lookup fields
+also triggers a background check. Other edits skip the lookup if the last check
+is still fresh. NHTSA files some recalls under trim names (such as
 "E 450 4MATIC") rather than the model family a VIN decodes to (such as "E-Class"), so
 the check looks up the model, the trim, their spacing variants, and NHTSA's own model
 names for that make and year in the same family, and merges the campaigns by number.
-The vehicle page always shows a "Safety recalls" section: the open recalls, "No open
-recalls" with when it was last checked, or "Not checked yet". Open recalls also appear
+The vehicle page shows open recalls and the freshness of the last check. Only a
+current check can confirm "No open recalls". Open recalls also appear
 in "Needs attention", and can be dismissed once fixed or not applicable. A vehicle's
 first check (and the first after its year, make, or model changes) only sets a
 baseline; campaigns NHTSA adds after that are emailed in the weekly digest when
@@ -85,7 +89,7 @@ Validation commands are `make test`, `make lint`, `make build`, and `make vuln`.
 Both `make test` (also used in CI) and `make test-integration` run the Go race
 detector; a detected race fails the test run.
 The lint target runs `golangci-lint` (errcheck, staticcheck, govet, ineffassign,
-gosec, bodyclose, and the gofmt formatter, configured in `.golangci.yml`) using
+gosec, bodyclose, unused, errorlint, depguard, and the gofmt formatter, configured in `.golangci.yml`) using
 the project's Go toolchain. The version is pinned by `GOLANGCI_LINT_VERSION` in
 the Makefile, which Renovate tracks; the first run may download the pinned tool
 and its dependencies. Run `gofmt -w` on any files it reports as unformatted.
@@ -97,6 +101,11 @@ declared by this project. The HTTP handler and repository tests need PostgreSQL:
 `make test-integration` to start the local Compose Postgres and run the whole suite
 against it, each test in its own migrated schema. CI sets the variable, and those
 tests fail there if it is missing.
+
+Local Compose mounts the PostgreSQL 19 volume at `/var/lib/postgresql`. If a
+previous local database contains data you need, back it up before switching
+mount layouts. Migrate or restore it into a fresh volume and keep the original
+until you verify the data.
 
 On pull requests, CI also builds the image, checks its contents, and smoke-tests it
 with `scripts/smoke-image.sh IMAGE`. The script starts the container on the host
@@ -191,11 +200,13 @@ Prometheus scrapes it over the private overlay network. The listener exports:
   `asset_cleanup`, `reminder_email`, `reminder_digest`, and `recall_check`.
 - The Go runtime (`go_*`) and process (`process_*`) collectors.
 
-## What it will do
+## Features
 
 - **Vehicles** - manage the whole household garage; every allowlisted user sees
   and edits the same vehicles. A one-field mileage update on each dashboard card
   and vehicle page keeps mileage reminders current and records every reading.
+  Editing other fields preserves newer check-ins. If someone changes the mileage
+  before you save a correction, reload the vehicle and review the new reading.
 - **Records** - log service/repairs with date, type, odometer, cost, vendor,
   notes, and an optional warranty end date and/or mileage; an "Under warranty
   until" badge shows while the warranty is active. Search, sort, and filter the

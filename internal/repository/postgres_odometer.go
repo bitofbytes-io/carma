@@ -94,10 +94,6 @@ func (p *Postgres) ListMileagePoints(ctx context.Context, vehicleIDs []uuid.UUID
 	if len(vehicleIDs) == 0 {
 		return nil, nil
 	}
-	ids := make([]string, len(vehicleIDs))
-	for i, id := range vehicleIDs {
-		ids[i] = id.String()
-	}
 	rows, err := p.pool.Query(ctx, `SELECT vehicle_id,read_on,odometer_miles FROM odometer_readings
 		WHERE vehicle_id=ANY($1::uuid[]) AND read_on>=$2::date
 		UNION ALL
@@ -110,7 +106,7 @@ func (p *Postgres) ListMileagePoints(ctx context.Context, vehicleIDs []uuid.UUID
 				WHERE o.vehicle_id=v.id AND o.read_on=v.current_odometer_on AND o.odometer_miles=v.current_odometer_miles)
 			AND NOT EXISTS (SELECT 1 FROM records r
 				WHERE r.vehicle_id=v.id AND r.occurred_on=v.current_odometer_on AND r.odometer_miles=v.current_odometer_miles)
-		ORDER BY 1,2`, ids, since)
+		ORDER BY 1,2`, vehicleIDs, since)
 	if err != nil {
 		return nil, err
 	}

@@ -24,6 +24,7 @@ type Renderer struct{ pages map[string]*template.Template }
 // PageData supplies the base layout and the fields used by each page.
 type PageData struct {
 	Title, Error, Redirect, RecordsURL  string
+	MaxUploadBytes                      int64
 	Authenticated, Development, Editing bool
 	User                                *model.User
 	NavVehicles, Vehicles               []model.Vehicle
@@ -39,6 +40,7 @@ type PageData struct {
 	// SnoozeReminderID is the reminder whose snooze form failed, so that panel
 	// stays open beside Error.
 	SnoozeReminderID uuid.UUID
+	ReminderInput    url.Values
 	Params           url.Values
 	OdometerForm     OdometerForm
 	ReminderPresets  []ReminderPreset
@@ -107,13 +109,7 @@ func ReminderPresets(selected []string) []ReminderPreset {
 
 // Dollars formats cents exactly as dollars, such as "$1234.50" or "-$0.05".
 func Dollars(cents int64) string {
-	sign := ""
-	magnitude := uint64(cents) //nolint:gosec // G115: two's-complement reinterpretation so math.MinInt64 formats correctly
-	if cents < 0 {
-		sign = "-"
-		magnitude = -magnitude
-	}
-	return fmt.Sprintf("%s$%d.%02d", sign, magnitude/100, magnitude%100)
+	return model.FormatCents(cents, "$")
 }
 
 // PerMile formats a cost per mile as dollars to the cent, such as "$0.42".
@@ -126,11 +122,16 @@ func PerMile(c *model.CostPerMile) string {
 func NewWithAssets(assetURL func(name string) string) (*Renderer, error) {
 	r := &Renderer{pages: map[string]*template.Template{}}
 	names := []string{"login", "dashboard", "vehicle-form", "vehicle", "record-form", "record", "reminders", "records", "archived", "odometer", "history", "history-print"}
-	funcMap := funcs(assetURL)
+	common, err := template.New("base.html").Funcs(funcs(assetURL)).ParseFS(files, "templates/base.html", "templates/partials.html")
+	if err != nil {
+		return nil, err
+	}
 	for _, name := range names {
-		t, err := template.New("base.html").Funcs(funcMap).
-			ParseFS(files, "templates/base.html", "templates/partials.html", "templates/"+name+".html")
+		t, err := common.Clone()
 		if err != nil {
+			return nil, err
+		}
+		if _, err = t.ParseFS(files, "templates/"+name+".html"); err != nil {
 			return nil, err
 		}
 		r.pages[name] = t
@@ -170,6 +171,12 @@ func funcs(assetURL func(name string) string) template.FuncMap {
 		},
 		"query": func(v url.Values) template.URL {
 			return template.URL(v.Encode()) //nolint:gosec // G203: url.Values.Encode already escapes the query.
+		},
+		"uploadLimit": func(n int64) string {
+			if n%(1<<20) == 0 {
+				return fmt.Sprintf("%d MiB", n>>20)
+			}
+			return model.GroupDigits(n) + " bytes"
 		},
 		"asset":     assetURL,
 		"lower":     strings.ToLower,

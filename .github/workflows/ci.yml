@@ -39,6 +39,13 @@ jobs:
         run: make test lint build
       - name: Scan Go vulnerabilities
         run: make vuln
+      - name: Check local PostgreSQL startup on an empty volume
+        if: github.event_name == 'pull_request'
+        run: |
+          export COMPOSE_PROJECT_NAME="carma-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          export COMPOSE_FILE=compose.local.yml
+          trap 'docker compose down --volumes' EXIT
+          docker compose up -d --wait --wait-timeout 60 postgres
       - name: Build and inspect PR image
         if: github.event_name == 'pull_request'
         run: |

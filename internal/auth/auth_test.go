@@ -127,6 +127,10 @@ func TestSessionsAreOpaqueAndStoredHashed(t *testing.T) {
 	if found, e := s.Validate(t.Context(), token); e != nil || found == nil || found.ID != u.ID {
 		t.Fatalf("found=%v err=%v", found, e)
 	}
+	again, nextToken, err := s.DevLogin(t.Context())
+	if err != nil || again.ID != u.ID || !again.CreatedAt.Equal(u.CreatedAt) || nextToken == token {
+		t.Fatalf("returning login should keep the user and issue a new token: %v", err)
+	}
 	if sess, _, _ := m.FindSession(t.Context(), token); sess != nil {
 		t.Fatal("raw token was stored")
 	}

@@ -77,3 +77,11 @@ func TestVehicleTemplateRendersReminderIntervals(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordFormEscapesVendorsAndUsesConfiguredLimit(t *testing.T) {
+	r := newTestRenderer(t)
+	data := PageData{Vendors: []string{`O'Reilly & "Sons"`}, MaxUploadBytes: 3 << 20}
+	if form := r.renderPage(t, "record-form", data); !strings.Contains(form, `<option value="O&#39;Reilly &amp; &#34;Sons&#34;">`) || !strings.Contains(form, "3 MiB each") {
+		t.Fatal("missing escaped vendor or configured upload limit")
+	}
+}

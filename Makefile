@@ -39,7 +39,7 @@ migrate:
 	APP_ENV=development AUTH_MODE=development DATABASE_URL='$(DATABASE_URL)' $(GO) run ./cmd/carma-migrate
 
 db-up:
-	docker compose -f compose.local.yml up -d postgres
+	docker compose -f compose.local.yml up -d --wait postgres
 
 db-down:
 	docker compose -f compose.local.yml down

@@ -34,15 +34,6 @@ func (panicSessionStore) DeleteSession(context.Context, uuid.UUID) error {
 	panic("test recovered response")
 }
 
-func TestHealthIsPublic(t *testing.T) {
-	f := setup(t)
-	w := httptest.NewRecorder()
-	f.router.ServeHTTP(w, httptest.NewRequest("GET", "http://example.com/health", nil))
-	if w.Code != 200 || w.Body.String() != "ok" {
-		t.Fatalf("%d %q", w.Code, w.Body.String())
-	}
-}
-
 func TestSecurityHeadersOnPublicResponses(t *testing.T) {
 	t.Chdir("../..")
 	srv, err := New(&config.Config{}, nil, nil, nil, nil)
@@ -73,6 +64,9 @@ func TestSecurityHeadersOnPublicResponses(t *testing.T) {
 			router.ServeHTTP(response, request)
 			if response.Code != tc.status {
 				t.Fatalf("status=%d, want %d", response.Code, tc.status)
+			}
+			if tc.method == http.MethodGet && tc.path == "/health" && response.Body.String() != "ok" {
+				t.Fatalf("health body=%q", response.Body.String())
 			}
 			assertSecurityHeaders(t, response)
 		})

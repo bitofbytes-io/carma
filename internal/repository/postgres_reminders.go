@@ -2,30 +2,11 @@ package repository
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/google/uuid"
 )
-
-// mileageAsOfExpr is a vehicle's effective mileage through the household date
-// @asof. Readings and records dated after @asof are ignored, and so is a
-// vehicle mileage dated after it. It reads the vehicles row aliased v. Every
-// query that needs a vehicle's current mileage uses it, so a record dated
-// after today never counts as mileage already driven.
-const mileageAsOfExpr = `GREATEST(
-				CASE WHEN v.current_odometer_on > @asof::date THEN
-					(SELECT max(o.odometer_miles) FROM odometer_readings o WHERE o.vehicle_id=v.id AND o.read_on <= @asof::date)
-				ELSE v.current_odometer_miles END,
-				(SELECT max(x.odometer_miles) FROM records x WHERE x.vehicle_id=v.id AND x.occurred_on <= @asof::date)
-			)`
-
-// mileageAsOfSQL fills the date placeholder of mileageAsOfExpr with a query
-// parameter such as "$3".
-func mileageAsOfSQL(param string) string {
-	return strings.ReplaceAll(mileageAsOfExpr, "@asof", param)
-}
 
 // initializeReminderOdometerSQL sets the baseline of vehicle $1's pending
 // mileage reminders to its mileage through the household date $2. Records
@@ -44,6 +25,13 @@ const upsertReminderSQL = `INSERT INTO reminders(id,vehicle_id,service_type_id,i
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 		ON CONFLICT(vehicle_id,service_type_id)
 		DO UPDATE SET interval_months=excluded.interval_months,interval_miles=excluded.interval_miles,enabled=excluded.enabled,
+			-- Start mileage tracking when first enabled, including edits of older
+			-- rows without a baseline. Never reset a known starting point.
+			starting_odometer_miles=CASE WHEN excluded.interval_miles IS NOT NULL
+				THEN COALESCE(reminders.starting_odometer_miles,excluded.starting_odometer_miles)
+				ELSE reminders.starting_odometer_miles END,
+			starting_odometer_pending=excluded.interval_miles IS NOT NULL
+				AND reminders.starting_odometer_miles IS NULL AND excluded.starting_odometer_miles IS NULL,
 			updated_at=excluded.updated_at
 		RETURNING id,created_at,starting_odometer_miles,starting_odometer_pending`
 
@@ -170,6 +158,15 @@ func (p *Postgres) UpsertReminder(ctx context.Context, reminder model.Reminder) 
 		reminder.Enabled, reminder.CreatedAt, reminder.UpdatedAt,
 	).Scan(&reminder.ID, &reminder.CreatedAt, &reminder.StartingOdometer, &reminder.StartingOdometerPending)
 	return reminder, err
+}
+
+func (p *Postgres) CheckReminder(ctx context.Context, vehicleID, id uuid.UUID) error {
+	var exists bool
+	err := p.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM reminders WHERE id=$1 AND vehicle_id=$2)`, id, vehicleID).Scan(&exists)
+	if err == nil && !exists {
+		return ErrNotFound
+	}
+	return err
 }
 
 func (p *Postgres) SetReminderSnooze(ctx context.Context, vehicleID, id uuid.UUID, untilOn *time.Time, untilMiles *int64, updatedAt, today time.Time) error {

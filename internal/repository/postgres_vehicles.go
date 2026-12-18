@@ -3,12 +3,31 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
+
+// mileageAsOfExpr is a vehicle's effective mileage through the household date
+// @asof. Readings and records dated after @asof are ignored, and so is a
+// vehicle mileage dated after it. It reads the vehicles row aliased v. Every
+// query that needs a vehicle's current mileage uses it, so a record dated
+// after today never counts as mileage already driven.
+const mileageAsOfExpr = `GREATEST(
+				CASE WHEN v.current_odometer_on > @asof::date THEN
+					(SELECT max(o.odometer_miles) FROM odometer_readings o WHERE o.vehicle_id=v.id AND o.read_on <= @asof::date)
+				ELSE v.current_odometer_miles END,
+				(SELECT max(x.odometer_miles) FROM records x WHERE x.vehicle_id=v.id AND x.occurred_on <= @asof::date)
+			)`
+
+// mileageAsOfSQL fills the date placeholder of mileageAsOfExpr with a query
+// parameter such as "$3".
+func mileageAsOfSQL(param string) string {
+	return strings.ReplaceAll(mileageAsOfExpr, "@asof", param)
+}
 
 const vehicleCols = `v.id,v.nickname,v.year,v.make,v.model,v.trim,v.vin,v.license_plate,v.photo_key,v.notes,v.archived_at,v.created_at,v.updated_at,v.current_odometer_miles`
 
@@ -33,9 +52,38 @@ func scanVehicle(row pgx.Row) (model.Vehicle, error) {
 	return vehicle, err
 }
 
+// ListVehicleNames supplies the navigation, without service and mileage lookups.
+func (p *Postgres) ListVehicleNames(ctx context.Context) ([]model.Vehicle, error) {
+	rows, err := p.pool.Query(ctx, `SELECT id,nickname FROM vehicles WHERE archived_at IS NULL ORDER BY lower(nickname)`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.Vehicle, error) {
+		var v model.Vehicle
+		err := row.Scan(&v.ID, &v.Nickname)
+		return v, err
+	})
+}
+
+// DashboardVehicle loads just the card being refreshed.
+func (p *Postgres) DashboardVehicle(ctx context.Context, id uuid.UUID, asOf time.Time) (model.Vehicle, error) {
+	cards, err := p.vehicleCards(ctx, false, asOf, &id)
+	if err != nil {
+		return model.Vehicle{}, err
+	}
+	if len(cards) == 0 {
+		return model.Vehicle{}, ErrNotFound
+	}
+	return cards[0], nil
+}
+
 // ListVehicles loads the vehicles with their mileage through the household
 // date asOf, and the service type name and date of their last record by then.
 func (p *Postgres) ListVehicles(ctx context.Context, archived bool, asOf time.Time) ([]model.Vehicle, error) {
+	return p.vehicleCards(ctx, archived, asOf, nil)
+}
+
+func (p *Postgres) vehicleCards(ctx context.Context, archived bool, asOf time.Time, id *uuid.UUID) ([]model.Vehicle, error) {
 	rows, err := p.pool.Query(ctx, `SELECT `+vehicleCols+`,
 		`+mileageAsOfSQL("$2")+`,
 		lr.occurred_on,lr.service_type_name
@@ -48,8 +96,8 @@ func (p *Postgres) ListVehicles(ctx context.Context, archived bool, asOf time.Ti
 			ORDER BY r.occurred_on DESC,r.created_at DESC,r.id DESC
 			LIMIT 1
 		) lr ON true
-		WHERE (v.archived_at IS NOT NULL)=$1
-		ORDER BY lower(v.nickname)`, archived, dateOnly(asOf))
+		WHERE (v.archived_at IS NOT NULL)=$1 AND ($3::uuid IS NULL OR v.id=$3)
+		ORDER BY lower(v.nickname)`, archived, dateOnly(asOf), id)
 	if err != nil {
 		return nil, err
 	}
@@ -135,11 +183,16 @@ func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, tod
 	// Matching the stored mileage keeps its date if the point is eligible
 	// through today ($14). Otherwise, matching the highest eligible service
 	// mileage takes the latest date for that mileage. A new point uses $12.
+	// LatestOdometer is the value the editor originally saw. A metadata-only
+	// save leaves the locked row's mileage and date alone, even after a check-in.
+	changeMileage := !sameMileage(vehicle.CurrentOdometer, vehicle.LatestOdometer)
 	var previousPhotoKey string
 	err = tx.QueryRow(
 		ctx, `UPDATE vehicles v SET nickname=$2,year=$3,make=$4,model=$5,trim=$13,vin=$6,license_plate=$7,
-			photo_key=COALESCE(NULLIF($8,''),v.photo_key),notes=$9,current_odometer_miles=$10,updated_at=$11,
+			photo_key=COALESCE(NULLIF($8,''),v.photo_key),notes=$9,updated_at=$11,
+			current_odometer_miles=CASE WHEN $15 THEN $10 ELSE previous.current_odometer_miles END,
 			current_odometer_on=CASE
+				WHEN NOT $15 THEN previous.current_odometer_on
 				WHEN $10::bigint IS NULL THEN NULL
 				WHEN $10::bigint IS NOT DISTINCT FROM previous.current_odometer_miles
 					AND (v.current_odometer_on IS NULL OR v.current_odometer_on <= $14::date) THEN v.current_odometer_on
@@ -147,24 +200,34 @@ func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, tod
 					(SELECT max(occurred_on) FROM records WHERE vehicle_id=$1 AND odometer_miles=$10::bigint AND occurred_on <= $14::date)
 				ELSE $12::date
 			END
-		FROM (SELECT id,photo_key,current_odometer_miles,
-				(SELECT max(odometer_miles) FROM records WHERE vehicle_id=$1 AND occurred_on <= $14::date) AS record_odometer_miles
-			FROM vehicles WHERE id=$1 FOR UPDATE) previous
-		WHERE v.id=previous.id
+		FROM (SELECT v.id,v.photo_key,v.current_odometer_miles,v.current_odometer_on,
+				CASE WHEN $15 THEN `+mileageAsOfSQL("$14")+` END AS latest,
+				CASE WHEN $15 AND $10::bigint < v.current_odometer_miles THEN
+					(SELECT max(odometer_miles) FROM records WHERE vehicle_id=$1 AND occurred_on <= $14::date)
+				END AS record_odometer_miles
+			FROM vehicles v WHERE v.id=$1 FOR UPDATE) previous
+		WHERE v.id=previous.id AND (NOT $15 OR previous.latest IS NOT DISTINCT FROM $16::bigint)
 		RETURNING previous.photo_key`, vehicle.ID,
 		vehicle.Nickname, vehicle.Year, vehicle.Make,
 		vehicle.Model, vehicle.VIN, vehicle.LicensePlate,
 		vehicle.PhotoKey, vehicle.Notes, vehicle.CurrentOdometer,
 		vehicle.UpdatedAt, vehicle.CurrentOdometerOn, vehicle.Trim,
-		dateOnly(today),
+		dateOnly(today), changeMileage, vehicle.LatestOdometer,
 	).Scan(&previousPhotoKey)
 	if errors.Is(err, pgx.ErrNoRows) {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM vehicles WHERE id=$1)`, vehicle.ID).Scan(&exists); err != nil {
+			return vehicle, "", err
+		}
+		if exists {
+			return vehicle, "", ErrMileageChanged
+		}
 		return vehicle, "", ErrNotFound
 	}
 	if err != nil {
 		return vehicle, "", err
 	}
-	if vehicle.CurrentOdometer != nil {
+	if changeMileage && vehicle.CurrentOdometer != nil {
 		if _, err = tx.Exec(ctx, initializeReminderOdometerSQL, vehicle.ID, dateOnly(today)); err != nil {
 			return vehicle, "", err
 		}
@@ -177,6 +240,10 @@ func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, tod
 		return vehicle, "", err
 	}
 	return updated, replacedPhotoKey(vehicle.PhotoKey, previousPhotoKey), nil
+}
+
+func sameMileage(a, b *int64) bool {
+	return a == b || a != nil && b != nil && *a == *b
 }
 
 func (p *Postgres) ArchiveVehicle(ctx context.Context, id uuid.UUID) error {

@@ -9,6 +9,7 @@ import (
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func (p *Postgres) ListServiceTypes(ctx context.Context) ([]model.ServiceType, error) {
@@ -33,7 +34,8 @@ func (p *Postgres) CreateServiceType(ctx context.Context, serviceType model.Serv
 		ctx, `INSERT INTO service_types(id,name,is_seeded,created_at) VALUES($1,$2,false,$3) RETURNING id,name,is_seeded,created_at`, serviceType.ID,
 		serviceType.Name, serviceType.CreatedAt,
 	).Scan(&serviceType.ID, &serviceType.Name, &serviceType.Seeded, &serviceType.CreatedAt)
-	if err != nil && strings.Contains(strings.ToLower(err.Error()), "unique") {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "service_types_name_ci_idx" {
 		err = ErrConflict
 	}
 	return serviceType, err
@@ -110,16 +112,7 @@ func (p *Postgres) ListVendors(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var vendors []string
-	for rows.Next() {
-		var vendor string
-		if err := rows.Scan(&vendor); err != nil {
-			return nil, err
-		}
-		vendors = append(vendors, vendor)
-	}
-	return vendors, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func escapeLikePattern(value string) string {
@@ -127,7 +120,7 @@ func escapeLikePattern(value string) string {
 }
 
 func recordOrder(query model.RecordQuery) string {
-	query.Sort, query.Desc = normalizedRecordSort(query.Sort, query.Desc)
+
 	order := "r.occurred_on DESC,r.created_at DESC,r.id DESC"
 	direction := "ASC"
 	if query.Desc {
@@ -144,8 +137,12 @@ func recordOrder(query model.RecordQuery) string {
 	return order
 }
 
+func (p *Postgres) RecordByID(ctx context.Context, id uuid.UUID) (model.Record, error) {
+	return scanRecord(p.pool.QueryRow(ctx, recordSelect+` WHERE r.id=$1`, id))
+}
+
 func (p *Postgres) GetRecord(ctx context.Context, id uuid.UUID) (model.Record, []model.Attachment, error) {
-	record, err := scanRecord(p.pool.QueryRow(ctx, recordSelect+` WHERE r.id=$1`, id))
+	record, err := p.RecordByID(ctx, id)
 	if err != nil {
 		return record, nil, err
 	}
@@ -204,10 +201,10 @@ func (p *Postgres) CreateRecord(ctx context.Context, record model.Record, attach
 	return record, nil
 }
 
-func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record, today time.Time) (model.Record, error) {
+func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record, today time.Time) error {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
-		return record, err
+		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -215,13 +212,13 @@ func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record, today 
 	var previousOccurred time.Time
 	err = tx.QueryRow(ctx, `SELECT vehicle_id,service_type_id,occurred_on FROM records WHERE id=$1 FOR UPDATE`, record.ID).Scan(&vehicleID, &previousType, &previousOccurred)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return record, ErrNotFound
+		return ErrNotFound
 	}
 	if err != nil {
-		return record, err
+		return err
 	}
 	if _, err = tx.Exec(ctx, endSupersededSnoozesSQL, vehicleID, dateOnly(today)); err != nil {
-		return record, err
+		return err
 	}
 	if _, err = tx.Exec(
 		ctx, `UPDATE records SET service_type_id=$2,occurred_on=$3,odometer_miles=$4,cost_cents=$5,vendor=$6,notes=$7,
@@ -231,64 +228,52 @@ func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record, today 
 		record.CostCents, record.Vendor, record.Notes,
 		record.WarrantyUntilOn, record.WarrantyUntilMiles, record.UpdatedAt,
 	); err != nil {
-		return record, err
+		return err
 	}
 	if _, err = tx.Exec(
 		ctx, clearReminderSnoozeOnEditSQL, vehicleID, record.ServiceTypeID,
 		record.ID, previousType, previousOccurred.UTC().Format(time.DateOnly),
 		record.UpdatedAt, dateOnly(today),
 	); err != nil {
-		return record, err
+		return err
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return record, err
-	}
-	return record, nil
+	return tx.Commit(ctx)
 }
 
-func (p *Postgres) DeleteRecord(ctx context.Context, id uuid.UUID, today time.Time) ([]string, error) {
+func (p *Postgres) DeleteRecord(ctx context.Context, id uuid.UUID, today time.Time) (uuid.UUID, []string, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return uuid.Nil, nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var vehicleID uuid.UUID
 	err = tx.QueryRow(ctx, `SELECT vehicle_id FROM records WHERE id=$1 FOR UPDATE`, id).Scan(&vehicleID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return uuid.Nil, nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return uuid.Nil, nil, err
 	}
 	if _, err = tx.Exec(ctx, endSupersededSnoozesSQL, vehicleID, dateOnly(today)); err != nil {
-		return nil, err
+		return uuid.Nil, nil, err
 	}
 	rows, err := tx.Query(ctx, `SELECT storage_key FROM attachments WHERE record_id=$1`, id)
 	if err != nil {
-		return nil, err
+		return uuid.Nil, nil, err
 	}
-	var keys []string
-	for rows.Next() {
-		var key string
-		if err = rows.Scan(&key); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		keys = append(keys, key)
-	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
-		return nil, err
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return uuid.Nil, nil, err
 	}
 	tag, err := tx.Exec(ctx, `DELETE FROM records WHERE id=$1`, id)
 	if err != nil {
-		return nil, err
+		return uuid.Nil, nil, err
 	}
 	if tag.RowsAffected() == 0 {
-		return nil, ErrNotFound
+		return uuid.Nil, nil, ErrNotFound
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return nil, err
+		return uuid.Nil, nil, err
 	}
-	return keys, nil
+	return vehicleID, keys, nil
 }

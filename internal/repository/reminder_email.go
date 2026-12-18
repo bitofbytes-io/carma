@@ -6,6 +6,7 @@ import (
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 const reminderEmailAdvisoryLockID int64 = 0x4341524d41454d4c // "CARMAEML"
@@ -23,16 +24,7 @@ func (p *Postgres) ListReminderRecipientEmails(ctx context.Context) ([]string, e
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var emails []string
-	for rows.Next() {
-		var email string
-		if err = rows.Scan(&email); err != nil {
-			return nil, err
-		}
-		emails = append(emails, email)
-	}
-	return emails, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func (p *Postgres) ReminderNotificationSince(ctx context.Context, reminderID uuid.UUID, cutoff time.Time) (bool, error) {

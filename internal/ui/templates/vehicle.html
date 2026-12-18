@@ -44,7 +44,7 @@
               {{if and .Reminder.IntervalMonths .Reminder.IntervalMiles}} / {{end -}}
               {{if .Reminder.IntervalMiles}}{{.Reminder.IntervalMiles}} mi{{end -}}
             </small>
-            {{if eq .Status "snoozed"}}<small>{{.Detail}}</small>{{end}}
+            {{if or (eq .Status "snoozed") .NeedsStartingMileage}}<small>{{.Detail}}</small>{{end}}
           </div>
         </div>
       {{end}}
@@ -87,9 +87,12 @@
         </thead>
         <tbody>
           {{range .Spend.Types}}
-            <tr><td>{{.Name}}</td><td class="number">{{.Records}}</td>
-              {{- /* the cells stay adjacent */ -}}
-              <td class="number">{{if .YearToDateCents}}{{cents .YearToDateCents}}{{else}}—{{end}}</td><td class="number">{{cents .LifetimeCents}}</td></tr>
+            <tr>
+              <td>{{.Name}}</td>
+              <td class="number">{{.Records}}</td>
+              <td class="number">{{if .YearToDateCents}}{{cents .YearToDateCents}}{{else}}—{{end}}</td>
+              <td class="number">{{cents .LifetimeCents}}</td>
+            </tr>
           {{end}}
         </tbody>
       </table>
@@ -140,7 +143,7 @@
         {{if .ParkOutside}}
           <p class="recall-warning">Park outside and away from buildings until the recall repair is done.</p>
         {{end}}
-        {{if or .Summary .Remedy}}
+        {{if or .Summary .Consequence .Remedy}}
           <details class="recall-details">
             <summary>What's wrong and the fix</summary>
             {{if .Summary}}
@@ -165,7 +168,7 @@
         </div>
       </article>
     {{else}}
-      <p>No open recalls.</p>
+      {{if .RecallsCheckedAt}}<p>No open recalls.</p>{{end}}
     {{end}}
   {{else if .RecallsCheckedAt}}
     <p><strong>No open recalls</strong></p>
@@ -178,6 +181,9 @@
         Add a year, make, and model to check NHTSA for recalls.
       {{end}}
     </p>
+  {{end}}
+  {{if and (not .RecallsCheckedAt) (or .Recalls .DismissedRecalls)}}
+    <p>Not checked yet for the current vehicle details. Earlier campaigns are shown until the next check.</p>
   {{end}}
   {{if .DismissedRecalls}}
     <details class="dismissed-recalls">

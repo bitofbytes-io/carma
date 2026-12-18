@@ -228,7 +228,7 @@ func TestServiceDatedAheadEndsSnoozeOnItsDate(t *testing.T) {
 			var err error
 			if tc.edit {
 				olderRecord.OccurredOn, olderRecord.UpdatedAt = tc.on, asOfToday.Add(9*time.Hour)
-				_, err = store.UpdateRecord(ctx, olderRecord, asOfToday)
+				err = store.UpdateRecord(ctx, olderRecord, asOfToday)
 			} else {
 				row := record(tc.on)
 				row.CreatedAt, row.UpdatedAt = asOfToday.Add(9*time.Hour), asOfToday.Add(9*time.Hour)
@@ -278,25 +278,25 @@ func TestServiceThatEndedSnoozeCannotReviveItWhenChangedLater(t *testing.T) {
 		want reminder.Status
 	}{
 		{name: "deleted after its date", today: arrived, want: reminder.Due, change: func(t *testing.T, booked model.Record, today time.Time) {
-			if _, err := store.DeleteRecord(ctx, booked.ID, today); err != nil {
+			if _, _, err := store.DeleteRecord(ctx, booked.ID, today); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{name: "retyped after its date", today: arrived, want: reminder.Due, change: func(t *testing.T, booked model.Record, today time.Time) {
 			booked.ServiceTypeID, booked.UpdatedAt = tiresID, today.Add(9*time.Hour)
-			if _, err := store.UpdateRecord(ctx, booked, today); err != nil {
+			if err := store.UpdateRecord(ctx, booked, today); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{name: "redated before the snooze after its date", today: arrived, want: reminder.Due, change: func(t *testing.T, booked model.Record, today time.Time) {
 			booked.OccurredOn, booked.UpdatedAt = lastService.AddDate(0, 0, -1), today.Add(9*time.Hour)
-			if _, err := store.UpdateRecord(ctx, booked, today); err != nil {
+			if err := store.UpdateRecord(ctx, booked, today); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		// Cancelling the booking before its date means it never ended the snooze.
 		{name: "deleted before its date", today: asOfToday.AddDate(0, 0, 5), want: reminder.Snoozed, change: func(t *testing.T, booked model.Record, today time.Time) {
-			if _, err := store.DeleteRecord(ctx, booked.ID, today); err != nil {
+			if _, _, err := store.DeleteRecord(ctx, booked.ID, today); err != nil {
 				t.Fatal(err)
 			}
 		}},

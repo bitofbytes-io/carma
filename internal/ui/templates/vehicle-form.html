@@ -8,6 +8,7 @@
     action="{{if .Editing}}/vehicles/{{.Vehicle.ID}}{{else}}/vehicles{{end}}" class="form-grid">
     <label>Nickname <input name="nickname" required value="{{.Vehicle.Nickname}}"></label>
     {{template "vehicle-identity" .}}
+    {{if .Editing}}<input type="hidden" name="original_odometer" value="{{with .Vehicle.LatestOdometer}}{{.}}{{end}}">{{end}}
     <label class="full">
       Current odometer (miles)
       <input type="number" name="current_odometer" min="0" step="1" inputmode="numeric"

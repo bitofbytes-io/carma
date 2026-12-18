@@ -321,20 +321,6 @@ func TestDigestSkipsEmptyWeekWithoutRecordingIt(t *testing.T) {
 	}
 }
 
-func TestDigestSendFailureIsRetried(t *testing.T) {
-	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
-	store, _, _ := digestFixture(now)
-	sender := &fakeSender{err: errors.New("smtp down")}
-	runner := newTestDigestRunner(store, sender, now)
-	if report, err := runner.Run(context.Background(), DigestOptions{}); err == nil || report.Sent || len(store.digests) != 0 || store.unlockCalls != 1 {
-		t.Fatalf("report=%+v err=%v digests=%+v", report, err, store.digests)
-	}
-	sender.err = nil
-	if report, err := runner.Run(context.Background(), DigestOptions{}); err != nil || !report.Sent || len(store.digests) != 1 {
-		t.Fatalf("retry: report=%+v err=%v", report, err)
-	}
-}
-
 func TestDigestReleaseGetsFullTimeoutAfterSlowSend(t *testing.T) {
 	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
 	store, _, _ := digestFixture(now)
@@ -525,16 +511,17 @@ func TestDigestListsRecallsBeforeMaintenance(t *testing.T) {
 	}
 }
 
-func TestDigestSendFailureLeavesRecallsNew(t *testing.T) {
+func TestDigestSendFailureReleasesWeekAndRecallsForRetry(t *testing.T) {
 	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
-	store := &fakeDigestStore{lockAvailable: true, emails: []string{"user@example.com"}, recalls: recallFixture(uuid.New(), uuid.New())}
+	store, _, _ := digestFixture(now)
+	store.recalls = recallFixture(uuid.New(), uuid.New())
 	sender := &fakeSender{err: errors.New("smtp down")}
 	runner := newTestDigestRunner(store, sender, now)
-	if report, err := runner.Run(context.Background(), DigestOptions{}); err == nil || report.Sent || len(store.notified) != 0 {
+	if report, err := runner.Run(context.Background(), DigestOptions{}); err == nil || report.Sent || len(store.notified) != 0 || len(store.digests) != 0 || store.unlockCalls != 1 {
 		t.Fatalf("report=%+v err=%v notified=%v", report, err, store.notified)
 	}
 	sender.err = nil
-	if report, err := runner.Run(context.Background(), DigestOptions{}); err != nil || !report.Sent || report.NewRecalls != 3 || len(store.notified) != 3 {
+	if report, err := runner.Run(context.Background(), DigestOptions{}); err != nil || !report.Sent || report.NewRecalls != 3 || report.Overdue != 1 || len(store.digests) != 1 || len(store.notified) != 3 {
 		t.Fatalf("retry: report=%+v err=%v notified=%v", report, err, store.notified)
 	}
 }
@@ -545,5 +532,20 @@ func TestDigestDryRunDoesNotMarkRecalls(t *testing.T) {
 	report, err := newTestDigestRunner(store, &fakeSender{}, now).Run(context.Background(), DigestOptions{DryRun: true})
 	if err != nil || report.Message == nil || report.NewRecalls != 3 || len(store.notified) != 0 || len(store.digests) != 0 {
 		t.Fatalf("report=%+v err=%v notified=%v", report, err, store.notified)
+	}
+}
+
+func TestDigestLostFinalReplyRetainsWeekAndCampaigns(t *testing.T) {
+	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
+	store, _, _ := digestFixture(now)
+	store.recalls = recallFixture(uuid.New(), uuid.New())
+	sender := &fakeSender{err: &mailer.SMTPStatusError{Operation: mailer.FinalDataReply}}
+	runner := newTestDigestRunner(store, sender, now)
+	if report, err := runner.Run(t.Context(), DigestOptions{}); !mailer.DeliveryUncertain(err) || report.Sent || len(store.notified) != 3 || len(store.digests) != 1 || store.digests[0].MessageID != "" {
+		t.Fatalf("report=%+v error=%v digests=%v", report, err, store.digests)
+	}
+	sender.err = nil
+	if report, err := runner.Run(t.Context(), DigestOptions{}); err != nil || !report.AlreadySent || len(sender.messages) != 1 {
+		t.Fatalf("retry: report=%+v err=%v messages=%d", report, err, len(sender.messages))
 	}
 }
