@@ -194,19 +194,20 @@ func (p *Postgres) ListRecalls(ctx context.Context, vehicleID *uuid.UUID, includ
 	})
 }
 
-// ListUnnotifiedRecalls returns the open recall campaigns on active vehicles
-// that no digest has announced yet, in ListRecalls order, with each vehicle's
-// VIN.
-func (p *Postgres) ListUnnotifiedRecalls(ctx context.Context) ([]model.Recall, error) {
+// ListUnnotifiedRecalls includes open campaigns from earlier weeks whose
+// delivery was never confirmed. Baseline campaigns have no digest ID.
+func (p *Postgres) ListUnnotifiedRecalls(ctx context.Context, weekStart time.Time) ([]model.Recall, error) {
 	rows, err := p.pool.Query(ctx, `SELECT r.vehicle_id,v.nickname,v.vin,r.campaign_number,r.component,r.summary,r.consequence,r.remedy,
 			r.report_received_on,r.park_it,r.park_outside,r.first_seen_at
 		FROM vehicle_recalls r
 		JOIN vehicles v ON v.id=r.vehicle_id
 		JOIN vehicle_recall_checks c ON c.vehicle_id=r.vehicle_id
+		LEFT JOIN recall_notifications n ON n.vehicle_id=r.vehicle_id AND n.campaign_number=r.campaign_number
+		LEFT JOIN reminder_digests d ON d.id=n.digest_id
 		WHERE r.dismissed_at IS NULL AND v.archived_at IS NULL
-			AND NOT EXISTS(SELECT 1 FROM recall_notifications n WHERE n.vehicle_id=r.vehicle_id AND n.campaign_number=r.campaign_number)
+			AND (n.vehicle_id IS NULL OR (d.sent_at IS NULL AND d.week_start < $1::date))
 			AND c.model_year=v.year AND c.make=v.make AND c.model=v.model
-		ORDER BY lower(v.nickname),v.id,r.report_received_on DESC NULLS LAST,r.campaign_number`)
+		ORDER BY lower(v.nickname),v.id,r.report_received_on DESC NULLS LAST,r.campaign_number`, dateOnly(weekStart))
 	if err != nil {
 		return nil, err
 	}

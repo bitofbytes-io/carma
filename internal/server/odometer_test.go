@@ -31,7 +31,7 @@ func TestOdometerUpdateFromDashboardSwapsCardAndAttention(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
 	oil := serviceTypeNamed(t, f, "Oil change")
-	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000), StartingOdometerPending: true})
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000)})
 	f.addReading(t, v, f.s.today(), 10000)
 
 	dashboard := f.do(t, http.MethodGet, "/", nil, "")
@@ -62,7 +62,7 @@ func TestMileageProjectionOnDashboardAndReminders(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
 	oil := serviceTypeNamed(t, f, "Oil change")
-	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000), StartingOdometerPending: true})
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000)})
 	today := f.s.today()
 	f.addReading(t, v, today.AddDate(0, 0, -60), 10000)
 	page := f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders")
@@ -89,7 +89,7 @@ func TestVehicleMileageFeedsProjection(t *testing.T) {
 	f := setup(t)
 	v := createVehicleWithOdometer(t, f, "Ranger", "1102")
 	oil := serviceTypeNamed(t, f, "Oil change")
-	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(10000), StartingOdometer: v.LatestOdometer})
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(10000)})
 	reminders := func() string {
 		t.Helper()
 		return f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders")
@@ -163,7 +163,7 @@ func TestCheckInAfterVehicleMileageGivesProjection(t *testing.T) {
 	f := setup(t)
 	v := createVehicleWithOdometer(t, f, "Ranger", "1102")
 	oil := serviceTypeNamed(t, f, "Oil change")
-	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(10000), StartingOdometer: v.LatestOdometer})
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(10000)})
 	created := f.s.today()
 
 	// Follow the hint with a check-in 20 days later.

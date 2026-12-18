@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/google/uuid"
 )
 
@@ -98,16 +99,14 @@ type Store interface {
 	// ListRemindersAsOf loads service baselines and mileage through the
 	// household date asOf.
 	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
-	CheckReminder(ctx context.Context, vehicleID, id uuid.UUID) error
-	// UpsertReminder returns ErrNotFound for an unknown service type.
-	UpsertReminder(context.Context, model.Reminder) (model.Reminder, error)
+	// UpsertReminder snapshots mileage under the vehicle lock. It returns
+	// ErrNotFound for an unknown service type or vehicle.
+	UpsertReminder(context.Context, model.Reminder, time.Time) (model.Reminder, error)
 	// DeleteReminder removes the reminder, which must belong to vehicleID.
 	DeleteReminder(ctx context.Context, vehicleID, id uuid.UUID) error
-	// SetReminderSnooze defers the reminder until untilOn, untilMiles, or both.
-	// A nil threshold clears that side. Both nil clears the snooze. The reminder
-	// must belong to vehicleID. today is the household date, stored as when
-	// the snooze was set.
-	SetReminderSnooze(ctx context.Context, vehicleID, id uuid.UUID, untilOn *time.Time, untilMiles *int64, updatedAt, today time.Time) error
+	// SetReminderSnooze verifies ownership and resolves thresholds under the
+	// vehicle lock, using the mileage as of the household date.
+	SetReminderSnooze(ctx context.Context, vehicleID, id uuid.UUID, resolve func(*int64) (reminder.Snooze, error), updatedAt, today time.Time) error
 
 	// ListRecalls returns NHTSA recall campaigns for active vehicles, or for one
 	// vehicle when vehicleID is set, skipping dismissed ones unless asked.

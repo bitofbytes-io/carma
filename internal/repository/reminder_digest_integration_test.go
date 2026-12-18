@@ -33,17 +33,17 @@ func TestReminderDigestPostgresIntegration(t *testing.T) {
 	// Monday midnight in Tokyo is still Sunday in UTC; the stored week must
 	// still be the local Monday.
 	monday := time.Date(2026, time.March, 16, 0, 0, 0, 0, tokyo)
-	if claimed, err := store.ReminderDigestClaimed(ctx, monday); err != nil || claimed {
+	if claimed, err := store.ReminderDigestState(ctx, monday); err != nil || claimed != repository.DigestUnclaimed {
 		t.Fatalf("claimed=%v err=%v", claimed, err)
 	}
 	digest := model.ReminderDigest{ID: uuid.New(), WeekStart: monday, ReservedAt: time.Now(), Recipients: []string{"user@example.com"}}
 	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
 		t.Fatalf("reserved=%v err=%v", reserved, err)
 	}
-	if claimed, err := store.ReminderDigestClaimed(ctx, monday); err != nil || !claimed {
+	if claimed, err := store.ReminderDigestState(ctx, monday); err != nil || claimed != repository.DigestReserved {
 		t.Fatalf("claimed=%v err=%v", claimed, err)
 	}
-	if claimed, err := store.ReminderDigestClaimed(ctx, monday.AddDate(0, 0, 7)); err != nil || claimed {
+	if claimed, err := store.ReminderDigestState(ctx, monday.AddDate(0, 0, 7)); err != nil || claimed != repository.DigestUnclaimed {
 		t.Fatalf("next week claimed=%v err=%v", claimed, err)
 	}
 	duplicate := digest
@@ -56,7 +56,7 @@ func TestReminderDigestPostgresIntegration(t *testing.T) {
 	if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, err := store.ReminderDigestClaimed(ctx, monday); err != nil || claimed {
+	if claimed, err := store.ReminderDigestState(ctx, monday); err != nil || claimed != repository.DigestUnclaimed {
 		t.Fatalf("claimed after release=%v err=%v", claimed, err)
 	}
 	if reserved, err := store.ReserveReminderDigest(ctx, duplicate); err != nil || !reserved {
@@ -69,7 +69,7 @@ func TestReminderDigestPostgresIntegration(t *testing.T) {
 	if err := store.ReleaseReminderDigest(ctx, duplicate.ID); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, err := store.ReminderDigestClaimed(ctx, monday); err != nil || !claimed {
+	if claimed, err := store.ReminderDigestState(ctx, monday); err != nil || claimed != repository.DigestSent {
 		t.Fatalf("claimed after completed release=%v err=%v", claimed, err)
 	}
 	if err := store.CompleteReminderDigest(ctx, uuid.New(), "<digest-2@example.com>", time.Now()); !errors.Is(err, repository.ErrNotFound) {

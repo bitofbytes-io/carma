@@ -249,6 +249,18 @@ func TestStaleEditPreservesCheckInAndRejectsConflictingCorrections(t *testing.T)
 		t.Fatal("missing original mileage")
 	}
 	f.addReading(t, v, f.s.today(), 12000)
+	// A form opened before the hidden field existed must stay unversioned
+	// even if the first submission fails an unrelated validation check.
+	legacy := map[string]string{"nickname": "", "current_odometer": "10000"}
+	body, ct := formBody(t, legacy, "", nil)
+	if w := f.do(t, http.MethodPost, path, body, ct); w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), `name="original_odometer"`) {
+		t.Fatalf("legacy edit acquired permission to lower mileage: %d", w.Code)
+	}
+	legacy["nickname"] = "Retry"
+	body, ct = formBody(t, legacy, "", nil)
+	if w := f.do(t, http.MethodPost, path, body, ct); w.Code != http.StatusConflict {
+		t.Fatalf("unversioned retry returned %d", w.Code)
+	}
 	edit := func(name, miles string) int {
 		b, ct := formBody(t, map[string]string{"nickname": name, "current_odometer": miles, "original_odometer": "10000"}, "", nil)
 		return f.do(t, http.MethodPost, path, b, ct).Code

@@ -37,7 +37,7 @@ func TestDashboardForecastWithoutHistory(t *testing.T) {
 	f := setup(t)
 	v := createVehicleWithOdometer(t, f, "New car", "1000")
 	oil := serviceTypeNamed(t, f, "Oil change")
-	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000), StartingOdometer: v.LatestOdometer})
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000)})
 
 	body := f.getOK(t, "/")
 
@@ -269,7 +269,7 @@ func TestVehicleMileageAndRemindersShareHouseholdDate(t *testing.T) {
 	v := createVehicleWithOdometer(t, f, "Car", "10000")
 	oil := serviceTypeNamed(t, f, "Oil change")
 	f.recordOn(t, v, oil, f.s.today().AddDate(0, 0, 1), i64p(16000), nil)
-	f.saveReminder(t, v, serviceTypeNamed(t, f, "Tire rotation"), model.Reminder{IntervalMiles: i64p(5000), StartingOdometer: i64p(10000)})
+	f.saveReminder(t, v, serviceTypeNamed(t, f, "Tire rotation"), model.Reminder{IntervalMiles: i64p(5000)})
 	now := f.s.now()
 	i := 0
 	f.s.now = func() time.Time {

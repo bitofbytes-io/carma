@@ -221,7 +221,7 @@ func TestServiceDatedAheadEndsSnoozeOnItsDate(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, &until, nil, snoozedOn.Add(15*time.Hour), snoozedOn); err != nil {
+			if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, fixedSnooze(&until, nil), snoozedOn.Add(15*time.Hour), snoozedOn); err != nil {
 				t.Fatal(err)
 			}
 
@@ -311,7 +311,7 @@ func TestServiceThatEndedSnoozeCannotReviveItWhenChangedLater(t *testing.T) {
 			if _, err := store.CreateRecord(ctx, record(lastService, lastService.Add(12*time.Hour)), nil, lastService); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, &until, nil, snoozedOn.Add(15*time.Hour), snoozedOn); err != nil {
+			if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, fixedSnooze(&until, nil), snoozedOn.Add(15*time.Hour), snoozedOn); err != nil {
 				t.Fatal(err)
 			}
 			booked := record(serviceDate, asOfToday.Add(9*time.Hour))

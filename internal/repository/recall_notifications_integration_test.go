@@ -32,9 +32,10 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	}
 	outback := newVehicle("Outback", "4S4BSANC5K3000000")
 	archived := newVehicle("Archived", "")
+	monday := time.Date(2026, time.October, 19, 0, 0, 0, 0, time.UTC)
 	unnotified := func() []string {
 		t.Helper()
-		recalls, err := store.ListUnnotifiedRecalls(ctx)
+		recalls, err := store.ListUnnotifiedRecalls(ctx, monday)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -70,7 +71,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	if err := store.SetRecallDismissed(ctx, outback.ID, "26V200000", &now); err != nil {
 		t.Fatal(err)
 	}
-	recalls, err := store.ListUnnotifiedRecalls(ctx)
+	recalls, err := store.ListUnnotifiedRecalls(ctx, monday)
 	if err != nil || len(recalls) != 1 || recalls[0].CampaignNumber != "26V100000" || recalls[0].VehicleID != outback.ID ||
 		recalls[0].VehicleName != "Outback" || recalls[0].VehicleVIN != "4S4BSANC5K3000000" || recalls[0].Component != "BRAKES" {
 		t.Fatalf("unnotified = %+v err=%v", recalls, err)
@@ -79,7 +80,6 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	// Reserving a digest marks its recalls; releasing the unsent claim
 	// unmarks them, and a completed digest keeps them marked.
 	key := model.RecallKey{VehicleID: outback.ID, CampaignNumber: "26V100000"}
-	monday := time.Date(2026, time.October, 19, 0, 0, 0, 0, time.UTC)
 	digest := model.ReminderDigest{ID: uuid.New(), WeekStart: monday, ReservedAt: now, Recipients: []string{"user@example.com"}, Recalls: []model.RecallKey{key}}
 	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
 		t.Fatalf("reserved=%v err=%v", reserved, err)
@@ -109,12 +109,24 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
 		t.Fatalf("re-reserved=%v err=%v", reserved, err)
 	}
+	// The week remains blocked after an ambiguous send, but the recall is
+	// eligible next Monday. A confirmed retry must own the notification.
+	monday = monday.AddDate(0, 0, 7)
+	if got := unnotified(); len(got) != 2 {
+		t.Fatalf("unconfirmed prior week suppressed a campaign: %v", got)
+	}
+	digest.WeekStart = monday
+	digest.ID = uuid.New()
+	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
+		t.Fatalf("retry reservation=%v err=%v", reserved, err)
+	}
 	if err := store.CompleteReminderDigest(ctx, digest.ID, "<digest@example.com>", now); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
 		t.Fatal(err)
 	}
+	monday = monday.AddDate(0, 0, 7)
 	if got := unnotified(); len(got) != 1 || got[0] != "26V200000" {
 		t.Fatalf("after completed digest = %v", got)
 	}
@@ -205,7 +217,7 @@ func TestRecallDismissalSurvivesRelistingPostgresIntegration(t *testing.T) {
 	}
 	unnotified := func() []string {
 		t.Helper()
-		recalls, err := store.ListUnnotifiedRecalls(ctx)
+		recalls, err := store.ListUnnotifiedRecalls(ctx, now)
 		if err != nil {
 			t.Fatal(err)
 		}

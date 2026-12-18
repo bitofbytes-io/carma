@@ -75,7 +75,7 @@ func TestLeaderLocksLeavePoolForQueries(t *testing.T) {
 			return err
 		},
 		"reminder digest": func(ctx context.Context) error {
-			_, err := store.ReminderDigestClaimed(ctx, time.Now())
+			_, err := store.ReminderDigestState(ctx, time.Now())
 			return err
 		},
 		"recall check": func(ctx context.Context) error {

@@ -21,6 +21,7 @@ func (s *Server) vehicleFormError(response http.ResponseWriter, request *http.Re
 	data.Editing = editing
 	data.Vehicle = vehicle
 	data.Error = validation
+	data.LegacyVehicleEdit = editing && !request.PostForm.Has("original_odometer")
 	if vehicle.CurrentOdometer == nil {
 		// An invalid optional reading must not silently become a request to
 		// clear mileage on the next submit.
@@ -64,7 +65,8 @@ func (s *Server) presetReminders(ctx context.Context, vehicle model.Vehicle, sel
 			if preset.Miles > 0 {
 				miles = new(preset.Miles)
 			}
-			saved := newReminder(vehicle.ID, serviceType.ID, months, miles, vehicle.CurrentOdometer, vehicle.CreatedAt)
+			saved := newReminder(vehicle.ID, serviceType.ID, months, miles, vehicle.CreatedAt)
+			saved.SetStartingMileage(vehicle.CurrentOdometer)
 			reminders = append(reminders, saved)
 		}
 	}

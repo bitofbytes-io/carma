@@ -48,9 +48,9 @@ func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Requ
 		s.writeReminders(response, request, vehicle, today, "Set a positive month or mileage interval", uuid.Nil)
 		return
 	}
-	savedReminder := newReminder(vehicle.ID, serviceTypeID, months, miles, vehicle.LatestOdometer, now)
+	savedReminder := newReminder(vehicle.ID, serviceTypeID, months, miles, now)
 	savedReminder.Enabled = request.FormValue("enabled") == "true"
-	_, err = s.store.UpsertReminder(request.Context(), savedReminder)
+	_, err = s.store.UpsertReminder(request.Context(), savedReminder, today)
 	if errors.Is(err, repository.ErrNotFound) {
 		s.writeReminders(response, request, vehicle, today, "Choose an existing service type.", uuid.Nil)
 		return
@@ -62,11 +62,10 @@ func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Requ
 	s.reminderChanged(response, request, vehicle, today)
 }
 
-func newReminder(vehicleID, typeID uuid.UUID, months *int, miles, odometer *int64, now time.Time) model.Reminder {
+func newReminder(vehicleID, typeID uuid.UUID, months *int, miles *int64, now time.Time) model.Reminder {
 	return model.Reminder{
 		ID: uuid.New(), VehicleID: vehicleID, ServiceTypeID: typeID,
 		IntervalMonths: months, IntervalMiles: miles, Enabled: true,
-		StartingOdometer: odometer, StartingOdometerPending: miles != nil && odometer == nil,
 		CreatedAt: now, UpdatedAt: now,
 	}
 }
@@ -87,23 +86,15 @@ func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Requ
 		http.Error(response, "Invalid form", http.StatusBadRequest)
 		return
 	}
-	// Validate ownership even when the submitted thresholds are invalid.
-	if err = s.store.CheckReminder(request.Context(), vehicle.ID, id); err != nil {
-		s.notFound(response, err)
-		return
+	resolve := func(latest *int64) (reminder.Snooze, error) {
+		return reminder.ResolveSnooze(request.FormValue("preset"), request.FormValue("until_on"), request.FormValue("until_miles"), today, latest)
 	}
-	window, err := reminder.ResolveSnooze(request.FormValue("preset"), request.FormValue("until_on"), request.FormValue("until_miles"), today, vehicle.LatestOdometer)
-	if err != nil {
-		message, ok := snoozeFormError(err)
-		if !ok {
-			s.fail(response, err)
-			return
+	if err = s.store.SetReminderSnooze(request.Context(), vehicle.ID, id, resolve, now, today); err != nil {
+		if message, ok := snoozeFormError(err); ok {
+			s.writeReminders(response, request, vehicle, today, message, id)
+		} else {
+			s.notFound(response, err)
 		}
-		s.writeReminders(response, request, vehicle, today, message, id)
-		return
-	}
-	if err = s.store.SetReminderSnooze(request.Context(), vehicle.ID, id, window.UntilOn, window.UntilMiles, now, today); err != nil {
-		s.notFound(response, err)
 		return
 	}
 	s.reminderChanged(response, request, vehicle, today)

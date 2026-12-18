@@ -34,9 +34,9 @@ type DigestOptions struct {
 }
 
 type DigestReport struct {
-	LockContended, AlreadySent, TooEarly bool
-	WeekStart                            time.Time
-	Overdue, DueSoon                     int
+	LockContended, AlreadySent, Unconfirmed, TooEarly bool
+	WeekStart                                         time.Time
+	Overdue, DueSoon                                  int
 	// NewRecalls counts the recall campaigns announced for the first time.
 	NewRecalls     int
 	RecipientCount int
@@ -76,8 +76,8 @@ func WeekStart(today time.Time) time.Time {
 // Run sends this week's digest unless it was already sent, nothing is overdue,
 // due soon, or a new recall, or it is still before DigestSendHour on Monday. An
 // empty week is not recorded, so a later run that week still sends once
-// something comes due or a recall is found. Each recall is announced once:
-// open, undismissed campaigns no earlier digest included.
+// something comes due or a recall is found. An unconfirmed send blocks just
+// that week. Its open recalls remain eligible in later weeks.
 func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report DigestReport, runErr error) {
 	now := r.now()
 	today := reminder.Today(now, r.location)
@@ -101,13 +101,8 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 			defer cancel()
 			runErr = errors.Join(runErr, unlock(unlockContext))
 		}()
-		claimed, err := r.store.ReminderDigestClaimed(ctx, report.WeekStart)
-		if err != nil {
-			return report, fmt.Errorf("check reminder digest: %w", err)
-		}
-		if claimed {
-			report.AlreadySent = true
-			return report, nil
+		if err := r.checkWeek(ctx, &report); err != nil || report.AlreadySent || report.Unconfirmed {
+			return report, err
 		}
 	}
 
@@ -131,7 +126,7 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 		}
 		items = append(items, result)
 	}
-	recalls, err := r.store.ListUnnotifiedRecalls(ctx)
+	recalls, err := r.store.ListUnnotifiedRecalls(ctx, report.WeekStart)
 	if err != nil {
 		return report, fmt.Errorf("list new recalls: %w", err)
 	}
@@ -168,8 +163,8 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 		return report, fmt.Errorf("reserve reminder digest: %w", err)
 	}
 	if !reserved {
-		report.AlreadySent = true
-		return report, nil
+		err := r.checkWeek(ctx, &report)
+		return report, err
 	}
 	messageID, err := r.sender.Send(ctx, message)
 	// Record the outcome even when ctx is canceled during shutdown. The timeout
@@ -179,8 +174,9 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 	if err != nil {
 		err = fmt.Errorf("send reminder digest: %w", err)
 		if mailer.DeliveryUncertain(err) {
-			// The relay may already have accepted DATA. Retain both the week
-			// and the campaign claims, without recording a confirmed send.
+			// Avoid sending twice this week. Without a confirmed send, its
+			// open recall campaigns are eligible again next week.
+			report.Unconfirmed = true
 			r.logger.Error("digest delivery uncertain, reservation retained", "digest_id", digest.ID, "message_id", messageID, "error", err)
 			return report, err
 		}
@@ -198,6 +194,16 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 	}
 	r.logger.Info("reminder digest sent", "week_start", report.WeekStart.Format(time.DateOnly), "overdue", report.Overdue, "due_soon", report.DueSoon, "new_recalls", report.NewRecalls, "recipient_count", len(recipients), "message_id", messageID)
 	return report, nil
+}
+
+func (r *DigestRunner) checkWeek(ctx context.Context, report *DigestReport) error {
+	state, err := r.store.ReminderDigestState(ctx, report.WeekStart)
+	if err != nil {
+		return fmt.Errorf("check reminder digest: %w", err)
+	}
+	report.AlreadySent = state == repository.DigestSent
+	report.Unconfirmed = state == repository.DigestReserved
+	return nil
 }
 
 // digestRecordTimeout bounds the write that records or releases a claimed week

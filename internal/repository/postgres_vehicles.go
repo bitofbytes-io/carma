@@ -227,10 +227,10 @@ func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, tod
 	if err != nil {
 		return vehicle, "", err
 	}
-	if changeMileage && vehicle.CurrentOdometer != nil {
-		if _, err = tx.Exec(ctx, initializeReminderOdometerSQL, vehicle.ID, dateOnly(today)); err != nil {
-			return vehicle, "", err
-		}
+	// A service record may have established the first known mileage
+	// since the pending reminder was created, even on a metadata-only save.
+	if _, err = tx.Exec(ctx, initializeReminderOdometerSQL, vehicle.ID, dateOnly(today)); err != nil {
+		return vehicle, "", err
 	}
 	updated, err := scanVehicle(tx.QueryRow(ctx, selectVehicleSQL, vehicle.ID, dateOnly(today)))
 	if err != nil {

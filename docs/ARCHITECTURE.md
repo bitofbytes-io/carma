@@ -168,16 +168,15 @@ due soon, but only an actual reading makes it overdue, so email is unaffected.
   settings) checks hourly, under its own advisory lock, whether this week's digest
   is due: from 08:00 household time on Monday, one email per week lists every overdue and
   due-soon reminder (including projected mileage dates) grouped by vehicle, overdue
-  first. It leads with new NHTSA recalls: open, undismissed `vehicle_recalls` with no
-  `recall_notifications` row, each linking to NHTSA's VIN lookup (`nhtsa.gov/recalls?vymm=<VIN>`,
-  only for a valid VIN) and to `PUBLIC_URL/vehicles/{id}#recalls` to dismiss it.
-  A `reminder_digests` row per `week_start` (the local Monday) dedupes sends
-  across replicas; reserving it also records its recalls in `recall_notifications`
-  (with the digest's id) in the same transaction, and releasing an unsent claim
-  deletes them. Losing the final SMTP reply leaves both claims in place and logs
-  the message ID for investigation. `recall_notifications` is kept apart from
-  `vehicle_recalls`, whose rows each check replaces, so a campaign NHTSA drops and
-  lists again is not announced twice. A week with nothing to report is not
+  first. It leads with open NHTSA recalls and links to NHTSA's VIN lookup
+  for valid VINs and `PUBLIC_URL/vehicles/{id}#recalls` for dismissal.
+  Reserving a week inserts a `reminder_digests` row and claims its campaigns in
+  `recall_notifications` in one transaction. A definite failure releases both.
+  Losing the final SMTP reply keeps the week reserved and logs the message ID.
+  Only a populated `sent_at` confirms acceptance. A later week can claim open
+  campaigns from an earlier unconfirmed digest. Baseline campaigns have no
+  digest ID and stay excluded, as do confirmed campaigns, even if NHTSA drops
+  and later relists them. A week with nothing to report is never
   recorded, so a later check that week still sends once something comes due or a
   recall is found.
 

@@ -247,7 +247,7 @@ func (f fixture) saveReminder(t *testing.T, v model.Vehicle, service model.Servi
 		r.CreatedAt = f.s.now()
 	}
 	r.UpdatedAt = r.CreatedAt
-	saved, err := f.store.UpsertReminder(t.Context(), r)
+	saved, err := f.store.UpsertReminder(t.Context(), r, f.s.today())
 	if err != nil {
 		t.Fatal(err)
 	}

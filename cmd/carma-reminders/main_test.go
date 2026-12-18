@@ -1,7 +1,10 @@
 package main
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/bitofbytes-io/carma/internal/reminderemail"
 
 	"github.com/google/uuid"
 )
@@ -36,5 +39,13 @@ func TestParseOptionsRejectsInvalidInput(t *testing.T) {
 		if _, err := parseOptions(args); err == nil {
 			t.Fatalf("accepted args %#v", args)
 		}
+	}
+}
+
+func TestUnconfirmedDigestIsReportedWithoutClaimingDelivery(t *testing.T) {
+	var output strings.Builder
+	err := printDigestReport(&output, reminderemail.DigestReport{Unconfirmed: true}, false, nil)
+	if err == nil || !strings.Contains(output.String(), "already_sent=false") || !strings.Contains(output.String(), "unconfirmed=true") {
+		t.Fatalf("report=%q err=%v", output.String(), err)
 	}
 }

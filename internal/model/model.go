@@ -91,3 +91,10 @@ type RecordQuery struct {
 	Sort          string
 	Desc          bool
 }
+
+// SetStartingMileage prepares a new reminder. On edits the database keeps any
+// starting value already recorded for this vehicle and service type.
+func (r *Reminder) SetStartingMileage(miles *int64) {
+	r.StartingOdometer = miles
+	r.StartingOdometerPending = r.IntervalMiles != nil && miles == nil
+}

@@ -42,6 +42,7 @@ type PageData struct {
 	SnoozeReminderID      uuid.UUID
 	ReminderInput         url.Values
 	InvalidVehicleMileage string
+	LegacyVehicleEdit     bool
 	Params                url.Values
 	OdometerForm          OdometerForm
 	ReminderPresets       []ReminderPreset

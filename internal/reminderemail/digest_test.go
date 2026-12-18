@@ -13,6 +13,7 @@ import (
 
 	"github.com/bitofbytes-io/carma/internal/mailer"
 	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/google/uuid"
 )
 
@@ -56,28 +57,33 @@ func (f *fakeDigestStore) ListMileagePoints(context.Context, []uuid.UUID, time.T
 func (f *fakeDigestStore) ListReminderRecipientEmails(context.Context) ([]string, error) {
 	return append([]string(nil), f.emails...), nil
 }
-func (f *fakeDigestStore) ListUnnotifiedRecalls(context.Context) ([]model.Recall, error) {
+func (f *fakeDigestStore) ListUnnotifiedRecalls(_ context.Context, weekStart time.Time) ([]model.Recall, error) {
 	var recalls []model.Recall
 	for _, recall := range f.recalls {
-		if _, ok := f.notified[model.RecallKey{VehicleID: recall.VehicleID, CampaignNumber: recall.CampaignNumber}]; !ok {
+		id, claimed := f.notified[model.RecallKey{VehicleID: recall.VehicleID, CampaignNumber: recall.CampaignNumber}]
+		if !claimed || slices.ContainsFunc(f.digests, func(d fakeDigest) bool { return d.ID == id && d.MessageID == "" && d.WeekStart.Before(weekStart) }) {
 			recalls = append(recalls, recall)
 		}
 	}
 	return recalls, nil
 }
-func (f *fakeDigestStore) ReminderDigestClaimed(_ context.Context, weekStart time.Time) (bool, error) {
-	for _, digest := range f.digests {
-		if digest.WeekStart.Equal(weekStart) {
-			return true, nil
+func (f *fakeDigestStore) ReminderDigestState(_ context.Context, weekStart time.Time) (repository.DigestState, error) {
+	for _, d := range f.digests {
+		if d.WeekStart.Equal(weekStart) {
+			if d.MessageID != "" {
+				return repository.DigestSent, nil
+			}
+			return repository.DigestReserved, nil
 		}
 	}
-	return false, nil
+	return repository.DigestUnclaimed, nil
 }
 func (f *fakeDigestStore) ReserveReminderDigest(ctx context.Context, digest model.ReminderDigest) (bool, error) {
 	if f.claimOnCheck {
+		f.digests = append(f.digests, fakeDigest{ReminderDigest: model.ReminderDigest{ID: uuid.New(), WeekStart: digest.WeekStart}})
 		return false, nil
 	}
-	if claimed, _ := f.ReminderDigestClaimed(ctx, digest.WeekStart); claimed {
+	if state, _ := f.ReminderDigestState(ctx, digest.WeekStart); state != repository.DigestUnclaimed {
 		return false, nil
 	}
 	f.digests = append(f.digests, fakeDigest{ReminderDigest: digest})
@@ -85,9 +91,7 @@ func (f *fakeDigestStore) ReserveReminderDigest(ctx context.Context, digest mode
 		if f.notified == nil {
 			f.notified = map[model.RecallKey]uuid.UUID{}
 		}
-		if _, ok := f.notified[key]; !ok {
-			f.notified[key] = digest.ID
-		}
+		f.notified[key] = digest.ID
 	}
 	return true, nil
 }
@@ -359,7 +363,7 @@ func TestDigestAuditFailureAfterDeliveryDoesNotResend(t *testing.T) {
 	}
 	store.completeErr = nil
 	runner.now = func() time.Time { return now.Add(time.Hour) }
-	if report, err := runner.Run(context.Background(), DigestOptions{}); err != nil || !report.AlreadySent || len(sender.messages) != 1 {
+	if report, err := runner.Run(context.Background(), DigestOptions{}); err != nil || report.AlreadySent || !report.Unconfirmed || len(sender.messages) != 1 {
 		t.Fatalf("retry after audit failure: report=%+v err=%v messages=%d", report, err, len(sender.messages))
 	}
 }
@@ -394,7 +398,7 @@ func TestDigestConcurrentClaimSkipsSend(t *testing.T) {
 	store.claimOnCheck = true
 	sender := &fakeSender{}
 	report, err := newTestDigestRunner(store, sender, now).Run(context.Background(), DigestOptions{})
-	if err != nil || !report.AlreadySent || report.Sent || len(sender.messages) != 0 {
+	if err != nil || report.AlreadySent || !report.Unconfirmed || report.Sent || len(sender.messages) != 0 {
 		t.Fatalf("report=%+v err=%v", report, err)
 	}
 }
@@ -535,17 +539,26 @@ func TestDigestDryRunDoesNotMarkRecalls(t *testing.T) {
 	}
 }
 
-func TestDigestLostFinalReplyRetainsWeekAndCampaigns(t *testing.T) {
+func TestDigestLostFinalReplyRetainsWeekAndRetriesCampaignsNextWeek(t *testing.T) {
 	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
 	store, _, _ := digestFixture(now)
 	store.recalls = recallFixture(uuid.New(), uuid.New())
 	sender := &fakeSender{err: &mailer.SMTPStatusError{Operation: mailer.FinalDataReply}}
 	runner := newTestDigestRunner(store, sender, now)
-	if report, err := runner.Run(t.Context(), DigestOptions{}); !mailer.DeliveryUncertain(err) || report.Sent || len(store.notified) != 3 || len(store.digests) != 1 || store.digests[0].MessageID != "" {
+	if report, err := runner.Run(t.Context(), DigestOptions{}); !mailer.DeliveryUncertain(err) || !report.Unconfirmed || report.Sent || len(store.notified) != 3 || len(store.digests) != 1 || store.digests[0].MessageID != "" {
 		t.Fatalf("report=%+v error=%v digests=%v", report, err, store.digests)
 	}
 	sender.err = nil
-	if report, err := runner.Run(t.Context(), DigestOptions{}); err != nil || !report.AlreadySent || len(sender.messages) != 1 {
+	if report, err := runner.Run(t.Context(), DigestOptions{}); err != nil || report.AlreadySent || !report.Unconfirmed || len(sender.messages) != 1 {
 		t.Fatalf("retry: report=%+v err=%v messages=%d", report, err, len(sender.messages))
+	}
+
+	runner.now = func() time.Time { return now.AddDate(0, 0, 7) }
+	if report, err := runner.Run(t.Context(), DigestOptions{}); err != nil || !report.Sent || report.NewRecalls != 3 || len(sender.messages) != 2 {
+		t.Fatalf("next week: report=%+v err=%v", report, err)
+	}
+	runner.now = func() time.Time { return now.AddDate(0, 0, 14) }
+	if report, err := runner.Run(t.Context(), DigestOptions{}); err != nil || report.NewRecalls != 0 {
+		t.Fatalf("confirmed recalls repeated: report=%+v err=%v", report, err)
 	}
 }

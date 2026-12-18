@@ -2,26 +2,34 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 const reminderDigestAdvisoryLockID int64 = 0x4341524d41444754 // "CARMADGT"
+
+// DigestState distinguishes a reservation from confirmed relay acceptance.
+type DigestState uint8
+
+const (
+	DigestUnclaimed DigestState = iota
+	DigestReserved
+	DigestSent
+)
 
 type ReminderDigestStore interface {
 	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
 	ListMileagePoints(ctx context.Context, vehicleIDs []uuid.UUID, since time.Time) ([]model.MileagePoint, error)
 	ListReminderRecipientEmails(context.Context) ([]string, error)
-	// ListUnnotifiedRecalls returns open recall campaigns no digest has
-	// announced yet.
-	ListUnnotifiedRecalls(context.Context) ([]model.Recall, error)
-	// ReminderDigestClaimed reports whether the digest for the week starting on
-	// weekStart (a calendar date) has been sent or is being sent.
-	ReminderDigestClaimed(ctx context.Context, weekStart time.Time) (bool, error)
-	// ReserveReminderDigest claims the digest's week before sending and marks
-	// its recalls notified, returning false when the week is already claimed.
+	// A campaign from an unconfirmed earlier week is eligible again.
+	ListUnnotifiedRecalls(ctx context.Context, weekStart time.Time) ([]model.Recall, error)
+	ReminderDigestState(ctx context.Context, weekStart time.Time) (DigestState, error)
+	// ReserveReminderDigest claims the week and its campaigns before sending,
+	// returning false when the week is already claimed.
 	ReserveReminderDigest(context.Context, model.ReminderDigest) (bool, error)
 	// CompleteReminderDigest records the accepted message for a claimed week.
 	CompleteReminderDigest(ctx context.Context, id uuid.UUID, messageID string, sentAt time.Time) error
@@ -31,10 +39,19 @@ type ReminderDigestStore interface {
 	TryReminderDigestLock(context.Context) (unlock func(context.Context) error, acquired bool, err error)
 }
 
-func (p *Postgres) ReminderDigestClaimed(ctx context.Context, weekStart time.Time) (bool, error) {
-	var exists bool
-	err := p.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM reminder_digests WHERE week_start=$1::date)`, dateOnly(weekStart)).Scan(&exists)
-	return exists, err
+func (p *Postgres) ReminderDigestState(ctx context.Context, weekStart time.Time) (DigestState, error) {
+	var sent bool
+	err := p.pool.QueryRow(ctx, `SELECT sent_at IS NOT NULL FROM reminder_digests WHERE week_start=$1::date`, dateOnly(weekStart)).Scan(&sent)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DigestUnclaimed, nil
+	}
+	if err != nil {
+		return DigestUnclaimed, err
+	}
+	if sent {
+		return DigestSent, nil
+	}
+	return DigestReserved, nil
 }
 
 func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.ReminderDigest) (bool, error) {
@@ -56,12 +73,16 @@ func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.Remin
 			vehicleIDs = append(vehicleIDs, key.VehicleID)
 			campaigns = append(campaigns, key.CampaignNumber)
 		}
-		// A campaign another digest already announced keeps that digest.
+		// Take over only an earlier week's unconfirmed claims. A confirmed
+		// notification or a baseline campaign stays permanently excluded.
 		if _, err = tx.Exec(ctx, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at,digest_id)
 			SELECT k.vehicle_id,k.campaign_number,$2,$1 FROM unnest($3::uuid[],$4::text[]) AS k(vehicle_id,campaign_number)
 			JOIN vehicles v ON v.id=k.vehicle_id
-			ON CONFLICT(vehicle_id,campaign_number) DO NOTHING`,
-			digest.ID, digest.ReservedAt.UTC(), vehicleIDs, campaigns); err != nil {
+			ON CONFLICT(vehicle_id,campaign_number) DO UPDATE
+			SET digest_id=excluded.digest_id,notified_at=excluded.notified_at
+			WHERE EXISTS (SELECT 1 FROM reminder_digests d
+				WHERE d.id=recall_notifications.digest_id AND d.sent_at IS NULL AND d.week_start < $5::date)`,
+			digest.ID, digest.ReservedAt.UTC(), vehicleIDs, campaigns, dateOnly(digest.WeekStart)); err != nil {
 			return false, err
 		}
 	}

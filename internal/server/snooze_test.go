@@ -66,9 +66,10 @@ func TestSnoozeHidesOverdueReminderUntilMatchingRecord(t *testing.T) {
 
 func TestSnoozePresetsCustomAndValidation(t *testing.T) {
 	f := setup(t)
-	v := createVehicleWithOdometer(t, f, "Ranger", "10000")
+	v := createVehicleWithOdometer(t, f, "Ranger", "1000")
 	oil := serviceTypeNamed(t, f, "Oil change")
-	rm := f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(1000), StartingOdometer: i64p(1000)})
+	rm := f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(1000)})
+	f.addReading(t, v, f.s.today(), 10000)
 	snoozeURL := "/vehicles/" + v.ID.String() + "/reminders/" + rm.ID.String() + "/snooze"
 	missing := f.postForm(t, snoozeURL, url.Values{"preset": {"nope"}}, false)
 	if missing.Code != http.StatusBadRequest || !strings.Contains(missing.Body.String(), "Choose a snooze option.") {

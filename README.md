@@ -56,15 +56,18 @@ mismatch. Recipient addresses cannot be supplied or overridden through the CLI.
 Reminder email also sends a weekly digest over the same SMTP settings: from
 Monday 08:00 household time, one summary per week of every overdue and due-soon
 reminder grouped by vehicle, led by any NHTSA recalls found since the last digest.
-Each recall is announced once and never once dismissed; it links to NHTSA's lookup
-for the vehicle's VIN (when the VIN is valid) and to the vehicle page, where it can
-be dismissed. Weeks with nothing to report send nothing. Preview it without
-sending using `/app/carma-reminders --digest --dry-run`; `--digest` alone sends this
-week's digest now unless it has already gone out, nothing is due, or it is still
-before Monday 08:00 household time. A definite failure before acceptance releases
-the week and recall reservations for retry. If the final SMTP reply is lost, check
-the relay logs using the logged message ID. Carma keeps the reservations to avoid
-a duplicate, so an unaccepted digest can be missed.
+Dismissed recalls are excluded. A campaign links to NHTSA's lookup for the
+vehicle's VIN (when valid) and to the vehicle page, where it can be dismissed.
+Preview the digest with `/app/carma-reminders --digest --dry-run`. Use `--digest`
+alone to send it once the week is eligible and there is something to report.
+
+A definite rejection releases the week and its recall reservations for retry.
+If the final SMTP reply is lost, check the relay logs using the logged message
+ID. The CLI reports `unconfirmed=true` and exits with an error. Carma skips
+further sends that week. Still-open recalls from an unconfirmed digest are
+eligible again the following week, so a recall notice may appear twice if the
+first message arrived. Confirmed campaigns stay excluded.
+
 `/app/carma-reminders --check-recalls` runs the recall check once for every vehicle
 due one, without sending email.
 
