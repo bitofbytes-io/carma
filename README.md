@@ -78,12 +78,17 @@ is lost, check the relay logs using the logged message ID. The CLI reports
 retries a failed database write once without resending the email.
 
 Losing the final reply or failing both database writes leaves the week
-reserved. Open recalls without a confirmed send can appear again in a later
-week, even if the first message arrived. Confirmed campaigns stay excluded.
+reserved. With this sender an open recall without a confirmed send can
+appear again in a later week, even if the first message arrived. Confirmed
+campaigns stay excluded.
 
-**Before a rollback**, check for legacy pending notifications. Older
-releases wrote these at reservation time. An unconfirmed retry leaves
-those rows intact, and an older sender would skip them indefinitely.
+**Legacy notifications and rollback**
+
+Older versions wrote notifications before sending. An unconfirmed row
+might also represent a baseline after a vehicle correction. Both versions
+keep these campaigns out of automatic email. Check any affected open
+campaigns on the vehicle page and review relay logs before assuming they
+were delivered. This query identifies legacy rows for review.
 
 ```sql
 SELECT n.vehicle_id, n.campaign_number, d.week_start
@@ -92,15 +97,12 @@ JOIN reminder_digests d ON d.id = n.digest_id
 WHERE d.sent_at IS NULL;
 ```
 
-If the query returns rows, keep both the web app and sender on this
-release or newer. Check unconfirmed message IDs against the relay logs.
-Leave weekly reservations in place. The query excludes baseline and
-confirmed notifications. Do not delete notification history to force a retry.
-
-When the query is empty, drain all senders and stop writes before switching
-versions together. Recheck the query while writes are stopped. Older senders
-do not protect campaigns during SMTP. Disabling email alone still allows
-recall checks and dismissals.
+The query excludes confirmed sends and explicit baselines. Preserve the
+notification history and weekly reservations. Drain senders and stop
+writes before rolling back the web app and sender together. Disabling email
+alone still allows recall checks and dismissals. Migration 014 guards
+archive operations during rolling updates and is compatible with older
+binaries. Leave it in place while any current sender is running.
 
 `/app/carma-reminders --check-recalls` runs the recall check once for every vehicle
 due one, without sending email.

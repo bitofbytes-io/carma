@@ -42,8 +42,7 @@ type ReminderDigestStore interface {
 	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
 	ListMileagePoints(ctx context.Context, vehicleIDs []uuid.UUID, since time.Time) ([]model.MileagePoint, error)
 	ListReminderRecipientEmails(context.Context) ([]string, error)
-	// A campaign from an unconfirmed earlier week is eligible again.
-	ListUnnotifiedRecalls(ctx context.Context, weekStart time.Time) ([]model.Recall, error)
+	ListUnnotifiedRecalls(context.Context) ([]model.Recall, error)
 	ReminderDigestState(ctx context.Context, weekStart time.Time) (DigestState, error)
 	// CompleteReminderDigest records the accepted message and its campaigns together.
 	CompleteReminderDigest(ctx context.Context, digest model.ReminderDigest, messageID string, sentAt time.Time) error
@@ -105,7 +104,7 @@ func (p *Postgres) reserveReminderDigest(ctx context.Context, leader *pgx.Conn, 
 		return nil, err
 	}
 	// Read the full snapshot in a new statement after waiting for writers.
-	current, err := collectDigestRecalls(tx.Query(ctx, unnotifiedRecallsSQL, dateOnly(digest.WeekStart), RecallMatchVersion))
+	current, err := collectDigestRecalls(tx.Query(ctx, unnotifiedRecallsSQL, RecallMatchVersion))
 	if err != nil || !slices.EqualFunc(current, digest.Recalls, func(a, b model.Recall) bool {
 		return reflect.DeepEqual(a, b)
 	}) {
@@ -222,15 +221,12 @@ func (p *Postgres) CompleteReminderDigest(ctx context.Context, digest model.Remi
 		for i, recall := range digest.Recalls {
 			campaigns[i] = recall.CampaignNumber
 		}
-		// A late confirmation survives a subsequent week's release. Only
-		// replace legacy unconfirmed claims, never a baseline or confirmed send.
+		// A late confirmation survives a subsequent week's release.
+		// Existing notification and baseline rows retain their history.
 		if _, err := tx.Exec(ctx, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at,digest_id)
 			SELECT k.vehicle_id,k.campaign_number,$2,$1 FROM unnest($3::uuid[],$4::text[]) AS k(vehicle_id,campaign_number)
 			JOIN vehicles v ON v.id=k.vehicle_id
-			ON CONFLICT(vehicle_id,campaign_number) DO UPDATE
-			SET digest_id=excluded.digest_id,notified_at=excluded.notified_at
-			WHERE EXISTS (SELECT 1 FROM reminder_digests d
-				WHERE d.id=recall_notifications.digest_id AND d.sent_at IS NULL)`,
+			ON CONFLICT(vehicle_id,campaign_number) DO NOTHING`,
 			digest.ID, sentAt.UTC(), vehicleIDs, campaigns); err != nil {
 			return err
 		}

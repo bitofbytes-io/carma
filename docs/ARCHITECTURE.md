@@ -178,8 +178,10 @@ due soon, but only an actual reading makes it overdue, so email is unaffected.
   and commits the `reminder_digests` row before SMTP. The digest reuses
   its leader connection to hold `KEY SHARE` on the affected vehicles and
   `SHARE` on their recall rows through handoff. This blocks corrections and
-  direct dismissals from older replicas during a rolling update. Mileage
-  and service writes use `NO KEY UPDATE` and can proceed. New handlers
+  direct dismissals from older replicas during a rolling update. Migration
+  014 upgrades the lock for an active-to-archived transition, including
+  a plain update by an older archive handler. Mileage and service writes
+  use `NO KEY UPDATE` and can proceed. New handlers
   release their pool slots between attempts to obtain a stronger lock.
   A lost leader connection can release the row locks early. Senders from
   older releases retain their previous behavior until drained.
@@ -191,10 +193,11 @@ due soon, but only an actual reading makes it overdue, so email is unaffected.
   and inserts `recall_notifications` together only after relay acceptance.
   A failed write gets one independent retry with the same message ID.
   A later week's failed attempt cannot erase a late confirmation.
-  Open campaigns from unconfirmed earlier weeks remain eligible, including
-  pending notifications written by older releases. Baseline campaigns have no
-  digest ID and stay excluded, as do confirmed campaigns, even if NHTSA drops
-  and later relists them. A week with nothing to report is never
+  A new unconfirmed send creates no campaign rows, leaving open recalls
+  eligible in a later week. Existing rows remain excluded even if NHTSA
+  drops and relists a campaign. This preserves explicit baselines, confirmed
+  sends and ambiguous legacy notifications that could represent a corrected
+  vehicle's baseline. A week with nothing to report is never
   recorded, so a later check that week still sends once something comes due or a
   recall is found.
 

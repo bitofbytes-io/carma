@@ -35,7 +35,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	monday := time.Date(2026, time.October, 19, 0, 0, 0, 0, time.UTC)
 	unnotified := func() []string {
 		t.Helper()
-		recalls, err := store.ListUnnotifiedRecalls(ctx, monday)
+		recalls, err := store.ListUnnotifiedRecalls(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +71,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	if err := store.SetRecallDismissed(ctx, outback.ID, "26V200000", &now); err != nil {
 		t.Fatal(err)
 	}
-	recalls, err := store.ListUnnotifiedRecalls(ctx, monday)
+	recalls, err := store.ListUnnotifiedRecalls(ctx)
 	if err != nil || len(recalls) != 1 || recalls[0].CampaignNumber != "26V100000" || recalls[0].VehicleID != outback.ID ||
 		recalls[0].VehicleName != "Outback" || recalls[0].VehicleVIN != "4S4BSANC5K3000000" || recalls[0].Component != "BRAKES" {
 		t.Fatalf("unnotified = %+v err=%v", recalls, err)
@@ -92,7 +92,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	}
 	loser := digest
 	loser.ID = uuid.New()
-	loser.Recalls, err = store.ListUnnotifiedRecalls(ctx, monday)
+	loser.Recalls, err = store.ListUnnotifiedRecalls(ctx)
 	if err != nil || len(loser.Recalls) != 2 {
 		t.Fatalf("restored recalls=%+v err=%v", loser.Recalls, err)
 	}
@@ -168,7 +168,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	// It must no longer be retried even if the old digest was unconfirmed.
 	digest.ID = uuid.New()
 	digest.WeekStart = monday
-	digest.Recalls, err = store.ListUnnotifiedRecalls(ctx, monday)
+	digest.Recalls, err = store.ListUnnotifiedRecalls(ctx)
 	if err != nil || len(digest.Recalls) != 1 {
 		t.Fatalf("remaining campaign=%+v err=%v", digest.Recalls, err)
 	}
@@ -179,8 +179,8 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	execSQL(t, ctx, conn, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at,digest_id)
 		VALUES ($1,'26V200000',$2,$3)`, outback.ID, now, digest.ID)
 	monday = monday.AddDate(0, 0, 7)
-	if got := unnotified(); len(got) != 1 || got[0] != "26V200000" {
-		t.Fatalf("expected one retry, got %v", got)
+	if got := unnotified(); len(got) != 0 {
+		t.Fatalf("reopened ambiguous legacy notification: %v", got)
 	}
 
 	// A model change starts a new baseline.
@@ -189,6 +189,10 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := testdb.SaveRecallCheckAt(ctx, store, outback, []model.Recall{{CampaignNumber: "18V001000"}, {CampaignNumber: "26V200000"}}, now.Add(35*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// Releasing the old sender must not undo a subsequent baseline.
+	if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := unnotified(); len(got) != 0 {
@@ -227,7 +231,7 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 	check(2, alert)
 	render := func() model.ReminderDigest {
 		t.Helper()
-		recalls, err := store.ListUnnotifiedRecalls(ctx, monday)
+		recalls, err := store.ListUnnotifiedRecalls(ctx)
 		if err != nil || len(recalls) != 1 {
 			t.Fatalf("recalls=%+v err=%v", recalls, err)
 		}
@@ -249,7 +253,7 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 		if err := rejectStale(); err != nil {
 			t.Fatal(err)
 		}
-		if rows, err := store.ListUnnotifiedRecalls(ctx, monday); err != nil || len(rows) != 0 {
+		if rows, err := store.ListUnnotifiedRecalls(ctx); err != nil || len(rows) != 0 {
 			t.Fatalf("stale lookup yielded %d alerts, err=%v", len(rows), err)
 		}
 	}
@@ -304,6 +308,14 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 		_, err := conn.Exec(ctx, `SELECT 1 FROM vehicle_recalls WHERE vehicle_id=$1 FOR NO KEY UPDATE NOWAIT`, outback.ID)
 		if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
 			t.Fatalf("legacy dismissal could invalidate an in-flight alert: %v", err)
+		}
+		// The old archive handler performs an ordinary non-key UPDATE.
+		execSQL(t, ctx, conn, `BEGIN`)
+		execSQL(t, ctx, conn, `SET LOCAL lock_timeout='100ms'`)
+		_, err = conn.Exec(ctx, `UPDATE vehicles SET archived_at=now(),updated_at=now() WHERE id=$1`, outback.ID)
+		execSQL(t, ctx, conn, `ROLLBACK`)
+		if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
+			t.Fatalf("legacy archive could invalidate an in-flight alert: %v", err)
 		}
 		before := store.PoolStat().AcquireCount()
 		go func() {
@@ -410,7 +422,7 @@ func TestRecallDismissalSurvivesRelistingPostgresIntegration(t *testing.T) {
 	}
 	unnotified := func() []string {
 		t.Helper()
-		recalls, err := store.ListUnnotifiedRecalls(ctx, now)
+		recalls, err := store.ListUnnotifiedRecalls(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

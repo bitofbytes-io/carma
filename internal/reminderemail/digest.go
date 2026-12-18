@@ -195,7 +195,7 @@ func (r *DigestRunner) prepareDigest(ctx context.Context, session *repository.Di
 		}
 		items = append(items, result)
 	}
-	recalls, err := r.store.ListUnnotifiedRecalls(ctx, report.WeekStart)
+	recalls, err := r.store.ListUnnotifiedRecalls(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list new recalls: %w", err)
 	}

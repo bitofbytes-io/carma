@@ -154,7 +154,7 @@ func (p *Postgres) SaveRecallCheck(ctx context.Context, vehicle model.Vehicle, r
 // In addition to the model year, make and model, these inputs determine
 // which campaigns NHTSA returns. The vehicle page can label cached data as
 // stale, but the digest must only mail a matching result.
-const recallLookupMatches = `c.trim=v.trim AND c.vin=v.vin AND c.match_version=$2`
+const recallLookupMatches = `c.trim=v.trim AND c.vin=v.vin AND c.match_version=$1`
 
 // RecallCheckedAt returns when the vehicle's recalls were last checked for its
 // current year, make, model, trim, and VIN under the current RecallMatchVersion,
@@ -166,8 +166,8 @@ func (p *Postgres) RecallCheckedAt(ctx context.Context, vehicleID uuid.UUID) (*t
 	var checkedAt time.Time
 	err := p.pool.QueryRow(ctx, `SELECT c.checked_at FROM vehicle_recall_checks c
 		JOIN vehicles v ON v.id=c.vehicle_id
-		WHERE c.vehicle_id=$1 AND c.model_year=v.year AND c.make=v.make AND c.model=v.model
-			AND `+recallLookupMatches, vehicleID, RecallMatchVersion).Scan(&checkedAt)
+		WHERE c.vehicle_id=$2 AND c.model_year=v.year AND c.make=v.make AND c.model=v.model
+			AND `+recallLookupMatches, RecallMatchVersion, vehicleID).Scan(&checkedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -208,16 +208,16 @@ const unnotifiedRecallsSQL = `SELECT r.vehicle_id,v.nickname,v.vin,r.campaign_nu
 			r.report_received_on,r.park_it,r.park_outside,r.first_seen_at
 		` + currentVehicleRecalls + `
 		LEFT JOIN recall_notifications n ON n.vehicle_id=r.vehicle_id AND n.campaign_number=r.campaign_number
-		LEFT JOIN reminder_digests d ON d.id=n.digest_id
 		WHERE r.dismissed_at IS NULL AND v.archived_at IS NULL
 			AND ` + recallLookupMatches + `
-			AND (n.vehicle_id IS NULL OR (d.sent_at IS NULL AND d.week_start < $1::date))
+			AND n.vehicle_id IS NULL
 		ORDER BY lower(v.nickname),v.id,r.report_received_on DESC NULLS LAST,r.campaign_number`
 
-// ListUnnotifiedRecalls also includes open campaigns claimed by older
-// releases in earlier weeks without confirmation of delivery.
-func (p *Postgres) ListUnnotifiedRecalls(ctx context.Context, weekStart time.Time) ([]model.Recall, error) {
-	return collectDigestRecalls(p.pool.Query(ctx, unnotifiedRecallsSQL, dateOnly(weekStart), RecallMatchVersion))
+// ListUnnotifiedRecalls preserves existing exclusions. A pending row from
+// an older release can also represent a corrected vehicle's baseline.
+// New senders write notifications only on confirmation.
+func (p *Postgres) ListUnnotifiedRecalls(ctx context.Context) ([]model.Recall, error) {
+	return collectDigestRecalls(p.pool.Query(ctx, unnotifiedRecallsSQL, RecallMatchVersion))
 }
 
 func collectDigestRecalls(rows pgx.Rows, err error) ([]model.Recall, error) {

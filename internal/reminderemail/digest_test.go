@@ -62,7 +62,7 @@ func (f *fakeDigestStore) ListMileagePoints(context.Context, []uuid.UUID, time.T
 func (f *fakeDigestStore) ListReminderRecipientEmails(context.Context) ([]string, error) {
 	return append([]string(nil), f.emails...), nil
 }
-func (f *fakeDigestStore) ListUnnotifiedRecalls(context.Context, time.Time) ([]model.Recall, error) {
+func (f *fakeDigestStore) ListUnnotifiedRecalls(context.Context) ([]model.Recall, error) {
 	var recalls []model.Recall
 	for _, recall := range f.recalls {
 		if !f.notified[recallKey{recall.VehicleID, recall.CampaignNumber}] {
