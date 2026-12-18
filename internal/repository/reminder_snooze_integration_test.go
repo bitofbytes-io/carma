@@ -7,9 +7,14 @@ import (
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/google/uuid"
 )
+
+func fixedSnooze(on *time.Time, miles *int64) func(*int64) (reminder.Snooze, error) {
+	return func(*int64) (reminder.Snooze, error) { return reminder.Snooze{UntilOn: on, UntilMiles: miles}, nil }
+}
 
 func TestReminderSnoozeRoundTripAndMatchingRecord(t *testing.T) {
 	ctx, store, connection := openPostgresDB(t)
@@ -28,10 +33,10 @@ func TestReminderSnoozeRoundTripAndMatchingRecord(t *testing.T) {
 	until := time.Date(2026, 11, 13, 0, 0, 0, 0, time.UTC)
 	miles := int64(15500)
 	updated := time.Date(2026, 7, 31, 15, 0, 0, 0, time.UTC)
-	if err := store.SetReminderSnooze(ctx, otherVehicleID, reminderID, &until, &miles, updated, testToday); !errors.Is(err, repository.ErrNotFound) {
+	if err := store.SetReminderSnooze(ctx, otherVehicleID, reminderID, fixedSnooze(&until, &miles), updated, testToday); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("wrong vehicle err=%v", err)
 	}
-	if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, &until, &miles, updated, testToday); err != nil {
+	if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, fixedSnooze(&until, &miles), updated, testToday); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := store.ListRemindersAsOf(ctx, &vehicleID, true, testToday)
@@ -67,13 +72,13 @@ func TestReminderSnoozeRoundTripAndMatchingRecord(t *testing.T) {
 		t.Fatalf("matching record left snooze %+v", rows)
 	}
 
-	if err = store.SetReminderSnooze(ctx, vehicleID, reminderID, &until, &miles, now, testToday); err != nil {
+	if err = store.SetReminderSnooze(ctx, vehicleID, reminderID, fixedSnooze(&until, &miles), now, testToday); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := store.UpsertReminder(ctx, model.Reminder{
 		ID: uuid.New(), VehicleID: vehicleID, ServiceTypeID: oilID, IntervalMonths: months(3), StartingOdometerPending: true,
 		Enabled: true, CreatedAt: now, UpdatedAt: now,
-	})
+	}, testToday)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +89,7 @@ func TestReminderSnoozeRoundTripAndMatchingRecord(t *testing.T) {
 	if saved.IntervalMonths == nil || *saved.IntervalMonths != 3 || len(rows) != 1 || rows[0].SnoozedUntilOn == nil || rows[0].SnoozedUntilOn.Format(time.DateOnly) != "2026-11-13" || !sameInt64(rows[0].SnoozedUntilMiles, &miles) {
 		t.Fatalf("upsert cleared snooze saved=%+v row=%+v", saved, rows)
 	}
-	if err = store.SetReminderSnooze(ctx, vehicleID, reminderID, nil, nil, now, testToday); err != nil {
+	if err = store.SetReminderSnooze(ctx, vehicleID, reminderID, fixedSnooze(nil, nil), now, testToday); err != nil {
 		t.Fatal(err)
 	}
 	rows, _ = store.ListRemindersAsOf(ctx, &vehicleID, true, testToday)
@@ -113,7 +118,7 @@ func TestCreateRecordLeavesSnoozeWhenRecordIsNotLatest(t *testing.T) {
 	}
 	until := time.Date(2026, 11, 13, 0, 0, 0, 0, time.UTC)
 	miles := int64(15500)
-	if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, &until, &miles, at(7, 31, 15), testToday); err != nil {
+	if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, fixedSnooze(&until, &miles), at(7, 31, 15), testToday); err != nil {
 		t.Fatal(err)
 	}
 
@@ -191,7 +196,7 @@ func TestUpdateRecordClearsSnoozeOnlyWhenRowBecomesBaseline(t *testing.T) {
 	miles := int64(15500)
 	snoozeAt := at(7, 31, 15)
 	for _, id := range []uuid.UUID{oilReminderID, tireReminderID} {
-		if err := store.SetReminderSnooze(ctx, vehicleID, id, &until, &miles, snoozeAt, testToday); err != nil {
+		if err := store.SetReminderSnooze(ctx, vehicleID, id, fixedSnooze(&until, &miles), snoozeAt, testToday); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -202,7 +207,7 @@ func TestUpdateRecordClearsSnoozeOnlyWhenRowBecomesBaseline(t *testing.T) {
 	oilBaseline.Vendor = "Quick Lube"
 	oilBaseline.Notes = "synthetic"
 	oilBaseline.UpdatedAt = snoozeAt.Add(time.Hour)
-	if _, err := store.UpdateRecord(ctx, oilBaseline, testToday); err != nil {
+	if err := store.UpdateRecord(ctx, oilBaseline, testToday); err != nil {
 		t.Fatal(err)
 	}
 	stored, _, err := store.GetRecord(ctx, oilBaseline.ID)
@@ -214,7 +219,7 @@ func TestUpdateRecordClearsSnoozeOnlyWhenRowBecomesBaseline(t *testing.T) {
 	// Moving the current baseline's date later keeps it the baseline.
 	oilBaseline.OccurredOn = on(6, 20)
 	oilBaseline.UpdatedAt = oilBaseline.UpdatedAt.Add(time.Hour)
-	if _, err = store.UpdateRecord(ctx, oilBaseline, testToday); err != nil {
+	if err = store.UpdateRecord(ctx, oilBaseline, testToday); err != nil {
 		t.Fatal(err)
 	}
 	requireSnooze(t, "baseline date moved later", store, ctx, vehicleID, oilID, "2026-11-13", &miles, &oilBaseline.ID)
@@ -222,26 +227,26 @@ func TestUpdateRecordClearsSnoozeOnlyWhenRowBecomesBaseline(t *testing.T) {
 	// An older oil record dated ahead of that baseline becomes the match.
 	oilOlder.OccurredOn = on(8, 1)
 	oilOlder.UpdatedAt = oilBaseline.UpdatedAt.Add(time.Hour)
-	if _, err = store.UpdateRecord(ctx, oilOlder, testToday); err != nil {
+	if err = store.UpdateRecord(ctx, oilOlder, testToday); err != nil {
 		t.Fatal(err)
 	}
 	requireSnooze(t, "date moved ahead", store, ctx, vehicleID, oilID, "", nil, &oilOlder.ID)
 	requireSnooze(t, "tires after oil date edit", store, ctx, vehicleID, tireID, "2026-11-13", &miles, &tireLater.ID)
 
-	if err = store.SetReminderSnooze(ctx, vehicleID, oilReminderID, &until, &miles, oilOlder.UpdatedAt, testToday); err != nil {
+	if err = store.SetReminderSnooze(ctx, vehicleID, oilReminderID, fixedSnooze(&until, &miles), oilOlder.UpdatedAt, testToday); err != nil {
 		t.Fatal(err)
 	}
 	// A date edit that stays behind the baseline leaves the snooze set.
 	oilBaseline.OccurredOn = on(6, 25)
 	oilBaseline.UpdatedAt = oilOlder.UpdatedAt.Add(time.Hour)
-	if _, err = store.UpdateRecord(ctx, oilBaseline, testToday); err != nil {
+	if err = store.UpdateRecord(ctx, oilBaseline, testToday); err != nil {
 		t.Fatal(err)
 	}
 	requireSnooze(t, "date still behind", store, ctx, vehicleID, oilID, "2026-11-13", &miles, &oilOlder.ID)
 
 	oilOlder.Notes = "still the baseline"
 	oilOlder.UpdatedAt = oilBaseline.UpdatedAt.Add(time.Hour)
-	if _, err = store.UpdateRecord(ctx, oilOlder, testToday); err != nil {
+	if err = store.UpdateRecord(ctx, oilOlder, testToday); err != nil {
 		t.Fatal(err)
 	}
 	requireSnooze(t, "baseline notes again", store, ctx, vehicleID, oilID, "2026-11-13", &miles, &oilOlder.ID)
@@ -249,19 +254,19 @@ func TestUpdateRecordClearsSnoozeOnlyWhenRowBecomesBaseline(t *testing.T) {
 	// Reclassifying a later tire record as oil makes it the oil baseline.
 	tireLater.ServiceTypeID = oilID
 	tireLater.UpdatedAt = oilOlder.UpdatedAt.Add(time.Hour)
-	if _, err = store.UpdateRecord(ctx, tireLater, testToday); err != nil {
+	if err = store.UpdateRecord(ctx, tireLater, testToday); err != nil {
 		t.Fatal(err)
 	}
 	requireSnooze(t, "reclassified onto oil", store, ctx, vehicleID, oilID, "", nil, &tireLater.ID)
 	requireSnooze(t, "tires after reclassify", store, ctx, vehicleID, tireID, "2026-11-13", &miles, &tireOlder.ID)
 
-	if err = store.SetReminderSnooze(ctx, vehicleID, oilReminderID, &until, &miles, tireLater.UpdatedAt, testToday); err != nil {
+	if err = store.SetReminderSnooze(ctx, vehicleID, oilReminderID, fixedSnooze(&until, &miles), tireLater.UpdatedAt, testToday); err != nil {
 		t.Fatal(err)
 	}
 	// Reclassifying an older tire record does not become the oil baseline.
 	tireOlder.ServiceTypeID = oilID
 	tireOlder.UpdatedAt = tireLater.UpdatedAt.Add(time.Hour)
-	if _, err = store.UpdateRecord(ctx, tireOlder, testToday); err != nil {
+	if err = store.UpdateRecord(ctx, tireOlder, testToday); err != nil {
 		t.Fatal(err)
 	}
 	requireSnooze(t, "reclassified behind oil", store, ctx, vehicleID, oilID, "2026-11-13", &miles, &tireLater.ID)

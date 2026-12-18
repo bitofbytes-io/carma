@@ -181,11 +181,11 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		if err != nil || stored.RecordID != underscore.ID {
 			t.Fatalf("added attachment=%+v err=%v", stored, err)
 		}
-		key, err := postgres.DeleteAttachment(ctx, added.ID)
-		if err != nil || key != added.StorageKey {
+		recordID, key, err := postgres.DeleteAttachment(ctx, added.ID)
+		if err != nil || recordID != underscore.ID || key != added.StorageKey {
 			t.Fatalf("deleted key=%q err=%v", key, err)
 		}
-		if _, err = postgres.DeleteAttachment(ctx, added.ID); !errors.Is(err, repository.ErrNotFound) {
+		if _, _, err = postgres.DeleteAttachment(ctx, added.ID); !errors.Is(err, repository.ErrNotFound) {
 			t.Fatalf("second delete error=%v", err)
 		}
 	})
@@ -194,7 +194,7 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		moved := plain
 		moved.VehicleID = truck.ID
 		moved.Notes = "updated"
-		if _, err := postgres.UpdateRecord(ctx, moved, testToday); err != nil {
+		if err := postgres.UpdateRecord(ctx, moved, testToday); err != nil {
 			t.Fatal(err)
 		}
 		stored, _, err := postgres.GetRecord(ctx, plain.ID)
@@ -203,7 +203,7 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		}
 		missing := plain
 		missing.ID = uuid.New()
-		if _, err = postgres.UpdateRecord(ctx, missing, testToday); !errors.Is(err, repository.ErrNotFound) {
+		if err = postgres.UpdateRecord(ctx, missing, testToday); !errors.Is(err, repository.ErrNotFound) {
 			t.Fatalf("missing record update error=%v", err)
 		}
 	})
@@ -215,7 +215,10 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("delete record returns attachment keys", func(t *testing.T) {
-		keys, err := postgres.DeleteRecord(ctx, percent.ID, testToday)
+		vehicleID, keys, err := postgres.DeleteRecord(ctx, percent.ID, testToday)
+		if err == nil && vehicleID != percent.VehicleID {
+			t.Fatalf("wrong vehicle: %v", vehicleID)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -228,10 +231,10 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 		if _, err = postgres.GetAttachment(ctx, receipts[0].ID); !errors.Is(err, repository.ErrNotFound) {
 			t.Fatalf("attachment survived record delete: %v", err)
 		}
-		if keys, err = postgres.DeleteRecord(ctx, percent.ID, testToday); !errors.Is(err, repository.ErrNotFound) || keys != nil {
+		if _, keys, err = postgres.DeleteRecord(ctx, percent.ID, testToday); !errors.Is(err, repository.ErrNotFound) || keys != nil {
 			t.Fatalf("missing record keys=%v err=%v", keys, err)
 		}
-		if keys, err = postgres.DeleteRecord(ctx, plain.ID, testToday); err != nil || len(keys) != 0 {
+		if _, keys, err = postgres.DeleteRecord(ctx, plain.ID, testToday); err != nil || len(keys) != 0 {
 			t.Fatalf("record without receipts keys=%v err=%v", keys, err)
 		}
 	})
@@ -251,24 +254,30 @@ func TestAuthPostgresIntegration(t *testing.T) {
 
 	t.Run("same identity merges profile changes", func(t *testing.T) {
 		later := now.Add(time.Hour)
-		changed := user("subject-a", "renamed@example.com", "Renamed")
+		original, err := postgres.UpsertUser(ctx, user("profile", "profile@example.com", "Original"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := user("profile", "renamed@example.com", "Renamed")
 		changed.CreatedAt, changed.UpdatedAt, changed.LastLoginAt = later, later, later
 		merged, err := postgres.UpsertUser(ctx, changed)
-		if err != nil || merged.ID != first.ID || !merged.CreatedAt.Equal(first.CreatedAt) || merged.Email != "renamed@example.com" || merged.DisplayName != "Renamed" || !merged.LastLoginAt.Equal(later) {
+		if err != nil || merged.ID != original.ID || !merged.CreatedAt.Equal(original.CreatedAt) || merged.Email != "renamed@example.com" || merged.DisplayName != "Renamed" || !merged.LastLoginAt.Equal(later) {
 			t.Fatalf("merged=%+v err=%v", merged, err)
 		}
-		first = merged
 	})
 
 	t.Run("new identity with existing email merges case-insensitively", func(t *testing.T) {
-		relinked, err := postgres.UpsertUser(ctx, user("subject-a2", "RENAMED@example.com", "Relinked"))
-		if err != nil || relinked.ID != first.ID || relinked.OAuthSubject != "subject-a2" {
+		original, err := postgres.UpsertUser(ctx, user("old", "link@example.com", "Original"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		relinked, err := postgres.UpsertUser(ctx, user("subject-a2", "LINK@example.com", "Relinked"))
+		if err != nil || relinked.ID != original.ID || relinked.OAuthSubject != "subject-a2" {
 			t.Fatalf("relinked=%+v err=%v", relinked, err)
 		}
-		if found, err := postgres.FindUserByOAuth(ctx, "google", "subject-a"); err != nil || found != nil {
+		if found, err := postgres.FindUserByOAuth(ctx, "google", "old"); err != nil || found != nil {
 			t.Fatalf("old identity still resolves: %+v err=%v", found, err)
 		}
-		first = relinked
 	})
 
 	t.Run("identity and email owned by different users conflict", func(t *testing.T) {
@@ -321,4 +330,29 @@ func TestAuthPostgresIntegration(t *testing.T) {
 			t.Fatalf("unexpired session removed: %v", err)
 		}
 	})
+}
+
+// commitWhileBlocked runs write on a separate connection, releasing the test
+// transaction only once PostgreSQL confirms that write is waiting for it.
+func commitWhileBlocked(t *testing.T, ctx context.Context, conn *pgx.Conn, write func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- write() }()
+	// Observe actual contention instead of assuming how long a worker needs.
+	for {
+		var waiting bool
+		if err := conn.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("write bypassed the vehicle lock: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	execSQL(t, ctx, conn, `COMMIT`)
+	return <-done
 }

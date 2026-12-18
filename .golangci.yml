@@ -12,6 +12,16 @@ linters:
     - bodyclose
     - unused
     - errorlint
+    - depguard
+  settings:
+    depguard:
+      rules:
+        command-logging:
+          files:
+            - "**/cmd/**/*.go"
+          deny:
+            - pkg: "log$"
+              desc: "Use log/slog for command output"
   exclusions:
     generated: strict
     presets: []

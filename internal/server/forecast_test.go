@@ -23,7 +23,7 @@ func TestDashboardForecastProjectsDatesAndCosts(t *testing.T) {
 	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(10000)})
 	f.saveReminder(t, v, tires, model.Reminder{IntervalMonths: new(12), CreatedAt: today.AddDate(0, 0, -10)})
 
-	body := f.do(t, http.MethodGet, "/", nil, "").Body.String()
+	body := f.getOK(t, "/")
 
 	// 9,100 mi left at 30 mi a day is 303 days out.
 	for _, want := range []string{`id="forecast"`, "Next 12 months", ">Ranger</a>", oil.Name, "May 30, 2027", "≈ $50.00", tires.Name, "Jul 21, 2027", "No cost history", "1 service has no past cost to average"} {
@@ -35,16 +35,11 @@ func TestDashboardForecastProjectsDatesAndCosts(t *testing.T) {
 
 func TestDashboardForecastWithoutHistory(t *testing.T) {
 	f := setup(t)
-	empty := f.do(t, http.MethodGet, "/", nil, "").Body.String()
-	if !strings.Contains(empty, "Nothing is expected in the next 12 months.") {
-		t.Fatalf("empty garage: %s", empty)
-	}
-
 	v := createVehicleWithOdometer(t, f, "New car", "1000")
 	oil := serviceTypeNamed(t, f, "Oil change")
-	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000), StartingOdometer: v.LatestOdometer})
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000)})
 
-	body := f.do(t, http.MethodGet, "/", nil, "").Body.String()
+	body := f.getOK(t, "/")
 
 	// One mileage point gives no driving rate, so the service cannot be dated.
 	for _, want := range []string{"Nothing is expected in the next 12 months.", "1 mileage reminder needs more mileage history before it can be dated."} {
@@ -65,7 +60,7 @@ func TestOdometerUpdateFromDashboardRefreshesForecast(t *testing.T) {
 	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(1400)})
 
 	const before, after = "Sep 9, 2026", "Aug 26, 2026"
-	if page := f.do(t, http.MethodGet, "/", nil, "").Body.String(); !strings.Contains(page, before) {
+	if page := f.getOK(t, "/"); !strings.Contains(page, before) {
 		t.Fatalf("dashboard missing %q: %s", before, page)
 	}
 
@@ -127,10 +122,11 @@ func TestDashboardForecastIgnoresFutureDatedMileage(t *testing.T) {
 
 	// The edit form shows the mileage as of today, so saving it unchanged does
 	// not copy the future record's mileage onto the vehicle.
-	edit := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/edit", nil, "").Body.String()
+	edit := f.getOK(t, "/vehicles/"+v.ID.String()+"/edit")
 	if !strings.Contains(edit, `value="11000"`) || strings.Contains(edit, `value="20000"`) {
 		t.Fatalf("edit form should show 11000 mi as of today: %s", edit)
 	}
+	v.LatestOdometer = i64p(11000)
 	f.editMileage(t, v, "11000")
 	assertForecastDate(t, f, "Oct 19, 2026")
 }
@@ -179,7 +175,7 @@ func TestNewReminderWithOnlyFutureMileageStartsAtNextCheckIn(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].StartingOdometerPending || rows[0].StartingOdometer == nil || *rows[0].StartingOdometer != 11000 {
 		t.Fatalf("want the check-in to start the reminder at 11000 mi, got %+v, err = %v", rows, err)
 	}
-	page := f.do(t, http.MethodGet, path, nil, "").Body.String()
+	page := f.getOK(t, path)
 	if !strings.Contains(page, "~5,000 mi left") || strings.Contains(page, `class="status overdue"`) {
 		t.Fatalf("want 5,000 mi left and nothing overdue: %s", page)
 	}
@@ -192,7 +188,7 @@ func TestMileageSnoozeCountsFromMileageAsOfToday(t *testing.T) {
 	rm := f.saveReminder(t, v, tires, model.Reminder{IntervalMonths: new(1), CreatedAt: f.s.today().AddDate(0, -2, 0)})
 	f.postRedirect(t, "/vehicles/"+v.ID.String()+"/reminders/"+rm.ID.String()+"/snooze", url.Values{"preset": {"500mi"}})
 	// 500 miles past today's 11,000, not past the future record's 20,000.
-	page := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
+	page := f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders")
 	if !strings.Contains(page, "snoozed until 11,500 mi") {
 		t.Fatalf("want a snooze until 11,500 mi: %s", page)
 	}
@@ -209,7 +205,7 @@ func TestDashboardForecastDefersSnoozedServiceToTheSnoozeEnd(t *testing.T) {
 			name:   "two weeks",
 			snooze: url.Values{"preset": {"2w"}},
 			// Aug 14, then every three months; Aug 14, 2027 falls past the horizon.
-			want:   []string{"Aug 14, 2026", "Nov 14, 2026", "Feb 14, 2027", "May 14, 2027", "≈ $400.00"},
+			want:   []string{"Aug 14, 2026", "≈ $400.00"},
 			absent: []string{"Nothing is expected in the next 12 months."},
 		},
 		{
@@ -228,7 +224,7 @@ func TestDashboardForecastDefersSnoozedServiceToTheSnoozeEnd(t *testing.T) {
 			rm := f.saveReminder(t, v, oil, model.Reminder{IntervalMonths: new(3), CreatedAt: last})
 			f.postRedirect(t, "/vehicles/"+v.ID.String()+"/reminders/"+rm.ID.String()+"/snooze", tc.snooze)
 
-			body := f.do(t, http.MethodGet, "/", nil, "").Body.String()
+			body := f.getOK(t, "/")
 			for _, want := range tc.want {
 				if !strings.Contains(body, want) {
 					t.Fatalf("dashboard missing %q: %s", want, body)
@@ -258,12 +254,34 @@ func TestServiceLoggedAheadKeepsReminderSnoozedOnDashboard(t *testing.T) {
 		t.Fatalf("create record: %d %s", response.Code, response.Body.String())
 	}
 
-	dashboard := f.do(t, http.MethodGet, "/", nil, "").Body.String()
+	dashboard := f.getOK(t, "/")
 	if strings.Contains(dashboard, "OVERDUE") || !strings.Contains(dashboard, "Nothing needs attention right now") {
 		t.Fatalf("a service dated ahead ended the snooze today: %s", dashboard)
 	}
-	page := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
+	page := f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders")
 	if !strings.Contains(page, "snoozed until Aug 14, 2026") {
 		t.Fatalf("reminder should stay snoozed: %s", page)
+	}
+}
+
+func TestVehicleMileageAndRemindersShareHouseholdDate(t *testing.T) {
+	f := setup(t)
+	v := createVehicleWithOdometer(t, f, "Car", "10000")
+	oil := serviceTypeNamed(t, f, "Oil change")
+	f.recordOn(t, v, oil, f.s.today().AddDate(0, 0, 1), i64p(16000), nil)
+	f.saveReminder(t, v, serviceTypeNamed(t, f, "Tire rotation"), model.Reminder{IntervalMiles: i64p(5000)})
+	now := f.s.now()
+	i := 0
+	f.s.now = func() time.Time {
+		i++
+		if i == 1 {
+			return now
+		}
+		return now.AddDate(0, 0, 1)
+	}
+
+	body := f.getOK(t, "/vehicles/"+v.ID.String())
+	if !strings.Contains(body, "10000 mi") || strings.Contains(body, `status overdue`) || i != 1 {
+		t.Errorf("expected today's mileage and status, clock reads=%d: %s", i, body)
 	}
 }

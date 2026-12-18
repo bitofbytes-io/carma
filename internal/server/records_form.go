@@ -12,12 +12,13 @@ import (
 )
 
 func (s *Server) newRecord(response http.ResponseWriter, request *http.Request) {
-	vehicle, err := s.getVehicle(request)
+	today := s.today()
+	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
 		return
 	}
-	record, logAgainFrom, err := s.draftRecord(request, vehicle)
+	record, logAgainFrom, err := s.draftRecord(request, vehicle, today)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -36,8 +37,8 @@ func (s *Server) newRecord(response http.ResponseWriter, request *http.Request) 
 // that vehicle's record; the date stays today and the odometer is the latest
 // mileage the vehicle page shows. Receipts are not copied, and the source row
 // is only read.
-func (s *Server) draftRecord(request *http.Request, vehicle model.Vehicle) (model.Record, string, error) {
-	draft := model.Record{OccurredOn: s.today()}
+func (s *Server) draftRecord(request *http.Request, vehicle model.Vehicle, today time.Time) (model.Record, string, error) {
+	draft := model.Record{OccurredOn: today}
 	if strings.TrimSpace(request.URL.Query().Get("from")) == "" {
 		return draft, "", nil
 	}
@@ -59,7 +60,7 @@ func (s *Server) repeatSource(request *http.Request, vehicleID uuid.UUID) (model
 	if err != nil {
 		return model.Record{}, repository.ErrNotFound
 	}
-	source, _, err := s.store.GetRecord(request.Context(), id)
+	source, err := s.store.RecordByID(request.Context(), id)
 	if err != nil {
 		return model.Record{}, err
 	}
@@ -78,7 +79,7 @@ func copyInt64(value *int64) *int64 {
 }
 
 func (s *Server) editRecord(response http.ResponseWriter, request *http.Request) {
-	record, _, err := s.getRecord(request)
+	record, err := s.recordByID(request)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -112,63 +113,56 @@ func (s *Server) recordFormData(request *http.Request, vehicle model.Vehicle, re
 	return data, err
 }
 
+func optionalMileage(raw string) (*int64, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	miles, err := model.ParseOdometerMiles(strings.ReplaceAll(raw, ",", ""))
+	if err != nil {
+		return nil, err
+	}
+	return &miles, nil
+}
+
 func recordFromForm(request *http.Request) (model.Record, string) {
 	record := model.Record{Vendor: strings.TrimSpace(request.FormValue("vendor")), Notes: strings.TrimSpace(request.FormValue("notes"))}
-	msg := ""
-	var err error
-	if record.OccurredOn, err = time.Parse("2006-01-02", request.FormValue("occurred_on")); err != nil {
-		msg = "Date is required."
-	}
-	if id, err := uuid.Parse(request.FormValue("service_type_id")); err != nil {
+	var msg string
+	invalid := func(message string) {
 		if msg == "" {
-			msg = "Service type is required."
+			msg = message
 		}
-	} else {
-		record.ServiceTypeID = id
 	}
-	if raw := strings.TrimSpace(request.FormValue("odometer")); raw != "" {
-		n, err := model.ParseOdometerMiles(strings.ReplaceAll(raw, ",", ""))
-		if err != nil {
-			if msg == "" {
-				msg = "Odometer must be a non-negative whole number."
-			}
-		} else {
-			record.OdometerMiles = &n
-		}
+	var err error
+	if record.OccurredOn, err = time.Parse(time.DateOnly, request.FormValue("occurred_on")); err != nil {
+		invalid("Date is required.")
+	}
+	if record.ServiceTypeID, err = uuid.Parse(request.FormValue("service_type_id")); err != nil {
+		invalid("Service type is required.")
+	}
+	if record.OdometerMiles, err = optionalMileage(request.FormValue("odometer")); err != nil {
+		invalid("Odometer must be a non-negative whole number.")
 	}
 	if raw := strings.TrimSpace(request.FormValue("cost")); raw != "" {
-		n, err := model.ParseCents(raw)
+		cents, err := model.ParseCents(raw)
 		if err != nil {
-			if msg == "" {
-				msg = "Cost must be a non-negative amount with at most two decimals."
-			}
+			invalid("Cost must be a non-negative amount with at most two decimals.")
 		} else {
-			record.CostCents = &n
+			record.CostCents = &cents
 		}
 	}
 	if raw := strings.TrimSpace(request.FormValue("warranty_until")); raw != "" {
-		date, err := time.Parse("2006-01-02", raw)
+		date, err := time.Parse(time.DateOnly, raw)
 		if err != nil {
-			if msg == "" {
-				msg = "Warranty end date must be a valid date."
-			}
+			invalid("Warranty end date must be a valid date.")
 		} else {
 			record.WarrantyUntilOn = &date
-			// A missing or invalid service date already set msg.
-			if !record.OccurredOn.IsZero() && msg == "" && model.ValidateWarranty(record.OccurredOn, &date) != nil {
-				msg = "Warranty end date cannot be before the service date."
+			if !record.OccurredOn.IsZero() && model.ValidateWarranty(record.OccurredOn, &date) != nil {
+				invalid("Warranty end date cannot be before the service date.")
 			}
 		}
 	}
-	if raw := strings.TrimSpace(request.FormValue("warranty_miles")); raw != "" {
-		n, err := model.ParseOdometerMiles(strings.ReplaceAll(raw, ",", ""))
-		if err != nil {
-			if msg == "" {
-				msg = "Warranty mileage must be a non-negative whole number."
-			}
-		} else {
-			record.WarrantyUntilMiles = &n
-		}
+	if record.WarrantyUntilMiles, err = optionalMileage(request.FormValue("warranty_miles")); err != nil {
+		invalid("Warranty mileage must be a non-negative whole number.")
 	}
 	return record, msg
 }

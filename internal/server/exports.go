@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 
 	carmaexport "github.com/bitofbytes-io/carma/internal/export"
 	"github.com/bitofbytes-io/carma/internal/model"
@@ -13,22 +14,28 @@ import (
 	"github.com/google/uuid"
 )
 
+func exportFilename(name, format string, today time.Time) string {
+	return "carma-" + slug(name) + "-" + today.Format(time.DateOnly) + "." + format
+}
+
 func (s *Server) vehicleCSV(response http.ResponseWriter, request *http.Request) {
-	vehicle, err := s.getVehicle(request)
+	today := s.today()
+	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
 		return
 	}
-	s.writeCSV(response, request, recordQuery(request, &vehicle.ID), "carma-"+slug(vehicle.Nickname)+"-"+s.now().Format("2006-01-02")+".csv")
+	s.writeCSV(response, request, recordQuery(request, &vehicle.ID), exportFilename(vehicle.Nickname, "csv", today))
 }
 
 func (s *Server) vehicleXLSX(response http.ResponseWriter, request *http.Request) {
-	vehicle, err := s.getVehicle(request)
+	today := s.today()
+	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
 		return
 	}
-	s.writeXLSX(response, request, historyExportQuery(request, &vehicle.ID), "carma-"+slug(vehicle.Nickname)+"-"+s.now().Format("2006-01-02")+".xlsx")
+	s.writeXLSX(response, request, historyExportQuery(request, &vehicle.ID), exportFilename(vehicle.Nickname, "xlsx", today))
 }
 
 func (s *Server) vehicleHistory(response http.ResponseWriter, request *http.Request) {
@@ -42,7 +49,8 @@ func (s *Server) vehicleHistory(response http.ResponseWriter, request *http.Requ
 
 // Both history pages show the vehicle's full service history, oldest first.
 func (s *Server) historyPageData(request *http.Request) (ui.PageData, error) {
-	vehicle, err := s.getVehicle(request)
+	today := s.today()
+	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		return ui.PageData{}, err
 	}
@@ -56,17 +64,17 @@ func (s *Server) historyPageData(request *http.Request) (ui.PageData, error) {
 		return ui.PageData{}, err
 	}
 	data.History = carmaexport.Summarize(data.Records)
-	data.Generated = s.today()
-	data.WarrantyActive = s.warrantyActive(data.Records, vehicle)
+	data.Generated = today
+	data.WarrantyActive = warrantyActive(data.Records, vehicle, today)
 	return data, nil
 }
 
 func (s *Server) globalCSV(response http.ResponseWriter, request *http.Request) {
-	s.writeCSV(response, request, recordQuery(request, nil), "carma-all-records-"+s.now().Format("2006-01-02")+".csv")
+	s.writeCSV(response, request, recordQuery(request, nil), exportFilename("all-records", "csv", s.today()))
 }
 
 func (s *Server) globalXLSX(response http.ResponseWriter, request *http.Request) {
-	s.writeXLSX(response, request, historyExportQuery(request, nil), "carma-all-records-"+s.now().Format("2006-01-02")+".xlsx")
+	s.writeXLSX(response, request, historyExportQuery(request, nil), exportFilename("all-records", "xlsx", s.today()))
 }
 
 // historyExportQuery is the printable history list with the records view's

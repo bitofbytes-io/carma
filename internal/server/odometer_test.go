@@ -31,7 +31,7 @@ func TestOdometerUpdateFromDashboardSwapsCardAndAttention(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
 	oil := serviceTypeNamed(t, f, "Oil change")
-	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000), StartingOdometerPending: true})
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000)})
 	f.addReading(t, v, f.s.today(), 10000)
 
 	dashboard := f.do(t, http.MethodGet, "/", nil, "")
@@ -62,10 +62,10 @@ func TestMileageProjectionOnDashboardAndReminders(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
 	oil := serviceTypeNamed(t, f, "Oil change")
-	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000), StartingOdometerPending: true})
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000)})
 	today := f.s.today()
 	f.addReading(t, v, today.AddDate(0, 0, -60), 10000)
-	page := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
+	page := f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders")
 	if !strings.Contains(page, "~5,000 mi left · log mileage again to estimate a date") {
 		t.Fatalf("reminders page missing estimate hint: %s", page)
 	}
@@ -75,11 +75,11 @@ func TestMileageProjectionOnDashboardAndReminders(t *testing.T) {
 	f.recordOn(t, v, tires, today.AddDate(0, 0, -45), i64p(13000), nil)
 	f.addReading(t, v, today, 14000)
 	want := "~1,000 mi left, est. Aug 18"
-	dashboard := f.do(t, http.MethodGet, "/", nil, "").Body.String()
+	dashboard := f.getOK(t, "/")
 	if !strings.Contains(dashboard, "DUE SOON") || !strings.Contains(dashboard, want) {
 		t.Fatalf("dashboard missing projection %q: %s", want, dashboard)
 	}
-	page = f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
+	page = f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders")
 	if !strings.Contains(page, want) || !strings.Contains(page, "due-soon") {
 		t.Fatalf("reminders page missing projection %q: %s", want, page)
 	}
@@ -89,10 +89,10 @@ func TestVehicleMileageFeedsProjection(t *testing.T) {
 	f := setup(t)
 	v := createVehicleWithOdometer(t, f, "Ranger", "1102")
 	oil := serviceTypeNamed(t, f, "Oil change")
-	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(10000), StartingOdometer: v.LatestOdometer})
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(10000)})
 	reminders := func() string {
 		t.Helper()
-		return f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
+		return f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders")
 	}
 	today := f.s.today()
 	want := "~10,000 mi left · log mileage again on or after Aug 14 to estimate a date"
@@ -163,7 +163,7 @@ func TestCheckInAfterVehicleMileageGivesProjection(t *testing.T) {
 	f := setup(t)
 	v := createVehicleWithOdometer(t, f, "Ranger", "1102")
 	oil := serviceTypeNamed(t, f, "Oil change")
-	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(10000), StartingOdometer: v.LatestOdometer})
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(10000)})
 	created := f.s.today()
 
 	// Follow the hint with a check-in 20 days later.
@@ -178,29 +178,29 @@ func TestCheckInAfterVehicleMileageGivesProjection(t *testing.T) {
 		t.Fatalf("points=%+v, want the vehicle's 1102 mi and the 1702 mi check-in", points)
 	}
 	want := "~9,400 mi left, est. Jun 29, 2027"
-	if page := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String(); !strings.Contains(page, want) {
+	if page := f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders"); !strings.Contains(page, want) {
 		t.Fatalf("reminders page missing %q: %s", want, page)
 	}
 }
 
-func TestVehicleSaveDatesMileageCopiedFromRecord(t *testing.T) {
+func TestVehicleSaveKeepsRecordAndVehicleMileagePoints(t *testing.T) {
 	f := setup(t)
 	v := createVehicleWithOdometer(t, f, "Ranger", "1000")
 	today := f.s.today()
 	oil := serviceTypeNamed(t, f, "Oil change")
 	recordOn := today.AddDate(0, 0, 20)
 	f.recordOn(t, v, oil, recordOn, i64p(1500), nil)
-	// The edit form shows the record's higher mileage; saving it a week later
-	// must date it by the record, not keep the 1000 mi date or use today.
+	// Saving a nickname leaves both dated points intact.
 	now := f.s.now
 	f.s.now = func() time.Time { return now().AddDate(0, 0, 27) }
+	v.LatestOdometer = i64p(1500)
 	f.editMileage(t, v, "1500")
 	points, err := f.store.ListMileagePoints(t.Context(), []uuid.UUID{v.ID}, today.AddDate(-1, 0, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(points) != 1 || !points[0].On.Equal(recordOn) || points[0].Miles != 1500 {
-		t.Fatalf("points=%+v, want only the record's 1500 mi on %s", points, recordOn.Format("Jan 2"))
+	if len(points) != 2 || !points[0].On.Equal(today) || points[0].Miles != 1000 || !points[1].On.Equal(recordOn) || points[1].Miles != 1500 {
+		t.Fatalf("points=%+v, want the original point and the record's 1500 mi on %s", points, recordOn.Format("Jan 2"))
 	}
 }
 
@@ -259,5 +259,22 @@ func TestOdometerUpdateFromVehiclePage(t *testing.T) {
 	}
 	if response = postOdometer(t, f, uuid.New(), url.Values{"odometer_miles": {"1"}}, false); response.Code != http.StatusNotFound {
 		t.Fatalf("missing vehicle status=%d", response.Code)
+	}
+}
+
+func TestOdometerErrorKeepsCardAtRequestDate(t *testing.T) {
+	f := setup(t)
+	v := createVehicleWithOdometer(t, f, "Wagon", "10000")
+	f.recordOn(t, v, serviceTypeNamed(t, f, "Oil change"), f.s.today().AddDate(0, 0, 1), i64p(16000), nil)
+	now := f.s.now()
+	f.s.now = func() time.Time {
+		current := now
+		now = now.AddDate(0, 0, 1)
+		return current
+	}
+	w := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"oops"}}, true)
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, "10000 mi") || !strings.Contains(body, "Mileage must be") || strings.Contains(body, "16000 mi") {
+		t.Fatalf("dashboard error crossed the date boundary: %d %s", w.Code, body)
 	}
 }

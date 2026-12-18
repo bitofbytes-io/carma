@@ -51,11 +51,12 @@ func insertAttachments(ctx context.Context, tx pgx.Tx, recordID uuid.UUID, attac
 	return nil
 }
 
-func (p *Postgres) DeleteAttachment(ctx context.Context, id uuid.UUID) (string, error) {
+func (p *Postgres) DeleteAttachment(ctx context.Context, id uuid.UUID) (uuid.UUID, string, error) {
 	var key string
-	err := p.pool.QueryRow(ctx, `DELETE FROM attachments WHERE id=$1 RETURNING storage_key`, id).Scan(&key)
+	var recordID uuid.UUID
+	err := p.pool.QueryRow(ctx, `DELETE FROM attachments WHERE id=$1 RETURNING record_id,storage_key`, id).Scan(&recordID, &key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
 	}
-	return key, err
+	return recordID, key, err
 }

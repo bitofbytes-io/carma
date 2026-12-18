@@ -21,7 +21,7 @@ type ReminderDigest struct {
 	WeekStart  time.Time
 	ReservedAt time.Time
 	Recipients []string
-	// Recalls are the new recall campaigns the digest announces. Reserving the
-	// digest marks them notified, and releasing it clears that again.
-	Recalls []RecallKey
+	// Recalls is the snapshot rendered into this message. A reservation
+	// validates it, and relay acceptance makes its notifications permanent.
+	Recalls []Recall
 }

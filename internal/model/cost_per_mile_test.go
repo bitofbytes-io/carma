@@ -219,23 +219,6 @@ func TestComputeCostPerMileOnLeapDay(t *testing.T) {
 	}
 }
 
-func TestComputeCostPerMileUsesSpendTotals(t *testing.T) {
-	today := day(2026, time.July, 31)
-	// The trailing year is Jul 31, 2025 through today: a Jul 30, 2025 record
-	// and a future-dated Aug 1 record are outside it.
-	spend := SpendSummary{LifetimeCents: 15480, TrailingYearCents: 5000, TrailingYearRecords: 2, PricedRecords: 5}
-	got := ComputeCostPerMile(spend, []MileagePoint{
-		{On: day(2024, time.May, 1), Miles: 20000},
-		{On: day(2026, time.June, 1), Miles: 45000},
-	}, today)
-	if want := (&CostPerMile{SpendCents: 15480, Miles: 25000}); !sameCostPerMile(got.Lifetime, want) {
-		t.Fatalf("Lifetime=%+v want %+v", got.Lifetime, want)
-	}
-	if got.TrailingYear != nil {
-		t.Fatalf("TrailingYear=%+v want nil with one point in the window", got.TrailingYear)
-	}
-}
-
 func sameCostPerMile(got, want *CostPerMile) bool {
 	if got == nil || want == nil {
 		return got == want

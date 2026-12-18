@@ -59,9 +59,8 @@
   class="upload inline-upload">
   <label>
     Add receipts
-    <input type="file" name="receipts" multiple accept="application/pdf,image/jpeg,image/png,image/webp,image/heic"
-      capture="environment">
-  </label>
+    {{template "receipt-input" .}}
+    </label>
   <button class="secondary">Upload</button>
 </form>
 </section>{{end}}

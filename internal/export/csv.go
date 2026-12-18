@@ -36,15 +36,7 @@ func CSV(w io.Writer, records []model.Record) error {
 }
 
 func formatCents(cents int64) string {
-	whole, remainder := cents/100, cents%100
-	sign := ""
-	if cents < 0 {
-		sign = "-"
-		whole = -whole
-		remainder = -remainder
-	}
-	fraction := strconv.FormatInt(remainder+100, 10)[1:]
-	return sign + strconv.FormatInt(whole, 10) + "." + fraction
+	return model.FormatCents(cents, "")
 }
 
 func spreadsheetText(value string) string {

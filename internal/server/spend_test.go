@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -34,7 +35,7 @@ func TestVehiclePageShowsSpendSummary(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatalf("vehicle page: %d %s", page.Code, page.Body.String())
 	}
-	body := page.Body.String()
+	body := regexp.MustCompile(`>\s+<`).ReplaceAllString(page.Body.String(), "><")
 	for _, want := range []string{`id="spending"`, "2026 so far</dt><dd>$450.50", "All time</dt><dd>$549.50", "Records with a cost</dt><dd>3", "<td>" + types[0].Name + "</td><td class=\"number\">3</td><td class=\"number\">$450.50</td><td class=\"number\">$549.50</td>"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("vehicle page missing %q: %s", want, body)

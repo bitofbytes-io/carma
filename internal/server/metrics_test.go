@@ -68,53 +68,6 @@ func TestUploadResultClassifiesSaveErrors(t *testing.T) {
 	}
 }
 
-func TestUploadsAreCountedByKindAndResult(t *testing.T) {
-	f := setup(t)
-	m := metrics.New()
-	f.s.EnableMetrics(m)
-	f.router = f.s.Router()
-
-	photo := []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10}
-	b, ct := multipartFormBody(t, map[string]string{"nickname": "Outback"}, "photo", "car.jpg", photo)
-	if w := f.do(t, http.MethodPost, "/vehicles", b, ct); w.Code != http.StatusSeeOther {
-		t.Fatalf("create vehicle status=%d body=%s", w.Code, w.Body.String())
-	}
-	// A valid photo discarded with an invalid form is not stored.
-	b, ct = multipartFormBody(t, map[string]string{"nickname": "Outback", "year": "1800"}, "photo", "car.jpg", photo)
-	if w := f.do(t, http.MethodPost, "/vehicles", b, ct); w.Code != http.StatusBadRequest {
-		t.Fatalf("invalid vehicle form status=%d", w.Code)
-	}
-	vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today())
-	if err != nil || len(vehicles) != 1 {
-		t.Fatalf("vehicles=%v err=%v", vehicles, err)
-	}
-	types, err := f.store.ListServiceTypes(t.Context())
-	if err != nil || len(types) == 0 {
-		t.Fatalf("service types=%v err=%v", types, err)
-	}
-	// The PDF saved before the unsupported file is cleaned up with it.
-	b, ct = multipartFormBodyFiles(t, map[string]string{"occurred_on": "2026-07-30", "service_type_id": types[0].ID.String(), "odometer": "1000"},
-		"receipts", []namedFile{{"receipt.pdf", []byte("%PDF-1.7\nreceipt")}, {"notes.txt", []byte("plain text")}})
-	if w := f.do(t, http.MethodPost, "/vehicles/"+vehicles[0].ID.String()+"/records", b, ct); w.Code != http.StatusBadRequest {
-		t.Fatalf("unsupported receipt status=%d", w.Code)
-	}
-
-	body := scrapeMetrics(t, m)
-	for _, series := range []string{
-		`carma_uploads_total{kind="vehicle_photo",result="success"} 1`,
-		`carma_uploads_total{kind="vehicle_photo",result="rejected"} 1`,
-		`carma_uploads_total{kind="receipt",result="rejected"} 2`,
-		`http_requests_total{code="303",method="POST",route="/vehicles"} 1`,
-	} {
-		if !strings.Contains(body, series) {
-			t.Errorf("missing series %q in\n%s", series, body)
-		}
-	}
-	if strings.Contains(body, `carma_uploads_total{kind="receipt",result="success"}`) {
-		t.Errorf("discarded receipt counted as stored in\n%s", body)
-	}
-}
-
 func assertUploadCounts(t *testing.T, m *metrics.Metrics, kind string, success, failure, rejected int) {
 	t.Helper()
 	body := scrapeMetrics(t, m)
@@ -139,12 +92,16 @@ func TestUploadsCountOnceAfterEachSuccessfulDatabaseWrite(t *testing.T) {
 	f := setup(t)
 	m := metrics.New()
 	f.s.EnableMetrics(m)
+	f.router = f.s.Router()
 	photo := []byte("\x89PNG\r\n\x1a\nphoto")
 	b, ct := multipartFormBody(t, map[string]string{"nickname": "Outback"}, "photo", "car.png", photo)
 	if w := f.do(t, http.MethodPost, "/vehicles", b, ct); w.Code != http.StatusSeeOther {
 		t.Fatal(w.Body.String())
 	}
 	assertUploadCounts(t, m, "vehicle_photo", 1, 0, 0)
+	if body := scrapeMetrics(t, m); !strings.Contains(body, `http_requests_total{code="303",method="POST",route="/vehicles"} 1`) {
+		t.Errorf("missing POST /vehicles metric: %s", body)
+	}
 	vehicles, err := f.store.ListVehicles(t.Context(), false, f.s.today())
 	if err != nil || len(vehicles) != 1 {
 		t.Fatalf("vehicles=%v err=%v", vehicles, err)

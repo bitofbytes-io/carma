@@ -57,7 +57,7 @@ func run(args []string, output io.Writer) error {
 		return err
 	}
 	defer store.Close()
-	sender, err := mailer.NewSMTP(cfg.ReminderEmail.SMTPHost, cfg.ReminderEmail.SMTPUsername, cfg.ReminderEmail.SMTPPassword, cfg.ReminderEmail.FromAddress, cfg.ReminderEmail.FromName)
+	sender, err := mailer.FromConfig(cfg.ReminderEmail)
 	if err != nil {
 		return err
 	}
@@ -76,7 +76,14 @@ func run(args []string, output io.Writer) error {
 // send instead of sending it.
 func runDigest(ctx context.Context, runner *reminderemail.DigestRunner, dryRun bool, output io.Writer) error {
 	report, err := runner.Run(ctx, reminderemail.DigestOptions{DryRun: dryRun})
-	_, printErr := fmt.Fprintf(output, "week_start=%s overdue=%d due_soon=%d new_recalls=%d recipients=%d already_sent=%t too_early=%t sent=%t lock_contended=%t dry_run=%t\n", report.WeekStart.Format(time.DateOnly), report.Overdue, report.DueSoon, report.NewRecalls, report.RecipientCount, report.AlreadySent, report.TooEarly, report.Sent, report.LockContended, dryRun)
+	return printDigestReport(output, report, dryRun, err)
+}
+
+func printDigestReport(output io.Writer, report reminderemail.DigestReport, dryRun bool, err error) error {
+	_, printErr := fmt.Fprintf(output, "week_start=%s overdue=%d due_soon=%d new_recalls=%d recipients=%d already_sent=%t unconfirmed=%t too_early=%t sent=%t lock_contended=%t dry_run=%t\n", report.WeekStart.Format(time.DateOnly), report.Overdue, report.DueSoon, report.NewRecalls, report.RecipientCount, report.AlreadySent, report.Unconfirmed, report.TooEarly, report.Sent, report.LockContended, dryRun)
+	if report.Unconfirmed && err == nil {
+		err = errors.New("this week's digest is reserved but delivery is unconfirmed. Check relay logs")
+	}
 	if dryRun && report.Message != nil && printErr == nil {
 		_, printErr = fmt.Fprintf(output, "\nSubject: %s\n\n%s\n", report.Message.Subject, report.Message.Body)
 	}

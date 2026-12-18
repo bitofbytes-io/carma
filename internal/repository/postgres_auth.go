@@ -15,13 +15,17 @@ const userCols = `id, oauth_provider, oauth_subject, email, display_name, avatar
 
 const userUpsertAdvisoryLockID int64 = 0x4341524d41555352 // "CARMAUSR"
 
-func scanUser(row pgx.Row) (*model.User, error) {
-	var user model.User
-	err := row.Scan(
+func readUser(row pgx.Row, user *model.User) error {
+	return row.Scan(
 		&user.ID, &user.OAuthProvider, &user.OAuthSubject,
 		&user.Email, &user.DisplayName, &user.AvatarURL,
 		&user.CreatedAt, &user.UpdatedAt, &user.LastLoginAt,
 	)
+}
+
+func scanUser(row pgx.Row) (*model.User, error) {
+	var user model.User
+	err := readUser(row, &user)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -88,7 +92,7 @@ func (p *Postgres) UpsertUser(ctx context.Context, user model.User) (model.User,
 	}
 	switch {
 	case persistedID != uuid.Nil:
-		err = tx.QueryRow(
+		err = readUser(tx.QueryRow(
 			ctx, `UPDATE users SET
 			oauth_provider=$2,
 			oauth_subject=$3,
@@ -103,13 +107,9 @@ func (p *Postgres) UpsertUser(ctx context.Context, user model.User) (model.User,
 			user.OAuthProvider, user.OAuthSubject, user.Email,
 			user.DisplayName, user.AvatarURL, user.UpdatedAt,
 			user.LastLoginAt,
-		).Scan(
-			&user.ID, &user.OAuthProvider, &user.OAuthSubject,
-			&user.Email, &user.DisplayName, &user.AvatarURL,
-			&user.CreatedAt, &user.UpdatedAt, &user.LastLoginAt,
-		)
+		), &user)
 	default:
-		err = tx.QueryRow(
+		err = readUser(tx.QueryRow(
 			ctx, `INSERT INTO users(id,oauth_provider,oauth_subject,email,display_name,avatar_url,created_at,updated_at,
 			last_login_at)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
@@ -118,11 +118,7 @@ func (p *Postgres) UpsertUser(ctx context.Context, user model.User) (model.User,
 			user.OAuthProvider, user.OAuthSubject, user.Email,
 			user.DisplayName, user.AvatarURL, user.CreatedAt,
 			user.UpdatedAt, user.LastLoginAt,
-		).Scan(
-			&user.ID, &user.OAuthProvider, &user.OAuthSubject,
-			&user.Email, &user.DisplayName, &user.AvatarURL,
-			&user.CreatedAt, &user.UpdatedAt, &user.LastLoginAt,
-		)
+		), &user)
 	}
 	if err != nil {
 		return user, err

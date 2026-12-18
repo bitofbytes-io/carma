@@ -6,14 +6,11 @@ import (
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
-	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/google/uuid"
 )
 
-// fakeSessions keeps users and sessions in memory for Service tests. It
-// implements only the user and session methods; any other Store method panics.
+// fakeSessions keeps users and sessions in memory for Service tests.
 type fakeSessions struct {
-	repository.Store
 	mu       sync.Mutex
 	users    map[uuid.UUID]model.User
 	sessions map[string]model.Session // by token hash
@@ -23,31 +20,15 @@ func newFakeSessions() *fakeSessions {
 	return &fakeSessions{users: map[uuid.UUID]model.User{}, sessions: map[string]model.Session{}}
 }
 
-func (f *fakeSessions) FindUserByOAuth(_ context.Context, provider, subject string) (*model.User, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, u := range f.users {
-		if u.OAuthProvider == provider && u.OAuthSubject == subject {
-			return &u, nil
-		}
-	}
-	return nil, nil
-}
-
-func (f *fakeSessions) FindUserByEmail(_ context.Context, email string) (*model.User, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, u := range f.users {
-		if u.Email == email {
-			return &u, nil
-		}
-	}
-	return nil, nil
-}
-
 func (f *fakeSessions) UpsertUser(_ context.Context, u model.User) (model.User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for _, existing := range f.users {
+		if existing.OAuthProvider == u.OAuthProvider && existing.OAuthSubject == u.OAuthSubject {
+			u.ID, u.CreatedAt = existing.ID, existing.CreatedAt
+			break
+		}
+	}
 	f.users[u.ID] = u
 	return u, nil
 }

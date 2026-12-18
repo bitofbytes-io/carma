@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,13 @@ func (s *trackingAssetStore) Save(ctx context.Context, source io.Reader, max int
 func (s *trackingAssetStore) Delete(ctx context.Context, key string) error {
 	s.deletedKey = key
 	return s.Store.Delete(ctx, key)
+}
+
+func (s *trackingAssetStore) assertNoUpload(t *testing.T) {
+	t.Helper()
+	if len(s.savedKeys) != 0 || s.deletedKey != "" {
+		t.Fatalf("saved=%v deleted=%s", s.savedKeys, s.deletedKey)
+	}
 }
 
 func (s *trackingAssetStore) assertSingleUploadDeleted(t *testing.T) {
@@ -118,6 +126,15 @@ func (f fixture) do(t *testing.T, method, path string, body io.Reader, contentTy
 		r.Header.Set("Content-Type", contentType)
 	}
 	return f.serve(r)
+}
+
+func (f fixture) getOK(t *testing.T, path string) string {
+	t.Helper()
+	response := f.do(t, http.MethodGet, path, nil, "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET %s returned %d: %s", path, response.Code, response.Body.String())
+	}
+	return response.Body.String()
 }
 
 func (f fixture) postForm(t *testing.T, path string, fields url.Values, htmx bool) *httptest.ResponseRecorder {
@@ -198,7 +215,11 @@ func createVehicle(t *testing.T, f fixture) model.Vehicle {
 
 func (f fixture) editMileage(t *testing.T, v model.Vehicle, miles string) {
 	t.Helper()
-	body, contentType := formBody(t, map[string]string{"nickname": v.Nickname, "current_odometer": miles}, "", nil)
+	original := ""
+	if v.LatestOdometer != nil {
+		original = strconv.FormatInt(*v.LatestOdometer, 10)
+	}
+	body, contentType := formBody(t, map[string]string{"nickname": v.Nickname, "original_odometer": original, "current_odometer": miles}, "", nil)
 	if w := f.do(t, http.MethodPost, "/vehicles/"+v.ID.String(), body, contentType); w.Code != http.StatusSeeOther {
 		t.Fatalf("edit mileage: %d %s", w.Code, w.Body.String())
 	}
@@ -226,7 +247,7 @@ func (f fixture) saveReminder(t *testing.T, v model.Vehicle, service model.Servi
 		r.CreatedAt = f.s.now()
 	}
 	r.UpdatedAt = r.CreatedAt
-	saved, err := f.store.UpsertReminder(t.Context(), r)
+	saved, err := f.store.UpsertReminder(t.Context(), r, f.s.today())
 	if err != nil {
 		t.Fatal(err)
 	}

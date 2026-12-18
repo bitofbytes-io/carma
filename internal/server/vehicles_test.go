@@ -33,7 +33,7 @@ func TestVehicleCurrentOdometerCreateEditAndValidation(t *testing.T) {
 	for _, invalid := range []string{"-1", "1.5", "999999999999999999999"} {
 		b, ct = formBody(t, map[string]string{"nickname": "Ranger", "current_odometer": invalid}, "", nil)
 		response = f.do(t, http.MethodPost, "/vehicles/"+v.ID.String(), b, ct)
-		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "Current odometer must be a nonnegative whole number.") {
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "Current odometer must be a nonnegative whole number.") || !strings.Contains(response.Body.String(), `value="`+invalid+`"`) {
 			t.Fatalf("odometer %q status=%d body=%s", invalid, response.Code, response.Body.String())
 		}
 	}
@@ -188,10 +188,7 @@ func TestVehiclePhotoValidationRerenderUsesPersistedPhoto(t *testing.T) {
 			if err != nil || persisted.PhotoKey != vehicle.PhotoKey {
 				t.Fatalf("validation changed persisted photo: vehicle=%+v err=%v", persisted, err)
 			}
-			tracker.assertSingleUploadDeleted(t)
-			if tracker.deletedKey == vehicle.PhotoKey {
-				t.Fatalf("deleted original photo %q", vehicle.PhotoKey)
-			}
+			tracker.assertNoUpload(t)
 			if hasPhoto {
 				assertUploadExists(t, tracker, vehicle.PhotoKey)
 			}
@@ -201,7 +198,7 @@ func TestVehiclePhotoValidationRerenderUsesPersistedPhoto(t *testing.T) {
 
 func TestArchivedVehiclesPageListsOnlyArchivedVehicles(t *testing.T) {
 	f := setup(t)
-	empty := f.do(t, "GET", "/vehicles/archived", nil, "").Body.String()
+	empty := f.getOK(t, "/vehicles/archived")
 	if !strings.Contains(empty, "No archived vehicles.") {
 		t.Fatalf("empty archived page: %s", empty)
 	}
@@ -241,5 +238,46 @@ func TestSharedGarageAndMobileInputs(t *testing.T) {
 	body := w.Body.String()
 	if !strings.Contains(body, "capture=\"environment\"") || !strings.Contains(body, "multiple") || !strings.Contains(body, "viewport") {
 		t.Fatal("mobile camera-capable form metadata missing")
+	}
+}
+
+func TestStaleEditPreservesCheckInAndRejectsConflictingCorrections(t *testing.T) {
+	f := setup(t)
+	v := createVehicleWithOdometer(t, f, "Old", "10000")
+	path := "/vehicles/" + v.ID.String()
+	if !strings.Contains(f.getOK(t, path+"/edit"), `name="original_odometer" value="10000"`) {
+		t.Fatal("missing original mileage")
+	}
+	f.addReading(t, v, f.s.today(), 12000)
+	// A form opened before the hidden field existed must stay unversioned
+	// even if the first submission fails an unrelated validation check.
+	legacy := map[string]string{"nickname": "", "current_odometer": "10000"}
+	body, ct := formBody(t, legacy, "", nil)
+	if w := f.do(t, http.MethodPost, path, body, ct); w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), `name="original_odometer"`) {
+		t.Fatalf("legacy edit acquired permission to lower mileage: %d", w.Code)
+	}
+	legacy["nickname"] = "Retry"
+	body, ct = formBody(t, legacy, "", nil)
+	if w := f.do(t, http.MethodPost, path, body, ct); w.Code != http.StatusConflict {
+		t.Fatalf("unversioned retry returned %d", w.Code)
+	}
+	edit := func(name, miles string) int {
+		b, ct := formBody(t, map[string]string{"nickname": name, "current_odometer": miles, "original_odometer": "10000"}, "", nil)
+		return f.do(t, http.MethodPost, path, b, ct).Code
+	}
+	if code := edit("Renamed", "10000"); code != http.StatusSeeOther {
+		t.Fatal(code)
+	}
+	if code := edit("Stale", "9000"); code != http.StatusConflict {
+		t.Fatal(code)
+	}
+	got, err := f.store.GetVehicle(t.Context(), v.ID, f.s.today())
+	if err != nil || got.Nickname != "Renamed" || got.LatestOdometer == nil || *got.LatestOdometer != 12000 {
+		t.Fatalf("after edits: %+v %v", got, err)
+	}
+	f.editMileage(t, got, "11000")
+	got, err = f.store.GetVehicle(t.Context(), v.ID, f.s.today())
+	if err != nil || got.LatestOdometer == nil || *got.LatestOdometer != 11000 {
+		t.Fatalf("fresh correction: %+v %v", got, err)
 	}
 }

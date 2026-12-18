@@ -2,8 +2,11 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -37,4 +40,15 @@ func (p *Postgres) PoolStat() *pgxpool.Stat {
 
 func (p *Postgres) Close() {
 	p.pool.Close()
+}
+
+// dateOnly formats t's calendar date in its own location, so a local Monday is
+// stored as that Monday whatever the session time zone.
+func dateOnly(t time.Time) string {
+	return t.Format(time.DateOnly)
+}
+
+func violatesConstraint(err error, code, name string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code && pgErr.ConstraintName == name
 }

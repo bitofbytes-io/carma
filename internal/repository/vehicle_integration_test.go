@@ -123,12 +123,10 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 		if updated.PhotoKey != "concurrent.jpg" || replaced != "" || updated.Nickname != "Renamed" {
 			t.Fatalf("update without upload photo=%q replaced=%q nickname=%q", updated.PhotoKey, replaced, updated.Nickname)
 		}
-		if _, err := connection.Exec(ctx, `UPDATE vehicles SET photo_key='new.jpg' WHERE id=$1`, vehicleID); err != nil {
-			t.Fatal(err)
-		}
 	})
 
 	t.Run("resaving the current photo key replaces nothing", func(t *testing.T) {
+		execSQL(t, ctx, connection, `UPDATE vehicles SET photo_key='new.jpg' WHERE id=$1`, vehicleID)
 		updated, replaced, err := store.UpdateVehicle(ctx, vehicle, testToday)
 		if err != nil || updated.PhotoKey != "new.jpg" || replaced != "" {
 			t.Fatalf("photo=%q replaced=%q err=%v", updated.PhotoKey, replaced, err)
@@ -136,21 +134,24 @@ func TestVehicleUpdatePostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("canceled update preserves saved photo", func(t *testing.T) {
+		execSQL(t, ctx, connection, `UPDATE vehicles SET photo_key='saved.jpg' WHERE id=$1`, vehicleID)
 		canceled, stop := context.WithCancel(ctx)
 		stop()
-		vehicle.PhotoKey = "canceled.jpg"
-		if _, _, err := store.UpdateVehicle(canceled, vehicle, testToday); !errors.Is(err, context.Canceled) {
+		changed := vehicle
+		changed.PhotoKey = "canceled.jpg"
+		if _, _, err := store.UpdateVehicle(canceled, changed, testToday); !errors.Is(err, context.Canceled) {
 			t.Fatalf("canceled update error=%v", err)
 		}
 		persisted, err := store.GetVehicle(ctx, vehicleID, testToday)
-		if err != nil || persisted.PhotoKey != "new.jpg" {
+		if err != nil || persisted.PhotoKey != "saved.jpg" {
 			t.Fatalf("canceled update changed vehicle: %+v err=%v", persisted, err)
 		}
 	})
 
 	t.Run("missing vehicle", func(t *testing.T) {
-		vehicle.ID = uuid.New()
-		if _, _, err := store.UpdateVehicle(ctx, vehicle, testToday); !errors.Is(err, repository.ErrNotFound) {
+		missing := vehicle
+		missing.ID = uuid.New()
+		if _, _, err := store.UpdateVehicle(ctx, missing, testToday); !errors.Is(err, repository.ErrNotFound) {
 			t.Fatalf("missing vehicle error=%v", err)
 		}
 	})

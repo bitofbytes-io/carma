@@ -13,10 +13,20 @@ import (
 )
 
 func (s *Server) vehicleFormError(response http.ResponseWriter, request *http.Request, vehicle model.Vehicle, editing bool, validation string) {
-	data, _ := s.base(request, "Vehicle")
+	data, err := s.base(request, "Vehicle")
+	if err != nil {
+		s.fail(response, err)
+		return
+	}
 	data.Editing = editing
 	data.Vehicle = vehicle
 	data.Error = validation
+	data.LegacyVehicleEdit = editing && !request.PostForm.Has("original_odometer")
+	if vehicle.CurrentOdometer == nil {
+		// An invalid optional reading must not silently become a request to
+		// clear mileage on the next submit.
+		data.InvalidVehicleMileage = strings.TrimSpace(request.PostFormValue("current_odometer"))
+	}
 	if !editing {
 		data.ReminderPresets = ui.ReminderPresets(request.Form["reminder_preset"])
 	}
@@ -47,26 +57,16 @@ func (s *Server) presetReminders(ctx context.Context, vehicle model.Vehicle, sel
 				continue
 			}
 			added[serviceType.ID] = true
-			saved := model.Reminder{
-				ID:               uuid.New(),
-				VehicleID:        vehicle.ID,
-				ServiceTypeID:    serviceType.ID,
-				StartingOdometer: vehicle.CurrentOdometer,
-				Enabled:          true,
-				CreatedAt:        vehicle.CreatedAt,
-				UpdatedAt:        vehicle.CreatedAt,
-			}
+			var months *int
+			var miles *int64
 			if preset.Months > 0 {
-				months := preset.Months
-				saved.IntervalMonths = &months
+				months = new(preset.Months)
 			}
 			if preset.Miles > 0 {
-				miles := preset.Miles
-				saved.IntervalMiles = &miles
-				// Without a starting odometer, the first mileage entered by an
-				// edit or check-in becomes the baseline.
-				saved.StartingOdometerPending = vehicle.CurrentOdometer == nil
+				miles = new(preset.Miles)
 			}
+			saved := newReminder(vehicle.ID, serviceType.ID, months, miles, vehicle.CreatedAt)
+			saved.SetStartingMileage(vehicle.CurrentOdometer)
 			reminders = append(reminders, saved)
 		}
 	}
@@ -97,15 +97,9 @@ func vehicleFromForm(request *http.Request) (model.Vehicle, string) {
 			vehicle.Year = &n
 		}
 	}
-	if raw := strings.TrimSpace(request.FormValue("current_odometer")); raw != "" {
-		n, err := model.ParseOdometerMiles(raw)
-		if err != nil {
-			if msg == "" {
-				msg = "Current odometer must be a nonnegative whole number."
-			}
-		} else {
-			vehicle.CurrentOdometer = &n
-		}
+	var err error
+	if vehicle.CurrentOdometer, err = optionalMileage(request.FormValue("current_odometer")); err != nil && msg == "" {
+		msg = "Current odometer must be a nonnegative whole number."
 	}
 	return vehicle, msg
 }

@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -52,35 +53,40 @@ var ErrInvalidCost = errors.New("cost must be a non-negative amount with at most
 // is rejected, including "-0.50", which is not zero dollars.
 func ParseCents(raw string) (int64, error) {
 	raw = strings.TrimSpace(strings.TrimPrefix(strings.ReplaceAll(raw, ",", ""), "$"))
-	parts := strings.Split(raw, ".")
-	if len(parts) > 2 || len(parts[0]) == 0 || strings.HasPrefix(parts[0], "-") {
+	dollars, fractionDigits, _ := strings.Cut(raw, ".")
+	if dollars == "" || strings.HasPrefix(dollars, "-") || len(fractionDigits) > 2 {
 		return 0, ErrInvalidCost
 	}
-	if len(parts) == 2 && len(parts[1]) > 2 {
-		return 0, ErrInvalidCost
-	}
-	whole, err := strconv.ParseInt(parts[0], 10, 64)
+	whole, err := strconv.ParseInt(dollars, 10, 64)
 	if err != nil || whole < 0 {
 		return 0, ErrInvalidCost
 	}
 	frac := int64(0)
-	if len(parts) == 2 {
-		file := parts[1]
-		if len(file) == 1 {
-			file += "0"
-		}
-		if file != "" {
-			// ParseInt accepts a sign, but the cents must be bare digits.
-			frac, err = strconv.ParseInt(file, 10, 64)
-			if err != nil || strings.ContainsAny(file, "+-") {
-				return 0, ErrInvalidCost
-			}
+	if len(fractionDigits) == 1 {
+		fractionDigits += "0"
+	}
+	if fractionDigits != "" {
+		frac, err = strconv.ParseInt(fractionDigits, 10, 64)
+		if err != nil || strings.ContainsAny(fractionDigits, "+-") {
+			return 0, ErrInvalidCost
 		}
 	}
 	if whole > (math.MaxInt64-frac)/100 {
 		return 0, ErrInvalidCost
 	}
 	return whole*100 + frac, nil
+}
+
+// FormatCents keeps the sign before the currency symbol. Splitting before
+// negating avoids overflowing on the minimum signed integer.
+func FormatCents(cents int64, symbol string) string {
+	whole, fraction := cents/100, cents%100
+	if cents < 0 {
+		symbol = "-" + symbol
+		whole = -whole
+		fraction = -fraction
+	}
+	return fmt.Sprintf("%s%d.%02d", symbol, whole, fraction)
 }
 
 // AddCents adds two cent amounts. Sums that would overflow int64 saturate at

@@ -18,10 +18,10 @@ func TestSnoozeHidesOverdueReminderUntilMatchingRecord(t *testing.T) {
 	tires := serviceTypeNamed(t, f, "Tire rotation")
 	created := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
 	rm := f.saveReminder(t, v, oil, model.Reminder{IntervalMonths: new(1), CreatedAt: created})
-	if body := f.do(t, http.MethodGet, "/", nil, "").Body.String(); !strings.Contains(body, "OVERDUE") || !strings.Contains(body, oil.Name) {
+	if body := f.getOK(t, "/"); !strings.Contains(body, "OVERDUE") || !strings.Contains(body, oil.Name) {
 		t.Fatalf("dashboard missing overdue reminder: %s", body)
 	}
-	page := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
+	page := f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders")
 	for _, want := range []string{`class="status overdue"`, `aria-label="Snooze Oil change reminder"`, `value="2w"`, `value="1m"`, `value="500mi"`, `value="custom"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("reminders page missing %q", want)
@@ -29,15 +29,15 @@ func TestSnoozeHidesOverdueReminderUntilMatchingRecord(t *testing.T) {
 	}
 
 	f.postRedirect(t, "/vehicles/"+v.ID.String()+"/reminders/"+rm.ID.String()+"/snooze", url.Values{"preset": {"2w"}})
-	page = f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
+	page = f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders")
 	if !strings.Contains(page, "snoozed until Aug 14, 2026") || !strings.Contains(page, `class="status snoozed"`) || !strings.Contains(page, "Clear snooze") {
 		t.Fatalf("snoozed reminder: %s", page)
 	}
-	vehiclePage := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String(), nil, "").Body.String()
+	vehiclePage := f.getOK(t, "/vehicles/"+v.ID.String())
 	if !strings.Contains(vehiclePage, "snoozed until Aug 14, 2026") || strings.Contains(vehiclePage, `class="status overdue"`) {
 		t.Fatalf("vehicle page: %s", vehiclePage)
 	}
-	if body := f.do(t, http.MethodGet, "/", nil, "").Body.String(); strings.Contains(body, "OVERDUE") || !strings.Contains(body, "Nothing needs attention right now") {
+	if body := f.getOK(t, "/"); strings.Contains(body, "OVERDUE") || !strings.Contains(body, "Nothing needs attention right now") {
 		t.Fatalf("snoozed reminder stayed on the dashboard: %s", body)
 	}
 
@@ -59,16 +59,17 @@ func TestSnoozeHidesOverdueReminderUntilMatchingRecord(t *testing.T) {
 	if len(rows) != 1 || rows[0].SnoozedUntilOn != nil || rows[0].SnoozedUntilMiles != nil {
 		t.Fatalf("matching record left the snooze in place: %+v", rows)
 	}
-	if body := f.do(t, http.MethodGet, "/", nil, "").Body.String(); !strings.Contains(body, "OVERDUE") {
+	if body := f.getOK(t, "/"); !strings.Contains(body, "OVERDUE") {
 		t.Fatalf("cleared snooze did not return the overdue reminder: %s", body)
 	}
 }
 
 func TestSnoozePresetsCustomAndValidation(t *testing.T) {
 	f := setup(t)
-	v := createVehicleWithOdometer(t, f, "Ranger", "10000")
+	v := createVehicleWithOdometer(t, f, "Ranger", "1000")
 	oil := serviceTypeNamed(t, f, "Oil change")
-	rm := f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(1000), StartingOdometer: i64p(1000)})
+	rm := f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(1000)})
+	f.addReading(t, v, f.s.today(), 10000)
 	snoozeURL := "/vehicles/" + v.ID.String() + "/reminders/" + rm.ID.String() + "/snooze"
 	missing := f.postForm(t, snoozeURL, url.Values{"preset": {"nope"}}, false)
 	if missing.Code != http.StatusBadRequest || !strings.Contains(missing.Body.String(), "Choose a snooze option.") {
@@ -88,11 +89,11 @@ func TestSnoozePresetsCustomAndValidation(t *testing.T) {
 	}
 
 	f.postRedirect(t, snoozeURL, url.Values{"preset": {"500mi"}})
-	page := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
+	page := f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders")
 	if !strings.Contains(page, "snoozed until 10,500 mi") {
 		t.Fatalf("+500 result: %s", page)
 	}
-	if body := f.do(t, http.MethodGet, "/", nil, "").Body.String(); strings.Contains(body, "OVERDUE") {
+	if body := f.getOK(t, "/"); strings.Contains(body, "OVERDUE") {
 		t.Fatalf("mileage snooze stayed overdue: %s", body)
 	}
 
@@ -101,7 +102,7 @@ func TestSnoozePresetsCustomAndValidation(t *testing.T) {
 	if len(rows) != 1 || rows[0].SnoozedUntilOn == nil || rows[0].SnoozedUntilOn.Format(time.DateOnly) != "2026-11-13" || rows[0].SnoozedUntilMiles == nil || *rows[0].SnoozedUntilMiles != 15500 {
 		t.Fatalf("custom snooze stored %+v", rows)
 	}
-	page = f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/reminders", nil, "").Body.String()
+	page = f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders")
 	if !strings.Contains(page, "snoozed until Nov 13, 2026 and 15,500 mi") {
 		t.Fatalf("custom detail: %s", page)
 	}

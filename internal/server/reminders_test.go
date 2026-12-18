@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/bitofbytes-io/carma/internal/repository"
+	"github.com/google/uuid"
 )
 
 func TestCreateVehicleSeedsCheckedReminderPresets(t *testing.T) {
@@ -165,8 +168,7 @@ func TestReminderOverdueThenMatchingRecordClears(t *testing.T) {
 		t.Fatalf("dashboard missing overdue: %s", w.Body.String())
 	}
 	f.recordOn(t, v, oil, today, i64p(11000), nil)
-	w = f.do(t, "GET", "/", nil, "")
-	if strings.Contains(w.Body.String(), "OVERDUE") {
+	if strings.Contains(f.getOK(t, "/"), "OVERDUE") {
 		t.Fatal("matching record did not clear reminder")
 	}
 }
@@ -189,11 +191,140 @@ func TestTodayFollowsConfiguredTimeZone(t *testing.T) {
 	oil := serviceTypeNamed(t, f, "Oil change")
 	f.recordOn(t, v, oil, time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC), nil, nil)
 	f.saveReminder(t, v, oil, model.Reminder{IntervalMonths: new(6)})
-	if body := f.do(t, http.MethodGet, "/", nil, "").Body.String(); strings.Contains(body, "OVERDUE") || !strings.Contains(body, "DUE SOON") {
+	if body := f.getOK(t, "/"); strings.Contains(body, "OVERDUE") || !strings.Contains(body, "DUE SOON") {
 		t.Fatalf("reminder due July 31 local was not due soon at 23:30 July 30 local: %s", body)
 	}
 	f.s.now = func() time.Time { return now.Add(time.Hour).UTC() }
-	if body := f.do(t, http.MethodGet, "/", nil, "").Body.String(); !strings.Contains(body, "OVERDUE") {
+	if body := f.getOK(t, "/"); !strings.Contains(body, "OVERDUE") {
 		t.Fatalf("reminder due July 31 local was not overdue at 00:30 July 31 local: %s", body)
+	}
+}
+
+func TestFirstMileageIntervalStartsOnce(t *testing.T) {
+	f := setup(t)
+	oil := serviceTypeNamed(t, f, "Oil change")
+	for _, tc := range []struct {
+		name, initial string
+		beforeEdit    *int64
+		want          int64
+	}{
+		{"first reading", "", nil, 10000},
+		{"zero starting mileage", "0", nil, 0},
+		{"known before edit", "", i64p(9000), 9000},
+	} {
+		v := createVehicleWithOdometer(t, f, tc.name, tc.initial)
+		path := "/vehicles/" + v.ID.String()
+		values := url.Values{"service_type_id": {oil.ID.String()}, "enabled": {"true"}, "months": {"6"}}
+		f.postRedirect(t, path+"/reminders", values)
+		if tc.beforeEdit != nil {
+			f.addReading(t, v, f.s.today(), *tc.beforeEdit)
+		}
+		f.recordOn(t, v, oil, f.s.today().AddDate(0, 0, 1), i64p(22000), nil)
+		values.Del("months")
+		values.Set("miles", "5000")
+		f.postRedirect(t, path+"/reminders", values)
+		f.addReading(t, v, f.s.today(), 10000)
+		f.postRedirect(t, path+"/reminders", values)
+		f.addReading(t, v, f.s.today(), 16000)
+		rows, err := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
+		if err != nil || len(rows) != 1 || rows[0].StartingOdometerPending || rows[0].StartingOdometer == nil || *rows[0].StartingOdometer != tc.want {
+			t.Fatalf("%s reminders=%+v err=%v", tc.name, rows, err)
+		}
+		if !strings.Contains(f.getOK(t, path+"/reminders"), "status overdue") {
+			t.Error("missed mileage interval")
+		}
+	}
+}
+
+func TestReminderValidationReturnsInlineError(t *testing.T) {
+	f := setup(t)
+	v := createVehicle(t, f)
+	path := "/vehicles/" + v.ID.String() + "/reminders"
+	vals := url.Values{"service_type_id": {serviceTypeNamed(t, f, "Oil change").ID.String()}}
+	for _, months := range []string{"", "2147483648"} {
+		vals.Set("months", months)
+		r := f.postForm(t, path, vals, true)
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `id="reminder-list"`) || !strings.Contains(r.Body.String(), `role="alert"`) || !strings.Contains(r.Body.String(), `value="`+months+`"`) {
+			t.Errorf("months %q: %d %s", months, r.Code, r.Body.String())
+		}
+	}
+	if r := f.postForm(t, path, vals, false); r.Code != http.StatusBadRequest {
+		t.Fatal(r.Code)
+	}
+	vals.Set("months", "6")
+	vals.Set("service_type_id", uuid.NewString())
+	if r := f.postForm(t, path, vals, true); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `role="alert"`) || !strings.Contains(r.Body.String(), `value="6"`) {
+		t.Fatalf("missing service type: %d %s", r.Code, r.Body.String())
+	}
+}
+
+func TestReminderWithMissingStartingMileageRequiresExplicitSave(t *testing.T) {
+	f := setup(t)
+	oil := serviceTypeNamed(t, f, "Oil change")
+	// Reproduce a legacy row with neither starting mileage nor a pending flag.
+	now := f.s.now()
+	v := model.Vehicle{ID: uuid.New(), Nickname: "Wagon", CurrentOdometer: i64p(10000), CurrentOdometerOn: new(f.s.today()), CreatedAt: now, UpdatedAt: now}
+	legacy := newReminder(v.ID, oil.ID, nil, i64p(5000), now)
+	if _, err := f.store.CreateVehicle(t.Context(), v, []model.Reminder{legacy}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/vehicles/" + v.ID.String()
+	if !strings.Contains(f.getOK(t, path), "No starting mileage") {
+		t.Fatal("missing reminder baseline was hidden")
+	}
+	f.postRedirect(t, path+"/reminders", url.Values{"edit": {"1"}, "service_type_id": {oil.ID.String()}, "miles": {"5000"}, "enabled": {"true"}})
+	if page := f.getOK(t, path+"/reminders"); strings.Contains(page, "No starting mileage") || !strings.Contains(page, "5,000 mi left") {
+		t.Fatal("resaving did not start the first mileage interval")
+	}
+}
+
+func TestVehicleSaveStartsPendingIntervalFromServiceMileage(t *testing.T) {
+	f := setup(t)
+	v := createVehicle(t, f)
+	f.saveReminder(t, v, serviceTypeNamed(t, f, "Oil change"), model.Reminder{IntervalMiles: i64p(5000)})
+	f.recordOn(t, v, serviceTypeNamed(t, f, "Tire rotation"), f.s.today(), i64p(1000), nil)
+	v.LatestOdometer = i64p(1000)
+	f.editMileage(t, v, "1000")
+	f.addReading(t, v, f.s.today(), 6000)
+	if !strings.Contains(f.getOK(t, "/vehicles/"+v.ID.String()+"/reminders"), "status overdue") {
+		t.Fatal("vehicle save skipped the first eligible mileage")
+	}
+}
+
+// A check-in commits after the handler's vehicle lookup, before each write.
+type checkInAfterLookup struct {
+	repository.Store
+	reading model.OdometerReading
+}
+
+func (s checkInAfterLookup) GetVehicle(ctx context.Context, id uuid.UUID, today time.Time) (model.Vehicle, error) {
+	v, err := s.Store.GetVehicle(ctx, id, today)
+	if err == nil {
+		_, err = s.AddOdometerReading(ctx, s.reading, false)
+	}
+	return v, err
+}
+
+func TestReminderWritesReadMileageAfterConcurrentCheckIn(t *testing.T) {
+	f := setup(t)
+	v := createVehicle(t, f)
+	oil := serviceTypeNamed(t, f, "Oil change")
+	rm := f.saveReminder(t, v, oil, model.Reminder{IntervalMonths: new(6)})
+	path := "/vehicles/" + v.ID.String() + "/reminders"
+	interleave := func(miles int64) {
+		f.s.store = checkInAfterLookup{f.store, model.OdometerReading{
+			ID: uuid.New(), VehicleID: v.ID, CreatedBy: f.user.ID, ReadOn: f.s.today(), CreatedAt: f.s.now(), OdometerMiles: miles,
+		}}
+	}
+	interleave(10000)
+	f.postRedirect(t, path, url.Values{"service_type_id": {oil.ID.String()}, "enabled": {"true"}, "miles": {"5000"}})
+	interleave(12000)
+	f.postRedirect(t, path+"/"+rm.ID.String()+"/snooze", url.Values{"preset": {"500mi"}})
+	rows, err := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("reminders=%v err=%v", rows, err)
+	}
+	if rows[0].StartingOdometer == nil || *rows[0].StartingOdometer != 10000 || rows[0].SnoozedUntilMiles == nil || *rows[0].SnoozedUntilMiles != 12500 {
+		t.Fatalf("reminder used stale mileage: %+v", rows[0])
 	}
 }

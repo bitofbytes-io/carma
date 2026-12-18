@@ -25,7 +25,7 @@ func TestXLSXDownloadFiltersAndGroupsServiceHistory(t *testing.T) {
 	oil := serviceTypeNamed(t, f, "Oil change")
 	tires := serviceTypeNamed(t, f, "Tire rotation")
 	for _, record := range []model.Record{
-		{ID: uuid.New(), VehicleID: outback.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2025, 11, 14, 0, 0, 0, 0, time.UTC), CostCents: i64p(8900), Vendor: "Jiffy Lube", CreatedAt: now, UpdatedAt: now},
+		{ID: uuid.New(), VehicleID: outback.ID, ServiceTypeID: oil.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2025, 11, 14, 0, 0, 0, 0, time.UTC), CostCents: i64p(8900), Vendor: "Jiffy Lube", WarrantyUntilOn: new(time.Date(2028, 3, 3, 0, 0, 0, 0, time.UTC)), WarrantyUntilMiles: i64p(36000), CreatedAt: now, UpdatedAt: now},
 		{ID: uuid.New(), VehicleID: outback.ID, ServiceTypeID: tires.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC), CostCents: i64p(12000), Vendor: "Driveway", CreatedAt: now, UpdatedAt: now},
 		{ID: uuid.New(), VehicleID: tacoma.ID, ServiceTypeID: tires.ID, CreatedBy: f.user.ID, OccurredOn: time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC), Vendor: "Tire Barn", CreatedAt: now, UpdatedAt: now},
 	} {
@@ -56,6 +56,9 @@ func TestXLSXDownloadFiltersAndGroupsServiceHistory(t *testing.T) {
 	rows, err := book.GetRows("Dan's Outback")
 	if err != nil || len(rows) != 4 {
 		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	if len(rows[1]) < 7 || rows[1][5] != "2028-03-03" || rows[1][6] != "36,000" {
+		t.Fatalf("saved warranty missing from %v", rows[1])
 	}
 	if rows[1][2] != "Oil change" || rows[2][2] != "Tire rotation" {
 		t.Fatalf("order=%v", rows)

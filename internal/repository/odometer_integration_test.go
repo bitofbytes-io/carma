@@ -65,12 +65,23 @@ func TestAddOdometerReadingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("equal reading needs no confirmation", func(t *testing.T) {
-		if _, err := store.AddOdometerReading(ctx, reading(vehicleID, 1500), false); err != nil {
-			t.Fatal(err)
+		before := countReadings(vehicleID)
+		for range 2 {
+			if _, err := store.AddOdometerReading(ctx, reading(vehicleID, 1500), false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := countReadings(vehicleID); n != before+2 {
+			t.Fatalf("history has %d readings, want %d", n, before+2)
 		}
 	})
 
 	t.Run("confirmed lower reading is kept without lowering the vehicle", func(t *testing.T) {
+		// Set up a known high reading independently of the other subtests.
+		if _, err := store.AddOdometerReading(ctx, reading(vehicleID, 1500), false); err != nil {
+			t.Fatal(err)
+		}
+		before := countReadings(vehicleID)
 		vehicle, err := store.AddOdometerReading(ctx, reading(vehicleID, 900), true)
 		if err != nil {
 			t.Fatal(err)
@@ -78,8 +89,8 @@ func TestAddOdometerReadingPostgresIntegration(t *testing.T) {
 		if vehicle.CurrentOdometer == nil || *vehicle.CurrentOdometer != 1500 || vehicle.LatestOdometer == nil || *vehicle.LatestOdometer != 1500 {
 			t.Fatalf("confirmed lower reading changed vehicle: current=%v latest=%v", vehicle.CurrentOdometer, vehicle.LatestOdometer)
 		}
-		if n := countReadings(vehicleID); n != 3 {
-			t.Fatalf("history has %d readings, want 3", n)
+		if n := countReadings(vehicleID); n != before+1 {
+			t.Fatalf("history has %d readings, want %d", n, before+1)
 		}
 	})
 

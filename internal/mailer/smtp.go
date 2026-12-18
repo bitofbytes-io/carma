@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bitofbytes-io/carma/internal/config"
 	"github.com/google/uuid"
 )
 
@@ -44,12 +45,27 @@ func (e *SMTPStatusError) Error() string {
 	return fmt.Sprintf("%s: SMTP status %d (class %dxx)", e.Operation, e.Code, e.Class)
 }
 
+// FinalDataReply identifies an error after submitting the message body.
+const FinalDataReply = "SMTP message rejected"
+
+// DeliveryUncertain reports loss of the final acknowledgement after DATA.
+// An explicit rejection is safe to retry, as are failures before DATA.
+func DeliveryUncertain(err error) bool {
+	var status *SMTPStatusError
+	return errors.As(err, &status) && status.Operation == FinalDataReply && status.Code == 0
+}
+
 type SMTP struct {
 	address, host, username, password, fromAddress, fromName string
 	timeout                                                  time.Duration
 	now                                                      func() time.Time
 	newID                                                    func() string
 	tlsConfig                                                *tls.Config
+}
+
+// FromConfig uses the same relay and sender identity for scheduled and manual runs.
+func FromConfig(cfg config.ReminderEmail) (*SMTP, error) {
+	return NewSMTP(cfg.SMTPHost, cfg.SMTPUsername, cfg.SMTPPassword, cfg.FromAddress, cfg.FromName)
 }
 
 func NewSMTP(address, username, password, fromAddress, fromName string) (*SMTP, error) {
@@ -68,6 +84,9 @@ func NewSMTP(address, username, password, fromAddress, fromName string) (*SMTP, 
 func (s *SMTP) Send(ctx context.Context, message Message) (messageID string, err error) {
 	if len(message.Recipients) == 0 {
 		return "", errors.New("SMTP message has no recipients")
+	}
+	if strings.ContainsAny(message.Subject, "\r\n") {
+		return "", errors.New("SMTP subject contains an invalid newline")
 	}
 	dialer := net.Dialer{Timeout: s.timeout}
 	raw, err := dialer.DialContext(ctx, "tcp", s.address)
@@ -119,11 +138,15 @@ func (s *SMTP) Send(ctx context.Context, message Message) (messageID string, err
 		return "", sanitizedSMTPStatusError("SMTP DATA rejected", err)
 	}
 	if err = writeMessage(data, s.now(), s.fromName, s.fromAddress, messageID, message); err != nil {
-		_ = data.Close()
+		// Abort the session without submitting a partial message.
 		return "", err
 	}
 	if err = data.Close(); err != nil {
-		return "", sanitizedSMTPStatusError("SMTP message rejected", err)
+		status := sanitizedSMTPStatusError(FinalDataReply, err)
+		if DeliveryUncertain(status) {
+			return messageID, status
+		}
+		return "", status
 	}
 	// DATA completion is the SMTP acceptance point. A subsequent QUIT failure
 	// must not turn an accepted message into an unaudited retry.
@@ -140,9 +163,6 @@ func sanitizedSMTPStatusError(operation string, err error) error {
 }
 
 func writeMessage(writer io.Writer, now time.Time, fromName, fromAddress, messageID string, message Message) error {
-	if strings.ContainsAny(message.Subject, "\r\n") {
-		return errors.New("SMTP subject contains an invalid newline")
-	}
 	buffer := bufio.NewWriter(writer)
 	from := (&mail.Address{Name: fromName, Address: fromAddress}).String()
 	headers := []string{

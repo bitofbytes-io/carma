@@ -5,13 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"go/parser"
-	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -108,52 +104,6 @@ func TestRunMigratesPostgresAndLogsVersion(t *testing.T) {
 	again := decodeLogRecords(t, buf.String())
 	if len(again) != 2 || again[1]["version"] != version || again[1]["msg"] != "migrations applied" {
 		t.Fatalf("second run records = %#v", again)
-	}
-}
-
-func TestCmdPackagesDoNotImportStandardLog(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("test file path unavailable")
-	}
-	cmdDir := filepath.Dir(filepath.Dir(file))
-	entries, err := os.ReadDir(cmdDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var checked int
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		dir := filepath.Join(cmdDir, entry.Name())
-		files, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, file := range files {
-			if file.IsDir() || !strings.HasSuffix(file.Name(), ".go") {
-				continue
-			}
-			name := filepath.Join(dir, file.Name())
-			parsed, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
-			if err != nil {
-				t.Fatal(err)
-			}
-			checked++
-			for _, imp := range parsed.Imports {
-				path, err := strconv.Unquote(imp.Path.Value)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if path == "log" {
-					t.Errorf("%s imports \"log\"", name)
-				}
-			}
-		}
-	}
-	if checked == 0 {
-		t.Fatal("parsed no Go files under cmd")
 	}
 }
 

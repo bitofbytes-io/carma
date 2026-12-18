@@ -4,27 +4,25 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
-	"github.com/bitofbytes-io/carma/internal/nhtsa"
 )
 
 func TestVehiclePageAlwaysShowsRecallStatus(t *testing.T) {
 	f := setup(t)
 	vehicle := createVehicle(t, f)
 	path := "/vehicles/" + vehicle.ID.String()
-	if page := f.do(t, "GET", path, nil, "").Body.String(); !strings.Contains(page, "Safety recalls") || !strings.Contains(page, "Not checked yet") || strings.Contains(page, "No open recalls") {
+	if page := f.getOK(t, path); !strings.Contains(page, "Safety recalls") || !strings.Contains(page, "Not checked yet") || strings.Contains(page, "No open recalls") {
 		t.Fatalf("before a check: %s", page)
 	}
 	if _, err := f.store.SaveRecallCheck(t.Context(), vehicle, nil, f.s.now(), f.s.now); err != nil {
 		t.Fatal(err)
 	}
-	if page := f.do(t, "GET", path, nil, "").Body.String(); !strings.Contains(page, "No open recalls") || !strings.Contains(page, "Last checked Jul 31, 2026.") || strings.Contains(page, "Not checked yet") {
+	if page := f.getOK(t, path); !strings.Contains(page, "No open recalls") || !strings.Contains(page, "Last checked Jul 31, 2026.") || strings.Contains(page, "Not checked yet") {
 		t.Fatalf("after a check with none found: %s", page)
 	}
 	// Editing the model invalidates the check, as it does the recall list.
@@ -32,7 +30,7 @@ func TestVehiclePageAlwaysShowsRecallStatus(t *testing.T) {
 	if w := f.do(t, "POST", path, body, contentType); w.Code != http.StatusSeeOther {
 		t.Fatalf("update: %d", w.Code)
 	}
-	if page := f.do(t, "GET", path, nil, "").Body.String(); !strings.Contains(page, "Not checked yet") {
+	if page := f.getOK(t, path); !strings.Contains(page, "Not checked yet") {
 		t.Fatalf("after the model changed: %s", page)
 	}
 }
@@ -67,12 +65,26 @@ func TestSavingAVehiclePersistsTrimAndChecksRecallsInTheBackground(t *testing.T)
 	if len(checker.vehicles) != 1 || checker.vehicles[0].ID != vehicles[0].ID || checker.vehicles[0].Trim != "E450 4MATIC" || checker.vehicles[0].Model != "E-Class" {
 		t.Fatalf("check after create = %+v", checker.vehicles)
 	}
-	if page := f.do(t, "GET", "/vehicles/"+vehicles[0].ID.String()+"/edit", nil, "").Body.String(); !strings.Contains(page, `name="trim" value="E450 4MATIC"`) {
+	if page := f.getOK(t, "/vehicles/"+vehicles[0].ID.String()+"/edit"); !strings.Contains(page, `name="trim" value="E450 4MATIC"`) {
 		t.Fatalf("edit form missing trim: %s", page)
 	}
 
-	// An edit checks again, with the edited fields, and a failed check does not
-	// fail the save.
+	// The background checker above is a spy. Save a fresh result explicitly.
+	if _, err := f.store.SaveRecallCheck(t.Context(), vehicles[0], nil, f.s.now(), f.s.now); err != nil {
+		t.Fatal(err)
+	}
+	fields["nickname"] = "Renamed"
+	body, contentType = formBody(t, fields, "", nil)
+	if w := f.do(t, http.MethodPost, "/vehicles/"+vehicles[0].ID.String(), body, contentType); w.Code != http.StatusSeeOther {
+		t.Fatalf("rename: %d %s", w.Code, w.Body.String())
+	}
+	f.s.recallChecks.Wait()
+	if len(checker.vehicles) != 1 {
+		t.Fatal("renaming a recently checked vehicle triggered another lookup")
+	}
+
+	// A trim change checks again even with a fresh result. A failed check does
+	// not fail the save.
 	checker.err = errors.New("HTTP 503")
 	fields["trim"] = "E 450"
 	body, contentType = formBody(t, fields, "", nil)
@@ -154,12 +166,28 @@ func TestCloseRecallChecksStopsNewChecks(t *testing.T) {
 	}
 }
 
-func TestVINDecodeFillsTrim(t *testing.T) {
+func TestStaleDismissedRecallIsNotAnAllClear(t *testing.T) {
 	f := setup(t)
-	year := 2024
-	f.s.EnableVINDecode(&fakeVINDecoder{vehicle: nhtsa.Vehicle{Make: "Mercedes-Benz", Model: "E-Class", Trim: "E450 4MATIC", Year: &year}})
-	_, body := postVINDecode(t, f, url.Values{"vin": {"W1KLF6BB7VA343747"}})
-	if !strings.Contains(body, `name="trim" value="E450 4MATIC"`) {
-		t.Fatalf("decoded trim missing: %s", body)
+	v := createVehicle(t, f)
+	path := "/vehicles/" + v.ID.String()
+	now := f.s.now()
+	if _, err := f.store.SaveRecallCheck(t.Context(), v, []model.Recall{{CampaignNumber: "R1", Consequence: "Risk only"}}, now, f.s.now); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.getOK(t, path), "Risk only") {
+		t.Fatal("risk hidden without summary")
+	}
+	v.Trim = "Other"
+	if _, _, err := f.store.UpdateVehicle(t.Context(), v, f.s.today()); err != nil {
+		t.Fatal(err)
+	}
+	if page := f.getOK(t, path); !strings.Contains(page, "Risk only") || !strings.Contains(page, "Not checked yet") {
+		t.Fatal("stale check lost its warning or freshness")
+	}
+	if err := f.store.SetRecallDismissed(t.Context(), v.ID, "R1", &now); err != nil {
+		t.Fatal(err)
+	}
+	if page := f.getOK(t, path); strings.Contains(page, "No open recalls") || !strings.Contains(page, "Dismissed (1)") || !strings.Contains(page, "Not checked yet") {
+		t.Fatal("stale check with dismissed campaign must show pending status")
 	}
 }

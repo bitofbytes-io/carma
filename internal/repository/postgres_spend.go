@@ -49,16 +49,12 @@ func (p *Postgres) ServiceCostAverages(ctx context.Context, vehicleIDs []uuid.UU
 	if len(vehicleIDs) == 0 {
 		return nil, nil
 	}
-	ids := make([]string, len(vehicleIDs))
-	for i, id := range vehicleIDs {
-		ids[i] = id.String()
-	}
 	// avg() of bigint is numeric, so the mean cannot overflow int64.
 	rows, err := p.pool.Query(ctx, `SELECT vehicle_id,service_type_id,round(avg(cost_cents))::bigint,count(*)
 		FROM records
 		WHERE vehicle_id=ANY($1::uuid[]) AND cost_cents IS NOT NULL AND occurred_on <= $2::date
 		GROUP BY vehicle_id,service_type_id
-		ORDER BY vehicle_id,service_type_id`, ids, dateOnly(today))
+		ORDER BY vehicle_id,service_type_id`, vehicleIDs, dateOnly(today))
 	if err != nil {
 		return nil, err
 	}

@@ -17,16 +17,18 @@ import (
 )
 
 func (s *Server) remindersPage(response http.ResponseWriter, request *http.Request) {
-	vehicle, err := s.getVehicle(request)
+	today := s.today()
+	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
 		return
 	}
-	s.writeReminders(response, request, vehicle, "", uuid.Nil)
+	s.writeReminders(response, request, vehicle, today, "", uuid.Nil)
 }
 
 func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Request) {
-	vehicle, err := s.getVehicle(request)
+	now, today := s.nowAndToday()
+	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -37,40 +39,40 @@ func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Requ
 	}
 	serviceTypeID, err := uuid.Parse(request.FormValue("service_type_id"))
 	if err != nil {
-		http.Error(response, "Service type is required", 400)
+		s.writeReminders(response, request, vehicle, today, "Service type is required", uuid.Nil)
 		return
 	}
 	months, monthsErr := optionalPositiveInt(request.FormValue("months"))
 	miles, milesErr := optionalPositiveInt64(request.FormValue("miles"))
 	if monthsErr != nil || milesErr != nil || (months == nil && miles == nil) {
-		http.Error(response, "Set a positive month or mileage interval", 400)
+		s.writeReminders(response, request, vehicle, today, "Set a positive month or mileage interval", uuid.Nil)
 		return
 	}
-	now := s.now()
-	savedReminder := model.Reminder{
-		ID:             uuid.New(),
-		VehicleID:      vehicle.ID,
-		ServiceTypeID:  serviceTypeID,
-		IntervalMonths: months,
-		IntervalMiles:  miles,
-		// LatestOdometer excludes readings and service records dated after today.
-		StartingOdometer: vehicle.LatestOdometer,
-		// With no mileage reached yet, the first valid check-in becomes the
-		// baseline of a mileage reminder.
-		StartingOdometerPending: miles != nil && vehicle.LatestOdometer == nil,
-		Enabled:                 request.FormValue("enabled") == "true",
-		CreatedAt:               now,
-		UpdatedAt:               now,
+	savedReminder := newReminder(vehicle.ID, serviceTypeID, months, miles, now)
+	savedReminder.Enabled = request.FormValue("enabled") == "true"
+	_, err = s.store.UpsertReminder(request.Context(), savedReminder, today)
+	if errors.Is(err, repository.ErrNotFound) {
+		s.writeReminders(response, request, vehicle, today, "Choose an existing service type.", uuid.Nil)
+		return
 	}
-	if _, err = s.store.UpsertReminder(request.Context(), savedReminder); err != nil {
+	if err != nil {
 		s.fail(response, err)
 		return
 	}
-	s.reminderChanged(response, request, vehicle)
+	s.reminderChanged(response, request, vehicle, today)
+}
+
+func newReminder(vehicleID, typeID uuid.UUID, months *int, miles *int64, now time.Time) model.Reminder {
+	return model.Reminder{
+		ID: uuid.New(), VehicleID: vehicleID, ServiceTypeID: typeID,
+		IntervalMonths: months, IntervalMiles: miles, Enabled: true,
+		CreatedAt: now, UpdatedAt: now,
+	}
 }
 
 func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Request) {
-	vehicle, err := s.getVehicle(request)
+	now, today := s.nowAndToday()
+	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -84,40 +86,18 @@ func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Requ
 		http.Error(response, "Invalid form", http.StatusBadRequest)
 		return
 	}
-	// A mileage snooze counts from today's mileage, the same reading the
-	// reminder is evaluated against, not from a record dated later.
-	today := s.today()
-	rows, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, true, today)
-	if err != nil {
-		s.fail(response, err)
-		return
+	resolve := func(latest *int64) (reminder.Snooze, error) {
+		return reminder.ResolveSnooze(request.FormValue("preset"), request.FormValue("until_on"), request.FormValue("until_miles"), today, latest)
 	}
-	var current *model.Reminder
-	for i := range rows {
-		if rows[i].ID == id {
-			current = &rows[i]
-			break
+	if err = s.store.SetReminderSnooze(request.Context(), vehicle.ID, id, resolve, now, today); err != nil {
+		if message, ok := snoozeFormError(err); ok {
+			s.writeReminders(response, request, vehicle, today, message, id)
+		} else {
+			s.notFound(response, err)
 		}
-	}
-	if current == nil {
-		http.NotFound(response, request)
 		return
 	}
-	window, err := reminder.ResolveSnooze(request.FormValue("preset"), request.FormValue("until_on"), request.FormValue("until_miles"), today, current.LatestOdometer)
-	if err != nil {
-		message, ok := snoozeFormError(err)
-		if !ok {
-			s.fail(response, err)
-			return
-		}
-		s.writeReminders(response, request, vehicle, message, id)
-		return
-	}
-	if err = s.store.SetReminderSnooze(request.Context(), vehicle.ID, id, window.UntilOn, window.UntilMiles, s.now(), today); err != nil {
-		s.notFound(response, err)
-		return
-	}
-	s.reminderChanged(response, request, vehicle)
+	s.reminderChanged(response, request, vehicle, today)
 }
 
 func snoozeFormError(err error) (string, bool) {
@@ -140,7 +120,8 @@ func snoozeFormError(err error) (string, bool) {
 }
 
 func (s *Server) deleteReminder(response http.ResponseWriter, request *http.Request) {
-	vehicle, err := s.getVehicle(request)
+	today := s.today()
+	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -159,25 +140,24 @@ func (s *Server) deleteReminder(response http.ResponseWriter, request *http.Requ
 		s.fail(response, err)
 		return
 	}
-	s.reminderChanged(response, request, vehicle)
+	s.reminderChanged(response, request, vehicle, today)
 }
 
-func (s *Server) reminderChanged(response http.ResponseWriter, request *http.Request, vehicle model.Vehicle) {
+func (s *Server) reminderChanged(response http.ResponseWriter, request *http.Request, vehicle model.Vehicle, today time.Time) {
 	if !isHTMX(request) {
 		http.Redirect(response, request, "/vehicles/"+vehicle.ID.String()+"/reminders", http.StatusSeeOther)
 		return
 	}
-	s.writeReminders(response, request, vehicle, "", uuid.Nil)
+	s.writeReminders(response, request, vehicle, today, "", uuid.Nil)
 }
 
 // HTMX posts replace only the list, including when a snooze form has an error.
-func (s *Server) writeReminders(response http.ResponseWriter, request *http.Request, vehicle model.Vehicle, formError string, snoozeID uuid.UUID) {
+func (s *Server) writeReminders(response http.ResponseWriter, request *http.Request, vehicle model.Vehicle, today time.Time, formError string, snoozeID uuid.UUID) {
 	partial := request.Method == http.MethodPost && isHTMX(request)
-	today := s.today()
 	var data ui.PageData
 	var err error
 	if !partial {
-		data, err = s.baseOn(request, "Reminders", today)
+		data, err = s.base(request, "Reminders")
 		if err != nil {
 			s.fail(response, err)
 			return
@@ -185,6 +165,9 @@ func (s *Server) writeReminders(response http.ResponseWriter, request *http.Requ
 	}
 	data.Vehicle = vehicle
 	data.Error = formError
+	if formError != "" && snoozeID == uuid.Nil {
+		data.ReminderInput = request.PostForm
+	}
 	data.SnoozeReminderID = snoozeID
 	data.Types, err = s.store.ListServiceTypes(request.Context())
 	if err != nil {
@@ -215,7 +198,7 @@ func (s *Server) writeReminders(response http.ResponseWriter, request *http.Requ
 // evaluateReminders evaluates reminders on today, projecting mileage intervals
 // from each vehicle's recent mileage history.
 func (s *Server) evaluateReminders(ctx context.Context, reminders []model.Reminder, today time.Time) ([]reminder.Result, error) {
-	points, err := s.store.ListMileagePoints(ctx, reminder.ProjectionVehicles(reminders), today.AddDate(0, -reminder.EstimateWindowMonths, 0))
+	points, err := s.store.ListMileagePoints(ctx, reminder.ProjectionVehicles(reminders), reminder.ProjectionStart(today))
 	if err != nil {
 		return nil, err
 	}
@@ -227,11 +210,11 @@ func optionalPositiveInt(raw string) (*int, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	n, err := strconv.Atoi(raw)
+	n, err := strconv.ParseInt(raw, 10, 32)
 	if err != nil || n <= 0 {
 		return nil, errors.New("positive")
 	}
-	return &n, nil
+	return new(int(n)), nil
 }
 
 func optionalPositiveInt64(raw string) (*int64, error) {

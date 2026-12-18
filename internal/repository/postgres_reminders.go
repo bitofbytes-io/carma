@@ -2,30 +2,14 @@ package repository
 
 import (
 	"context"
-	"strings"
+	"errors"
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
-
-// mileageAsOfExpr is a vehicle's effective mileage through the household date
-// @asof. Readings and records dated after @asof are ignored, and so is a
-// vehicle mileage dated after it. It reads the vehicles row aliased v. Every
-// query that needs a vehicle's current mileage uses it, so a record dated
-// after today never counts as mileage already driven.
-const mileageAsOfExpr = `GREATEST(
-				CASE WHEN v.current_odometer_on > @asof::date THEN
-					(SELECT max(o.odometer_miles) FROM odometer_readings o WHERE o.vehicle_id=v.id AND o.read_on <= @asof::date)
-				ELSE v.current_odometer_miles END,
-				(SELECT max(x.odometer_miles) FROM records x WHERE x.vehicle_id=v.id AND x.occurred_on <= @asof::date)
-			)`
-
-// mileageAsOfSQL fills the date placeholder of mileageAsOfExpr with a query
-// parameter such as "$3".
-func mileageAsOfSQL(param string) string {
-	return strings.ReplaceAll(mileageAsOfExpr, "@asof", param)
-}
 
 // initializeReminderOdometerSQL sets the baseline of vehicle $1's pending
 // mileage reminders to its mileage through the household date $2. Records
@@ -44,6 +28,13 @@ const upsertReminderSQL = `INSERT INTO reminders(id,vehicle_id,service_type_id,i
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 		ON CONFLICT(vehicle_id,service_type_id)
 		DO UPDATE SET interval_months=excluded.interval_months,interval_miles=excluded.interval_miles,enabled=excluded.enabled,
+			-- Start mileage tracking when first enabled, including edits of older
+			-- rows without a baseline. Never reset a known starting point.
+			starting_odometer_miles=CASE WHEN excluded.interval_miles IS NOT NULL
+				THEN COALESCE(reminders.starting_odometer_miles,excluded.starting_odometer_miles)
+				ELSE reminders.starting_odometer_miles END,
+			starting_odometer_pending=excluded.interval_miles IS NOT NULL
+				AND reminders.starting_odometer_miles IS NULL AND excluded.starting_odometer_miles IS NULL,
 			updated_at=excluded.updated_at
 		RETURNING id,created_at,starting_odometer_miles,starting_odometer_pending`
 
@@ -162,25 +153,52 @@ func (p *Postgres) ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, 
 	return reminders, rows.Err()
 }
 
-func (p *Postgres) UpsertReminder(ctx context.Context, reminder model.Reminder) (model.Reminder, error) {
-	err := p.pool.QueryRow(
-		ctx, upsertReminderSQL, reminder.ID,
-		reminder.VehicleID, reminder.ServiceTypeID, reminder.IntervalMonths,
-		reminder.IntervalMiles, reminder.StartingOdometer, reminder.StartingOdometerPending,
-		reminder.Enabled, reminder.CreatedAt, reminder.UpdatedAt,
-	).Scan(&reminder.ID, &reminder.CreatedAt, &reminder.StartingOdometer, &reminder.StartingOdometerPending)
-	return reminder, err
+// Serialize reminder changes with check-ins and vehicle corrections. When
+// snoozing, verify ownership before validating even an invalid threshold.
+func (p *Postgres) withReminderMileage(ctx context.Context, vehicleID uuid.UUID, reminderID *uuid.UUID, today time.Time, save func(pgx.Tx, *int64) error) error {
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if err := lockVehicle(ctx, tx, vehicleID); err != nil {
+			return err
+		}
+		var latest *int64
+		err := tx.QueryRow(ctx, `SELECT `+mileageAsOfSQL("$2")+` FROM vehicles v
+			WHERE v.id=$1 AND ($3::uuid IS NULL OR EXISTS (
+				SELECT 1 FROM reminders WHERE vehicle_id=v.id AND id=$3))`, vehicleID, dateOnly(today), reminderID).Scan(&latest)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return save(tx, latest)
+	})
 }
 
-func (p *Postgres) SetReminderSnooze(ctx context.Context, vehicleID, id uuid.UUID, untilOn *time.Time, untilMiles *int64, updatedAt, today time.Time) error {
-	tag, err := p.pool.Exec(ctx, setReminderSnoozeSQL, id, vehicleID, untilOn, untilMiles, updatedAt, dateOnly(today))
-	if err != nil {
+func (p *Postgres) UpsertReminder(ctx context.Context, r model.Reminder, today time.Time) (model.Reminder, error) {
+	err := p.withReminderMileage(ctx, r.VehicleID, nil, today, func(tx pgx.Tx, latest *int64) error {
+		r.SetStartingMileage(latest)
+		return tx.QueryRow(ctx, upsertReminderSQL, r.ID, r.VehicleID, r.ServiceTypeID, r.IntervalMonths,
+			r.IntervalMiles, r.StartingOdometer, r.StartingOdometerPending, r.Enabled, r.CreatedAt, r.UpdatedAt,
+		).Scan(&r.ID, &r.CreatedAt, &r.StartingOdometer, &r.StartingOdometerPending)
+	})
+	if violatesConstraint(err, "23503", "reminders_service_type_id_fkey") {
+		return r, ErrNotFound
+	}
+	return r, err
+}
+
+func (p *Postgres) SetReminderSnooze(ctx context.Context, vehicleID, id uuid.UUID, resolve func(*int64) (reminder.Snooze, error), updatedAt, today time.Time) error {
+	return p.withReminderMileage(ctx, vehicleID, &id, today, func(tx pgx.Tx, latest *int64) error {
+		window, err := resolve(latest)
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, setReminderSnoozeSQL, id, vehicleID, window.UntilOn, window.UntilMiles, updatedAt, dateOnly(today))
+		if err == nil && tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	})
 }
 
 func (p *Postgres) DeleteReminder(ctx context.Context, vehicleID, id uuid.UUID) error {

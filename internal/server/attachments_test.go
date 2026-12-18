@@ -38,18 +38,16 @@ type recordingAttachmentStore struct {
 	key       string
 }
 
-func (s recordingAttachmentStore) DeleteAttachment(ctx context.Context, id uuid.UUID) (string, error) {
+func (s recordingAttachmentStore) DeleteAttachment(ctx context.Context, id uuid.UUID) (uuid.UUID, string, error) {
 	*s.events = append(*s.events, "metadata")
 	if s.deleteErr != nil {
-		return "", s.deleteErr
+		return uuid.Nil, "", s.deleteErr
 	}
+	recordID, key, err := s.Store.DeleteAttachment(ctx, id)
 	if s.key != "" {
-		if _, err := s.Store.DeleteAttachment(ctx, id); err != nil {
-			return "", err
-		}
-		return s.key, nil
+		key = s.key
 	}
-	return s.Store.DeleteAttachment(ctx, id)
+	return recordID, key, err
 }
 
 func TestDeleteAttachmentDefersAssetCleanupAfterMetadataDelete(t *testing.T) {

@@ -15,6 +15,24 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// reserveAndUnlock simulates a relay that returns immediately.
+func reserveAndUnlock(ctx context.Context, store *repository.Postgres, digest model.ReminderDigest) (bool, error) {
+	session, err := store.TryReminderDigestLock(ctx)
+	if err != nil {
+		return false, err
+	}
+	if session == nil {
+		return false, errors.New("digest lock unavailable")
+	}
+	defer func() { _ = session.Unlock(ctx) }()
+	reservation, err := session.Reserve(ctx, digest)
+	if reservation == nil {
+		return false, err
+	}
+	reservation.Unlock()
+	return true, nil
+}
+
 func TestReminderDigestPostgresIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -33,22 +51,22 @@ func TestReminderDigestPostgresIntegration(t *testing.T) {
 	// Monday midnight in Tokyo is still Sunday in UTC; the stored week must
 	// still be the local Monday.
 	monday := time.Date(2026, time.March, 16, 0, 0, 0, 0, tokyo)
-	if claimed, err := store.ReminderDigestClaimed(ctx, monday); err != nil || claimed {
+	if claimed, err := store.ReminderDigestState(ctx, monday); err != nil || claimed != repository.DigestUnclaimed {
 		t.Fatalf("claimed=%v err=%v", claimed, err)
 	}
 	digest := model.ReminderDigest{ID: uuid.New(), WeekStart: monday, ReservedAt: time.Now(), Recipients: []string{"user@example.com"}}
-	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, digest); err != nil || !reserved {
 		t.Fatalf("reserved=%v err=%v", reserved, err)
 	}
-	if claimed, err := store.ReminderDigestClaimed(ctx, monday); err != nil || !claimed {
+	if claimed, err := store.ReminderDigestState(ctx, monday); err != nil || claimed != repository.DigestReserved {
 		t.Fatalf("claimed=%v err=%v", claimed, err)
 	}
-	if claimed, err := store.ReminderDigestClaimed(ctx, monday.AddDate(0, 0, 7)); err != nil || claimed {
+	if claimed, err := store.ReminderDigestState(ctx, monday.AddDate(0, 0, 7)); err != nil || claimed != repository.DigestUnclaimed {
 		t.Fatalf("next week claimed=%v err=%v", claimed, err)
 	}
 	duplicate := digest
 	duplicate.ID = uuid.New()
-	if reserved, err := store.ReserveReminderDigest(ctx, duplicate); err != nil || reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, duplicate); err != nil || reserved {
 		t.Fatalf("second reservation for the same week: reserved=%v err=%v", reserved, err)
 	}
 
@@ -56,34 +74,34 @@ func TestReminderDigestPostgresIntegration(t *testing.T) {
 	if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, err := store.ReminderDigestClaimed(ctx, monday); err != nil || claimed {
+	if claimed, err := store.ReminderDigestState(ctx, monday); err != nil || claimed != repository.DigestUnclaimed {
 		t.Fatalf("claimed after release=%v err=%v", claimed, err)
 	}
-	if reserved, err := store.ReserveReminderDigest(ctx, duplicate); err != nil || !reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, duplicate); err != nil || !reserved {
 		t.Fatalf("reserved after release=%v err=%v", reserved, err)
 	}
-	if err := store.CompleteReminderDigest(ctx, duplicate.ID, "<digest-1@example.com>", time.Now()); err != nil {
+	if err := store.CompleteReminderDigest(ctx, duplicate, "<digest-1@example.com>", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	// A completed digest is never released.
 	if err := store.ReleaseReminderDigest(ctx, duplicate.ID); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, err := store.ReminderDigestClaimed(ctx, monday); err != nil || !claimed {
+	if claimed, err := store.ReminderDigestState(ctx, monday); err != nil || claimed != repository.DigestSent {
 		t.Fatalf("claimed after completed release=%v err=%v", claimed, err)
 	}
-	if err := store.CompleteReminderDigest(ctx, uuid.New(), "<digest-2@example.com>", time.Now()); !errors.Is(err, repository.ErrNotFound) {
+	if err := store.CompleteReminderDigest(ctx, model.ReminderDigest{ID: uuid.New()}, "<digest-2@example.com>", time.Now()); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("complete unknown digest err=%v", err)
 	}
 
-	unlock, acquired, err := store.TryReminderDigestLock(ctx)
-	if err != nil || !acquired {
-		t.Fatalf("acquired=%v err=%v", acquired, err)
+	session, err := store.TryReminderDigestLock(ctx)
+	if err != nil || session == nil {
+		t.Fatalf("digest lock unavailable: %v", err)
 	}
-	if _, again, err := store.TryReminderDigestLock(ctx); err != nil || again {
-		t.Fatalf("second lock acquired=%v err=%v", again, err)
+	if again, err := store.TryReminderDigestLock(ctx); err != nil || again != nil {
+		t.Fatalf("second digest lock=%v err=%v", again != nil, err)
 	}
-	if err := unlock(ctx); err != nil {
+	if err := session.Unlock(ctx); err != nil {
 		t.Fatal(err)
 	}
 

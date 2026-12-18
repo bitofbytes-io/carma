@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -8,40 +9,46 @@ import (
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/middleware"
+	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/bitofbytes-io/carma/internal/ui"
 )
 
 func (s *Server) base(request *http.Request, title string) (ui.PageData, error) {
-	return s.baseOn(request, title, s.today())
+	vehicles, err := s.store.ListVehicleNames(request.Context())
+	return s.pageData(request, title, vehicles), err
 }
 
-// baseOn lists the navigation's active vehicles through the household date
-// today, for pages that read other data through the same date.
-func (s *Server) baseOn(request *http.Request, title string, today time.Time) (ui.PageData, error) {
-	vehicles, err := s.store.ListVehicles(request.Context(), false, today)
+func (s *Server) pageData(request *http.Request, title string, vehicles []model.Vehicle) ui.PageData {
 	return ui.PageData{
-		Title:         title,
-		Authenticated: true,
-		User:          middleware.User(request),
-		NavVehicles:   vehicles,
-		VINDecode:     s.vinDecoder != nil,
-	}, err
-}
-
-func (s *Server) render(response http.ResponseWriter, status int, name string, data ui.PageData) {
-	response.Header().Set("Content-Type", "text/html; charset=utf-8")
-	response.WriteHeader(status)
-	if err := s.ui.Render(response, name, data); err != nil {
-		slog.Error("render", "page", name, "error", err)
+		Title:          title,
+		MaxUploadBytes: s.cfg.MaxUploadBytes,
+		Authenticated:  true,
+		User:           middleware.User(request),
+		NavVehicles:    vehicles,
+		VINDecode:      s.vinDecoder != nil,
 	}
 }
 
+func (s *Server) render(response http.ResponseWriter, status int, name string, data ui.PageData) {
+	s.renderHTML(response, status, name, "base", data)
+}
+
 func (s *Server) renderNamed(response http.ResponseWriter, page, name string, data any) {
-	response.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.ui.RenderNamed(response, page, name, data); err != nil {
+	s.renderHTML(response, http.StatusOK, page, name, data)
+}
+
+func (s *Server) renderHTML(response http.ResponseWriter, status int, page, name string, data any) {
+	var body bytes.Buffer
+	if err := s.ui.RenderNamed(&body, page, name, data); err != nil {
 		s.fail(response, err)
+		return
+	}
+	response.Header().Set("Content-Type", "text/html; charset=utf-8")
+	response.WriteHeader(status)
+	if _, err := body.WriteTo(response); err != nil {
+		slog.Error("write page", "page", page, "error", err)
 	}
 }
 
@@ -93,5 +100,12 @@ func (s *Server) notFound(response http.ResponseWriter, err error) {
 
 // today returns the current calendar date in the configured time zone.
 func (s *Server) today() time.Time {
-	return reminder.Today(s.now(), s.cfg.Location)
+	_, today := s.nowAndToday()
+	return today
+}
+
+// nowAndToday gives writes and their as-of queries the same calendar boundary.
+func (s *Server) nowAndToday() (time.Time, time.Time) {
+	now := s.now()
+	return now, reminder.Today(now, s.cfg.Location)
 }

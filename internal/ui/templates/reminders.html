@@ -26,9 +26,11 @@
       <span>Actions</span>
     </div>
     {{range .Reminders}}
+    {{$editing := and ($.ReminderInput.Has "edit") (eq ($.ReminderInput.Get "service_type_id") .Reminder.ServiceTypeID.String)}}
     <div class="reminder-row reminder-entry">
       <form id="reminder-{{.Reminder.ID}}" class="reminder-update" method="post" action="/vehicles/{{$.Vehicle.ID}}/reminders"
         hx-post="/vehicles/{{$.Vehicle.ID}}/reminders" hx-target="#reminder-list" hx-swap="outerHTML">
+        <input type="hidden" name="edit" value="1">
         <input type="hidden" name="service_type_id" value="{{.Reminder.ServiceTypeID}}">
         <label class="reminder-field reminder-service">
           <span class="field-label">Service type</span>
@@ -40,19 +42,19 @@
           <span class="field-label">Every (months)</span>
           <input type="number" min="1" name="months"
             aria-label="Interval months for {{.Reminder.ServiceTypeName}} reminder"
-            value="{{if .Reminder.IntervalMonths}}{{.Reminder.IntervalMonths}}{{end}}">
+            value="{{if $editing}}{{$.ReminderInput.Get "months"}}{{else if .Reminder.IntervalMonths}}{{.Reminder.IntervalMonths}}{{end}}">
         </label>
         <label class="reminder-field">
           <span class="field-label">Every (miles)</span>
           <input type="number" min="1" name="miles"
             aria-label="Interval miles for {{.Reminder.ServiceTypeName}} reminder"
-            value="{{if .Reminder.IntervalMiles}}{{.Reminder.IntervalMiles}}{{end}}">
+            value="{{if $editing}}{{$.ReminderInput.Get "miles"}}{{else if .Reminder.IntervalMiles}}{{.Reminder.IntervalMiles}}{{end}}">
         </label>
         <div class="reminder-field reminder-status"><span class="field-label">Status</span><span class="status {{.Status}}">{{.Status}}</span></div>
         <label class="reminder-field reminder-enabled">
           <span class="field-label">Enabled</span>
           <input type="checkbox" name="enabled" value="true" aria-label="Enable {{.Reminder.ServiceTypeName}} reminder"
-            {{checked .Reminder.Enabled}} hx-post="/vehicles/{{$.Vehicle.ID}}/reminders" hx-include="closest form"
+            {{if $editing}}{{checked ($.ReminderInput.Has "enabled")}}{{else}}{{checked .Reminder.Enabled}}{{end}} hx-post="/vehicles/{{$.Vehicle.ID}}/reminders" hx-include="closest form"
             hx-target="#reminder-list" hx-swap="outerHTML">
         </label>
         {{if .Detail}}<p class="reminder-detail muted">{{.Detail}}</p>{{end}}
@@ -99,13 +101,14 @@
   </div>
   <div class="add-reminder-section">
     <h2>Add reminder</h2>
+    {{$adding := and .ReminderInput (not (.ReminderInput.Has "edit"))}}
     <form method="post" action="/vehicles/{{.Vehicle.ID}}/reminders" class="add-reminder-form"
       hx-post="/vehicles/{{.Vehicle.ID}}/reminders" hx-target="#reminder-list" hx-swap="outerHTML">
       <label><span>Service type</span><select name="service_type_id" aria-label="Service type for new reminder" required>
-        {{- range .Types}}<option value="{{.ID}}">{{.Name}}</option>{{end -}}
+        {{- range .Types}}<option value="{{.ID}}" {{if $adding}}{{selected .ID.String ($.ReminderInput.Get "service_type_id")}}{{end}}>{{.Name}}</option>{{end -}}
       </select></label>
-      <label><span>Every (months)</span><input type="number" min="1" name="months" aria-label="Interval months for new reminder" placeholder="Optional"></label>
-      <label><span>Every (miles)</span><input type="number" min="1" name="miles" aria-label="Interval miles for new reminder" placeholder="Optional"></label>
+      <label><span>Every (months)</span><input type="number" min="1" name="months" aria-label="Interval months for new reminder" {{if $adding}}value="{{.ReminderInput.Get "months"}}"{{end}} placeholder="Optional"></label>
+      <label><span>Every (miles)</span><input type="number" min="1" name="miles" aria-label="Interval miles for new reminder" {{if $adding}}value="{{.ReminderInput.Get "miles"}}"{{end}} placeholder="Optional"></label>
       <input type="hidden" name="enabled" value="true">
       <button class="primary" type="submit">Add reminder</button>
     </form>

@@ -221,14 +221,14 @@ func TestServiceDatedAheadEndsSnoozeOnItsDate(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, &until, nil, snoozedOn.Add(15*time.Hour), snoozedOn); err != nil {
+			if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, fixedSnooze(&until, nil), snoozedOn.Add(15*time.Hour), snoozedOn); err != nil {
 				t.Fatal(err)
 			}
 
 			var err error
 			if tc.edit {
 				olderRecord.OccurredOn, olderRecord.UpdatedAt = tc.on, asOfToday.Add(9*time.Hour)
-				_, err = store.UpdateRecord(ctx, olderRecord, asOfToday)
+				err = store.UpdateRecord(ctx, olderRecord, asOfToday)
 			} else {
 				row := record(tc.on)
 				row.CreatedAt, row.UpdatedAt = asOfToday.Add(9*time.Hour), asOfToday.Add(9*time.Hour)
@@ -278,25 +278,25 @@ func TestServiceThatEndedSnoozeCannotReviveItWhenChangedLater(t *testing.T) {
 		want reminder.Status
 	}{
 		{name: "deleted after its date", today: arrived, want: reminder.Due, change: func(t *testing.T, booked model.Record, today time.Time) {
-			if _, err := store.DeleteRecord(ctx, booked.ID, today); err != nil {
+			if _, _, err := store.DeleteRecord(ctx, booked.ID, today); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{name: "retyped after its date", today: arrived, want: reminder.Due, change: func(t *testing.T, booked model.Record, today time.Time) {
 			booked.ServiceTypeID, booked.UpdatedAt = tiresID, today.Add(9*time.Hour)
-			if _, err := store.UpdateRecord(ctx, booked, today); err != nil {
+			if err := store.UpdateRecord(ctx, booked, today); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{name: "redated before the snooze after its date", today: arrived, want: reminder.Due, change: func(t *testing.T, booked model.Record, today time.Time) {
 			booked.OccurredOn, booked.UpdatedAt = lastService.AddDate(0, 0, -1), today.Add(9*time.Hour)
-			if _, err := store.UpdateRecord(ctx, booked, today); err != nil {
+			if err := store.UpdateRecord(ctx, booked, today); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		// Cancelling the booking before its date means it never ended the snooze.
 		{name: "deleted before its date", today: asOfToday.AddDate(0, 0, 5), want: reminder.Snoozed, change: func(t *testing.T, booked model.Record, today time.Time) {
-			if _, err := store.DeleteRecord(ctx, booked.ID, today); err != nil {
+			if _, _, err := store.DeleteRecord(ctx, booked.ID, today); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -311,7 +311,7 @@ func TestServiceThatEndedSnoozeCannotReviveItWhenChangedLater(t *testing.T) {
 			if _, err := store.CreateRecord(ctx, record(lastService, lastService.Add(12*time.Hour)), nil, lastService); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, &until, nil, snoozedOn.Add(15*time.Hour), snoozedOn); err != nil {
+			if err := store.SetReminderSnooze(ctx, vehicleID, reminderID, fixedSnooze(&until, nil), snoozedOn.Add(15*time.Hour), snoozedOn); err != nil {
 				t.Fatal(err)
 			}
 			booked := record(serviceDate, asOfToday.Add(9*time.Hour))
@@ -343,6 +343,70 @@ func TestServiceThatEndedSnoozeCannotReviveItWhenChangedLater(t *testing.T) {
 			}
 			if wantStored := tc.want == reminder.Snoozed; stored != wantStored {
 				t.Fatalf("snooze stored = %t, want %t", stored, wantStored)
+			}
+		})
+	}
+}
+
+// A future-dated vehicle point makes the effective reading come from history.
+// A writer waiting for a check-in must see the new history after the lock handoff.
+func TestMileageWritesWaitForCheckInHistory(t *testing.T) {
+	for _, op := range []string{"correction", "interval", "snooze", "record edit", "record delete"} {
+		t.Run(op, func(t *testing.T) {
+			ctx, store, conn := openPostgresDB(t)
+			vehicleID, userID, serviceID, reminderID, recordID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+			execSQL(t, ctx, conn, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','waiting','waiting@example.com')`, userID)
+			execSQL(t, ctx, conn, `INSERT INTO service_types(id,name) VALUES($1,'Waiting service')`, serviceID)
+			execSQL(t, ctx, conn, `INSERT INTO vehicles(id,nickname,current_odometer_miles,current_odometer_on) VALUES($1,'Wagon',20000,$2)`, vehicleID, asOfToday.AddDate(0, 0, 1))
+			execSQL(t, ctx, conn, `INSERT INTO odometer_readings(vehicle_id,read_on,odometer_miles,created_by) VALUES($1,$2,10000,$3)`, vehicleID, asOfToday, userID)
+			execSQL(t, ctx, conn, `INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,6)`, reminderID, vehicleID, serviceID)
+			execSQL(t, ctx, conn, `INSERT INTO records(id,vehicle_id,service_type_id,created_by,occurred_on) VALUES($1,$2,$3,$4,$5)`, recordID, vehicleID, serviceID, userID, asOfToday)
+
+			execSQL(t, ctx, conn, `BEGIN`)
+			defer func() { _, _ = conn.Exec(ctx, `ROLLBACK`) }()
+			execSQL(t, ctx, conn, `UPDATE vehicles SET current_odometer_miles=20000 WHERE id=$1`, vehicleID)
+			execSQL(t, ctx, conn, `INSERT INTO odometer_readings(vehicle_id,read_on,odometer_miles,created_by) VALUES($1,$2,12000,$3)`, vehicleID, asOfToday, userID)
+
+			write := func() error {
+				switch op {
+				case "correction":
+					_, _, err := store.UpdateVehicle(ctx, model.Vehicle{ID: vehicleID, Nickname: "Wagon", CurrentOdometer: int64Pointer(9000), LatestOdometer: int64Pointer(10000), CurrentOdometerOn: &asOfToday, UpdatedAt: asOfToday}, asOfToday)
+					return err
+				case "interval":
+					_, err := store.UpsertReminder(ctx, model.Reminder{ID: uuid.New(), VehicleID: vehicleID, ServiceTypeID: serviceID, IntervalMiles: int64Pointer(5000), Enabled: true, CreatedAt: asOfToday, UpdatedAt: asOfToday}, asOfToday)
+					return err
+				case "snooze":
+					return store.SetReminderSnooze(ctx, vehicleID, reminderID, func(latest *int64) (reminder.Snooze, error) {
+						return reminder.ResolveSnooze("500mi", "", "", asOfToday, latest)
+					}, asOfToday, asOfToday)
+				case "record edit":
+					return store.UpdateRecord(ctx, model.Record{ID: recordID, ServiceTypeID: serviceID, OccurredOn: asOfToday, UpdatedAt: asOfToday, OdometerMiles: int64Pointer(14000)}, asOfToday)
+				default:
+					_, _, err := store.DeleteRecord(ctx, recordID, asOfToday)
+					return err
+				}
+			}
+			err := commitWhileBlocked(t, ctx, conn, write)
+			if op == "correction" {
+				if !errors.Is(err, repository.ErrMileageChanged) {
+					t.Fatalf("stale correction: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if op == "interval" || op == "snooze" {
+				rows, err := store.ListRemindersAsOf(ctx, &vehicleID, true, asOfToday)
+				if err != nil || len(rows) != 1 {
+					t.Fatalf("reminders=%v err=%v", rows, err)
+				}
+				if op == "interval" && !sameInt64(rows[0].StartingOdometer, int64Pointer(12000)) {
+					t.Fatal("baseline missed the new reading")
+				}
+				if op == "snooze" && !sameInt64(rows[0].SnoozedUntilMiles, int64Pointer(12500)) {
+					t.Fatal("snooze missed the new reading")
+				}
 			}
 		})
 	}

@@ -52,34 +52,15 @@ flowchart LR
   `"error"` on each failed check. Failure causes are logged, never returned. Stack
   healthchecks and Uptime Kuma move to `/ready` in `home_swarm` (BOB-13).
 
-## Repository layout (planned)
+## Entry points
 
-```
-carma/
-├── cmd/
-│   ├── carma/            # main server binary
-│   └── carma-migrate/    # migration runner (built into the same image)
-├── internal/
-│   ├── auth/             # Google OIDC, sessions, allowlist (ported from dined)
-│   ├── config/           # env + /run/secrets *_FILE loading (getEnvOrFile pattern)
-│   ├── handler/          # HTTP handlers (pages, records, vehicles, reminders, export)
-│   ├── middleware/       # auth, session cookies
-│   ├── model/            # domain types + validation
-│   ├── repository/       # pgx SQL for vehicles/records/attachments/reminders
-│   ├── assets/           # filesystem asset store (ported from noted)
-│   ├── reminder/         # due-status computation
-│   ├── reminderemail/    # scheduler, runner, and message rendering
-│   ├── mailer/           # implicit-TLS SMTP client
-│   ├── export/           # CSV and XLSX writers
-│   └── ui/               # html/template views, HTMX partials
-├── migrations/           # 001_..., embedded via embed.go
-├── static/               # styles.css, htmx.min.js, favicons
-├── docs/                 # this documentation
-├── Dockerfile
-├── Makefile
-├── local.mk.example
-└── .github/workflows/ci.yml
-```
+- `cmd/carma` starts HTTP handling in `internal/server` and schedules background
+  jobs. `internal/ui` renders pages and HTMX fragments. `internal/repository`
+  owns PostgreSQL queries and `internal/assets` stores uploads.
+- `cmd/carma-reminders` runs the email, digest and recall jobs on demand.
+  It shares `internal/reminderemail`, `internal/mailer` and `internal/recallcheck`
+  with the server.
+- `cmd/carma-migrate` applies the embedded SQL in `migrations`.
 
 ## Request handling
 
@@ -141,9 +122,11 @@ flowchart TD
 One SQL query joins reminders to the latest matching record and the vehicle's
 effective odometer (the greater of its manually maintained current odometer and
 record readings); the handler classifies each row as overdue / due soon / ok. A
-reminder snapshots that effective odometer when first created. Edits preserve its
-creation date and snapshot, while logging a matching record naturally replaces both
-first-cycle baselines.
+reminder snapshots the effective mileage when first created. Edits preserve a
+known starting value, including zero. If a mileage interval is added without a
+starting value, it uses the current reading or waits for the first one. A matching
+service record takes precedence. For older reminders missing a starting value,
+the UI prompts the user to save after checking the mileage.
 
 Every read of current state uses the household date (`APP_TIMEZONE`) as an
 inclusive as-of boundary, so a record dated after today counts only once its date
@@ -185,15 +168,36 @@ due soon, but only an actual reading makes it overdue, so email is unaffected.
   settings) checks hourly, under its own advisory lock, whether this week's digest
   is due: from 08:00 household time on Monday, one email per week lists every overdue and
   due-soon reminder (including projected mileage dates) grouped by vehicle, overdue
-  first. It leads with new NHTSA recalls: open, undismissed `vehicle_recalls` with no
-  `recall_notifications` row, each linking to NHTSA's VIN lookup (`nhtsa.gov/recalls?vymm=<VIN>`,
-  only for a valid VIN) and to `PUBLIC_URL/vehicles/{id}#recalls` to dismiss it.
-  A `reminder_digests` row per `week_start` (the local Monday) dedupes sends
-  across replicas; reserving it also records its recalls in `recall_notifications`
-  (with the digest's id) in the same transaction, and releasing an unsent claim
-  deletes them, so a recall is announced at most once. That table is kept apart from
-  `vehicle_recalls`, whose rows each check replaces, so a campaign NHTSA drops and
-  lists again is not announced twice. A week with nothing to report is not
+  first. It leads with open NHTSA recalls and links to NHTSA's VIN lookup
+  for valid VINs and `PUBLIC_URL/vehicles/{id}#recalls` for dismissal.
+  Only recall entries require a lookup matching the current year, make,
+  model, trim, VIN and matching version. Blank trim and VIN values match
+  identical blanks. Maintenance can go out while a refresh is pending,
+  leaving newly verified recalls eligible in a later week.
+  The reservation transaction locks the vehicle rows, rechecks the list
+  and commits the `reminder_digests` row before SMTP. The digest reuses
+  its leader connection to hold `KEY SHARE` on the affected vehicles and
+  `SHARE` on their recall rows through handoff. This blocks corrections and
+  direct dismissals from older replicas during a rolling update. Migration
+  014 upgrades the lock for an active-to-archived transition, including
+  a plain update by an older archive handler. Mileage and service writes
+  use `NO KEY UPDATE` and can proceed. New handlers
+  release their pool slots between attempts to obtain a stronger lock.
+  A lost leader connection can release the row locks early. Senders from
+  older releases retain their previous behavior until drained.
+  A changed list rolls back the reservation and triggers one rebuild.
+  A second change defers the entire digest to the next run, keeping the
+  weekly slot available for maintenance and the changing recall entries.
+  A definite rejection releases the week. Losing the final reply keeps
+  the week reserved and logs the message ID. The sender records `sent_at`
+  and inserts `recall_notifications` together only after relay acceptance.
+  A failed write gets one independent retry with the same message ID.
+  A later week's failed attempt cannot erase a late confirmation.
+  A new unconfirmed send creates no campaign rows, leaving open recalls
+  eligible in a later week. Existing rows remain excluded even if NHTSA
+  drops and relists a campaign. This preserves explicit baselines, confirmed
+  sends and ambiguous legacy notifications that could represent a corrected
+  vehicle's baseline. A week with nothing to report is never
   recorded, so a later check that week still sends once something comes due or a
   recall is found.
 
@@ -207,7 +211,8 @@ outbound HTTPS to `vpic.nhtsa.dot.gov` and `api.nhtsa.gov`.
   from vPIC, keeping what was typed when the VIN can't be decoded.
 - `internal/recallcheck.Runner` runs at startup and every 6 hours under its own
   advisory lock. It checks vehicles never checked, last checked over 7 days ago, or
-  whose year, make, or model changed since (`vehicle_recall_checks`), and replaces
+  whose year, make, model, trim, VIN or matching version changed since the last
+  check (`vehicle_recall_checks`), and replaces
   their `vehicle_recalls` rows. Dismissals (`recall_dismissals`) and notifications
   (`recall_notifications`) are kept apart from those rows, so a campaign NHTSA drops
   and lists again stays dismissed and is not announced twice. A failed fetch is retried on the next run. A vehicle's first check
@@ -299,7 +304,7 @@ precedents and sufficient for one image:
 
 ```mermaid
 sequenceDiagram
-  participant GH as GitHub Actions (ubuntu-24.04-arm)
+  participant GH as GitHub Actions (ubuntu-26.04-arm)
   participant TS as Tailscale (tag:ci)
   participant REG as registry.tail209cfc.ts.net
   participant CR as crystal1 post-receive hook

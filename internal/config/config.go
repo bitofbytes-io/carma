@@ -46,12 +46,19 @@ type ReminderEmail struct {
 }
 
 func Load() (*Config, error) {
-	c := &Config{AppEnv: env("APP_ENV", "development"), Port: env("PORT", "4700"), AuthMode: env("AUTH_MODE", AuthGoogle), GoogleRedirectURL: env("AUTH_GOOGLE_REDIRECT_URL", "http://localhost:4700/api/auth/google/callback"), AssetRoot: env("ASSET_ROOT", ".local/carma-assets"), MetricsAddr: strings.TrimSpace(env("METRICS_ADDR", ":9464"))}
+	c := &Config{
+		AppEnv:            env("APP_ENV", "development"),
+		Port:              env("PORT", "4700"),
+		AuthMode:          env("AUTH_MODE", AuthGoogle),
+		GoogleRedirectURL: env("AUTH_GOOGLE_REDIRECT_URL", "http://localhost:4700/api/auth/google/callback"),
+		AssetRoot:         env("ASSET_ROOT", ".local/carma-assets"),
+		MetricsAddr:       strings.TrimSpace(env("METRICS_ADDR", ":9464")),
+	}
 	var err error
 	if c.MetricsAddr, err = validateMetricsAddr(c.MetricsAddr); err != nil {
 		return nil, err
 	}
-	if c.DatabaseURL, err = envOrFile("DATABASE_URL", "/run/secrets/carma_database_url"); err != nil {
+	if c.DatabaseURL, err = LoadDatabaseURL(); err != nil {
 		return nil, err
 	}
 	if c.GoogleClientID, err = envOrFile("AUTH_GOOGLE_CLIENT_ID", "/run/secrets/carma_google_client_id"); err != nil {

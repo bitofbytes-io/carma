@@ -5,51 +5,30 @@ import (
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
-	"github.com/bitofbytes-io/carma/internal/ui"
+	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/google/uuid"
 )
 
 func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
-	vehicle, err := s.getVehicle(request)
+	today := s.today()
+	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
 		return
 	}
-	today := s.today()
-	partial := isHTMX(request)
-	var data ui.PageData
-	if !partial {
-		data, err = s.baseOn(request, vehicle.Nickname, today)
-		if err != nil {
-			s.fail(response, err)
-			return
-		}
+	data, partial, err := s.recordsPage(request, vehicle.Nickname, "/vehicles/"+vehicle.ID.String(), &vehicle.ID)
+	if err != nil {
+		s.fail(response, err)
+		return
 	}
 	data.Vehicle = vehicle
-	data.RecordsURL = "/vehicles/" + vehicle.ID.String()
-	data.Params = cleanParams(request.URL.Query())
-	query := recordQuery(request, &vehicle.ID)
-	data.Records, err = s.store.ListRecords(request.Context(), query)
-	if err != nil {
-		s.fail(response, err)
-		return
-	}
-	data.Types, err = s.store.ListServiceTypes(request.Context())
-	if err != nil {
-		s.fail(response, err)
-		return
-	}
-	data.WarrantyActive = s.warrantyActive(data.Records, vehicle)
+	data.WarrantyActive = warrantyActive(data.Records, vehicle, today)
 	if partial {
 		s.renderNamed(response, "vehicle", "records-section", data)
 		return
 	}
 	reminders, err := s.store.ListRemindersAsOf(request.Context(), &vehicle.ID, false, today)
 	if err != nil {
-		s.fail(response, err)
-		return
-	}
-	if data.Reminders, err = s.evaluateReminders(request.Context(), reminders, today); err != nil {
 		s.fail(response, err)
 		return
 	}
@@ -82,6 +61,10 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 			return
 		}
 		data.CostPerMile = model.ComputeCostPerMile(data.Spend, points, today)
+		data.Reminders = reminder.EvaluateAll(reminders, points, today)
+	} else if data.Reminders, err = s.evaluateReminders(request.Context(), reminders, today); err != nil {
+		s.fail(response, err)
+		return
 	}
 	s.render(response, 200, "vehicle", data)
 }

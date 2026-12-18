@@ -2,6 +2,7 @@ package repository_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -12,12 +13,11 @@ import (
 	"github.com/bitofbytes-io/carma/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestRecallNotificationsPostgresIntegration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	store := testdb.Store(t)
+	ctx, store, conn := openPostgresDB(t)
 	var _ repository.ReminderDigestStore = store
 
 	year := 2019
@@ -32,6 +32,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	}
 	outback := newVehicle("Outback", "4S4BSANC5K3000000")
 	archived := newVehicle("Archived", "")
+	monday := time.Date(2026, time.October, 19, 0, 0, 0, 0, time.UTC)
 	unnotified := func() []string {
 		t.Helper()
 		recalls, err := store.ListUnnotifiedRecalls(ctx)
@@ -61,7 +62,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	if err := store.ArchiveVehicle(ctx, archived.ID); err != nil {
 		t.Fatal(err)
 	}
-	later := append(baseline, model.Recall{CampaignNumber: "26V100000", Component: "BRAKES"}, model.Recall{CampaignNumber: "26V200000"})
+	later := append(baseline, model.Recall{CampaignNumber: "26V100000", Component: "BRAKES", ReportReceivedOn: &now}, model.Recall{CampaignNumber: "26V200000"})
 	for _, vehicle := range []model.Vehicle{outback, archived} {
 		if _, err := testdb.SaveRecallCheckAt(ctx, store, vehicle, later, now.Add(7*24*time.Hour)); err != nil {
 			t.Fatal(err)
@@ -76,45 +77,72 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 		t.Fatalf("unnotified = %+v err=%v", recalls, err)
 	}
 
-	// Reserving a digest marks its recalls; releasing the unsent claim
-	// unmarks them, and a completed digest keeps them marked.
-	key := model.RecallKey{VehicleID: outback.ID, CampaignNumber: "26V100000"}
-	monday := time.Date(2026, time.October, 19, 0, 0, 0, 0, time.UTC)
-	digest := model.ReminderDigest{ID: uuid.New(), WeekStart: monday, ReservedAt: now, Recipients: []string{"user@example.com"}, Recalls: []model.RecallKey{key}}
-	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
+	// Only the week is claimed before delivery. An older runner must still
+	// see every unconfirmed campaign as unannounced after a rollback.
+	digest := model.ReminderDigest{ID: uuid.New(), WeekStart: monday, ReservedAt: now, Recipients: []string{"user@example.com"}, Recalls: recalls}
+	if reserved, err := reserveAndUnlock(ctx, store, digest); err != nil || !reserved {
 		t.Fatalf("reserved=%v err=%v", reserved, err)
 	}
-	if got := unnotified(); len(got) != 0 {
-		t.Fatalf("reserved recall still new: %v", got)
+	var claimed bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS(SELECT FROM recall_notifications WHERE vehicle_id=$1 AND campaign_number=$2)`, outback.ID, recalls[0].CampaignNumber).Scan(&claimed); err != nil || claimed {
+		t.Fatalf("premature notification=%v err=%v", claimed, err)
 	}
-	// A restored recall that was never announced is new again, but a losing
-	// reservation for the same week marks nothing.
 	if err := store.SetRecallDismissed(ctx, outback.ID, "26V200000", nil); err != nil {
 		t.Fatal(err)
 	}
-	loser := model.ReminderDigest{ID: uuid.New(), WeekStart: monday, ReservedAt: now, Recipients: digest.Recipients, Recalls: []model.RecallKey{{VehicleID: outback.ID, CampaignNumber: "26V200000"}}}
-	if reserved, err := store.ReserveReminderDigest(ctx, loser); err != nil || reserved {
+	loser := digest
+	loser.ID = uuid.New()
+	loser.Recalls, err = store.ListUnnotifiedRecalls(ctx)
+	if err != nil || len(loser.Recalls) != 2 {
+		t.Fatalf("restored recalls=%+v err=%v", loser.Recalls, err)
+	}
+	if reserved, err := reserveAndUnlock(ctx, store, loser); err != nil || reserved {
 		t.Fatalf("duplicate week reserved=%v err=%v", reserved, err)
 	}
-	if got := unnotified(); len(got) != 1 || got[0] != "26V200000" {
-		t.Fatalf("after losing reservation = %v", got)
-	}
+	// Simulate a pending notification written by an older sender.
+	execSQL(t, ctx, conn, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at,digest_id)
+		VALUES ($1,'26V100000',$2,$3)`, outback.ID, now, digest.ID)
 	if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := unnotified(); len(got) != 2 {
 		t.Fatalf("after release = %v", got)
 	}
+	if err := store.SetRecallDismissed(ctx, outback.ID, "26V200000", &now); err != nil {
+		t.Fatal(err)
+	}
 	digest.ID = uuid.New()
-	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, digest); err != nil || !reserved {
 		t.Fatalf("re-reserved=%v err=%v", reserved, err)
 	}
-	if err := store.CompleteReminderDigest(ctx, digest.ID, "<digest@example.com>", now); err != nil {
+	// The first sender loses its advisory lock, then records acceptance
+	// after the following week's sender has reserved the same campaign.
+	monday = monday.AddDate(0, 0, 7)
+	if got := unnotified(); len(got) != 1 || got[0] != "26V100000" {
+		t.Fatalf("unconfirmed prior week suppressed a campaign: %v", got)
+	}
+	successor := digest
+	successor.WeekStart, successor.ID = monday, uuid.New()
+	if reserved, err := reserveAndUnlock(ctx, store, successor); err != nil || !reserved {
+		t.Fatalf("retry reservation=%v err=%v", reserved, err)
+	}
+	if err := store.CompleteReminderDigest(ctx, digest, "<digest@example.com>", now); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
+	// Lost commit acknowledgments may prompt an identical audit retry.
+	if err := store.CompleteReminderDigest(ctx, digest, "<digest@example.com>", now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.CompleteReminderDigest(ctx, digest, "<other@example.com>", now); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("accepted a different message for a confirmed week: %v", err)
+	}
+	if err := store.ReleaseReminderDigest(ctx, successor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetRecallDismissed(ctx, outback.ID, "26V200000", nil); err != nil {
+		t.Fatal(err)
+	}
+	monday = monday.AddDate(0, 0, 7)
 	if got := unnotified(); len(got) != 1 || got[0] != "26V200000" {
 		t.Fatalf("after completed digest = %v", got)
 	}
@@ -136,16 +164,207 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 		t.Fatalf("relisted campaigns announced again: %v", got)
 	}
 
+	// A correction can make the same campaign part of a new baseline.
+	// It must no longer be retried even if the old digest was unconfirmed.
+	digest.ID = uuid.New()
+	digest.WeekStart = monday
+	digest.Recalls, err = store.ListUnnotifiedRecalls(ctx)
+	if err != nil || len(digest.Recalls) != 1 {
+		t.Fatalf("remaining campaign=%+v err=%v", digest.Recalls, err)
+	}
+	if reserved, err := reserveAndUnlock(ctx, store, digest); err != nil || !reserved {
+		t.Fatalf("reserve before model change=%v err=%v", reserved, err)
+	}
+	// Older releases also wrote pending notifications while reserving.
+	execSQL(t, ctx, conn, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at,digest_id)
+		VALUES ($1,'26V200000',$2,$3)`, outback.ID, now, digest.ID)
+	monday = monday.AddDate(0, 0, 7)
+	if got := unnotified(); len(got) != 0 {
+		t.Fatalf("reopened ambiguous legacy notification: %v", got)
+	}
+
 	// A model change starts a new baseline.
 	outback.Model = "Forester"
 	if _, _, err := store.UpdateVehicle(ctx, outback, testToday); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := testdb.SaveRecallCheckAt(ctx, store, outback, []model.Recall{{CampaignNumber: "18V001000"}}, now.Add(35*24*time.Hour)); err != nil {
+	if _, err := testdb.SaveRecallCheckAt(ctx, store, outback, []model.Recall{{CampaignNumber: "18V001000"}, {CampaignNumber: "26V200000"}}, now.Add(35*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// Releasing the old sender must not undo a subsequent baseline.
+	if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := unnotified(); len(got) != 0 {
 		t.Fatalf("new model's baseline listed as new: %v", got)
+	}
+	// A digest prepared before the correction cannot claim the new baseline.
+	digest.ID = uuid.New()
+	digest.WeekStart = monday
+	if reserved, err := reserveAndUnlock(ctx, store, digest); err != nil || reserved {
+		t.Fatalf("stale digest reserved=%v err=%v", reserved, err)
+	}
+	if state, err := store.ReminderDigestState(ctx, monday); err != nil || state != repository.DigestUnclaimed {
+		t.Fatalf("stale digest blocked the week: state=%v err=%v", state, err)
+	}
+}
+
+func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
+	ctx, store, conn := openPostgresDB(t)
+	year := 2019
+	monday := time.Date(2026, time.October, 19, 0, 0, 0, 0, time.UTC)
+	outback, err := store.CreateVehicle(ctx, model.Vehicle{
+		ID: uuid.New(), Nickname: "Outback", Year: &year, Make: "Subaru", Model: "Outback",
+		VIN: "4S4BSANC5K3000000", CreatedAt: monday, UpdatedAt: monday,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(hour int, recalls ...model.Recall) {
+		t.Helper()
+		if _, err := testdb.SaveRecallCheckAt(ctx, store, outback, recalls, monday.Add(time.Duration(hour)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(1)
+	alert := model.Recall{CampaignNumber: "26V200000", ReportReceivedOn: &monday}
+	check(2, alert)
+	render := func() model.ReminderDigest {
+		t.Helper()
+		recalls, err := store.ListUnnotifiedRecalls(ctx)
+		if err != nil || len(recalls) != 1 {
+			t.Fatalf("recalls=%+v err=%v", recalls, err)
+		}
+		return model.ReminderDigest{ID: uuid.New(), WeekStart: monday, ReservedAt: monday.Add(8 * time.Hour), Recipients: []string{"user@example.com"}, Recalls: recalls}
+	}
+	digest := render()
+	rejectStale := func() error {
+		reserved, err := reserveAndUnlock(ctx, store, digest)
+		if reserved {
+			return errors.New("reserved a stale recall")
+		}
+		return err
+	}
+
+	// A changed VIN or trim can change which models the lookup covers.
+	// Keep the cached campaigns on screen but out of mail until refreshed.
+	staleLookup := func() {
+		t.Helper()
+		if err := rejectStale(); err != nil {
+			t.Fatal(err)
+		}
+		if rows, err := store.ListUnnotifiedRecalls(ctx); err != nil || len(rows) != 0 {
+			t.Fatalf("stale lookup yielded %d alerts, err=%v", len(rows), err)
+		}
+	}
+	outback.VIN = "4S4BSANC5K3000001"
+	if _, _, err := store.UpdateVehicle(ctx, outback, testToday); err != nil {
+		t.Fatal(err)
+	}
+	staleLookup()
+	check(3, alert)
+	digest = render()
+	outback.Trim = "Limited"
+	if _, _, err := store.UpdateVehicle(ctx, outback, testToday); err != nil {
+		t.Fatal(err)
+	}
+	staleLookup()
+	check(4, alert)
+	digest = render()
+	execSQL(t, ctx, conn, `UPDATE vehicle_recall_checks SET match_version=match_version-1 WHERE vehicle_id=$1`, outback.ID)
+	staleLookup()
+	check(5, alert)
+	digest = render()
+	alert.ParkIt = true
+	check(6, alert)
+	if err := rejectStale(); err != nil {
+		t.Fatal(err)
+	}
+	digest = render()
+	if !digest.Recalls[0].ParkIt || digest.Recalls[0].VehicleVIN != outback.VIN {
+		t.Fatalf("outdated recall after refresh: %+v", digest.Recalls[0])
+	}
+	session, err := store.TryReminderDigestLock(ctx)
+	if err != nil || session == nil {
+		t.Fatalf("digest lock unavailable: %v", err)
+	}
+	defer func() { _ = session.Unlock(ctx) }()
+	reservation, err := session.Reserve(ctx, digest)
+	if err != nil || reservation == nil {
+		t.Fatalf("fresh reservation failed: %v", err)
+	}
+	// Corrections must wait for SMTP without tying up a pool slot or the
+	// vehicle row. A second acquisition proves the first attempt let go.
+	done := make(chan error, 1)
+	func() {
+		defer reservation.Unlock()
+		if state, err := store.ReminderDigestState(ctx, monday); err != nil || state != repository.DigestReserved {
+			t.Fatalf("reservation not durable during delivery: state=%v err=%v", state, err)
+		}
+		execSQL(t, ctx, conn, `SELECT id FROM vehicles WHERE id=$1 FOR NO KEY UPDATE NOWAIT`, outback.ID)
+		// The previous release dismisses a recall directly, without the
+		// vehicle lock. That update must wait too during a rolling deployment.
+		var lockErr *pgconn.PgError
+		_, err := conn.Exec(ctx, `SELECT 1 FROM vehicle_recalls WHERE vehicle_id=$1 FOR NO KEY UPDATE NOWAIT`, outback.ID)
+		if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
+			t.Fatalf("legacy dismissal could invalidate an in-flight alert: %v", err)
+		}
+		// The old archive handler performs an ordinary non-key UPDATE.
+		execSQL(t, ctx, conn, `BEGIN`)
+		execSQL(t, ctx, conn, `SET LOCAL lock_timeout='100ms'`)
+		_, err = conn.Exec(ctx, `UPDATE vehicles SET archived_at=now(),updated_at=now() WHERE id=$1`, outback.ID)
+		execSQL(t, ctx, conn, `ROLLBACK`)
+		if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
+			t.Fatalf("legacy archive could invalidate an in-flight alert: %v", err)
+		}
+		before := store.PoolStat().AcquireCount()
+		go func() {
+			_, _, err := store.UpdateVehicle(ctx, outback, testToday)
+			done <- err
+		}()
+		deadline := time.After(3 * time.Second)
+		for store.PoolStat().AcquireCount() < before+2 {
+			select {
+			case err := <-done:
+				t.Fatalf("correction bypassed delivery lock: %v", err)
+			case <-deadline:
+				t.Fatal("correction held a pool slot while waiting for SMTP")
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}()
+	if err := session.Unlock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// An archive in progress must finish before eligibility is rechecked.
+	execSQL(t, ctx, conn, `BEGIN`)
+	defer func() { _, _ = conn.Exec(ctx, `ROLLBACK`) }()
+	execSQL(t, ctx, conn, `UPDATE vehicles SET archived_at=now() WHERE id=$1`, outback.ID)
+	if err := commitWhileBlocked(t, ctx, conn, rejectStale); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RestoreVehicle(ctx, outback.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetRecallDismissed(ctx, outback.ID, alert.CampaignNumber, &monday); err != nil {
+		t.Fatal(err)
+	}
+	if err := rejectStale(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetRecallDismissed(ctx, outback.ID, alert.CampaignNumber, nil); err != nil {
+		t.Fatal(err)
+	}
+	check(7) // The campaign disappears from the feed.
+	if err := rejectStale(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -184,9 +403,7 @@ func TestRecallNotificationMigrationBackfill(t *testing.T) {
 }
 
 func TestRecallDismissalSurvivesRelistingPostgresIntegration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	store := testdb.Store(t)
+	ctx, store := newPostgresIntegrationStore(t)
 	year := 2019
 	now := time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
 	vehicle, err := store.CreateVehicle(ctx, model.Vehicle{ID: uuid.New(), Nickname: "Outback", Year: &year, Make: "Subaru", Model: "Outback", CreatedAt: now, UpdatedAt: now}, nil)

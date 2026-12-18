@@ -34,10 +34,10 @@ type DigestOptions struct {
 }
 
 type DigestReport struct {
-	LockContended, AlreadySent, TooEarly bool
-	WeekStart                            time.Time
-	Overdue, DueSoon                     int
-	// NewRecalls counts the recall campaigns announced for the first time.
+	LockContended, AlreadySent, Unconfirmed, TooEarly bool
+	WeekStart                                         time.Time
+	Overdue, DueSoon                                  int
+	// NewRecalls counts open recall campaigns without confirmed delivery.
 	NewRecalls     int
 	RecipientCount int
 	Sent           bool
@@ -76,22 +76,24 @@ func WeekStart(today time.Time) time.Time {
 // Run sends this week's digest unless it was already sent, nothing is overdue,
 // due soon, or a new recall, or it is still before DigestSendHour on Monday. An
 // empty week is not recorded, so a later run that week still sends once
-// something comes due or a recall is found. Each recall is announced once:
-// open, undismissed campaigns no earlier digest included.
+// something comes due or a recall is found. An unconfirmed send blocks just
+// that week. Its open recalls remain eligible in later weeks.
 func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report DigestReport, runErr error) {
 	now := r.now()
 	today := reminder.Today(now, r.location)
 	report.WeekStart = WeekStart(today)
+	var session *repository.DigestSession
 	if !options.DryRun {
 		if now.Before(report.WeekStart.Add(DigestSendHour * time.Hour)) {
 			report.TooEarly = true
 			return report, nil
 		}
-		unlock, acquired, err := r.store.TryReminderDigestLock(ctx)
+		var err error
+		session, err = r.store.TryReminderDigestLock(ctx)
 		if err != nil {
 			return report, err
 		}
-		if !acquired {
+		if session == nil {
 			report.LockContended = true
 			r.logger.Info("reminder digest run skipped", "reason", "lock_contended")
 			return report, nil
@@ -99,25 +101,87 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 		defer func() {
 			unlockContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			runErr = errors.Join(runErr, unlock(unlockContext))
+			runErr = errors.Join(runErr, session.Unlock(unlockContext))
 		}()
-		claimed, err := r.store.ReminderDigestClaimed(ctx, report.WeekStart)
-		if err != nil {
-			return report, fmt.Errorf("check reminder digest: %w", err)
-		}
-		if claimed {
-			report.AlreadySent = true
-			return report, nil
+		if err := r.checkWeek(ctx, &report); err != nil || report.AlreadySent || report.Unconfirmed {
+			return report, err
 		}
 	}
 
+	digest, err := r.prepareDigest(ctx, session, today, &report)
+	if errors.Is(err, errRecallListChanged) {
+		// Rebuild once under the same lock, before contacting the relay.
+		report = DigestReport{WeekStart: report.WeekStart}
+		digest, err = r.prepareDigest(ctx, session, today, &report)
+	}
+	if err != nil || digest == nil {
+		return report, err
+	}
+	messageID, err := func() (string, error) {
+		defer digest.Unlock()
+		return r.sender.Send(ctx, *report.Message)
+	}()
+	// Allow the outcome to be recorded even during shutdown. Bound each
+	// write independently so a slow send cannot use up the audit timeout.
+	recordContext := context.WithoutCancel(ctx)
+	if err != nil {
+		err = fmt.Errorf("send reminder digest: %w", err)
+		if mailer.DeliveryUncertain(err) {
+			// Avoid sending twice this week. Without a confirmed send, its
+			// open recall campaigns are eligible again next week.
+			report.Unconfirmed = true
+			r.logger.Error("digest delivery uncertain, reservation retained", "digest_id", digest.ID, "message_id", messageID, "error", err)
+			return report, err
+		}
+		r.logger.Error("reminder digest failed", "week_start", report.WeekStart.Format(time.DateOnly), "recipient_count", report.RecipientCount, "error", err)
+		releaseContext, cancel := context.WithTimeout(recordContext, digestRecordTimeout)
+		defer cancel()
+		if releaseErr := r.store.ReleaseReminderDigest(releaseContext, digest.ID); releaseErr != nil {
+			err = errors.Join(err, fmt.Errorf("release reminder digest: %w", releaseErr))
+		}
+		return report, err
+	}
+	report.Sent = true
+	if err = r.recordDelivery(recordContext, digest.ReminderDigest, messageID); err != nil {
+		// The claim still stands, so the week is not sent again.
+		r.logger.Error("reminder digest audit failed", "week_start", report.WeekStart.Format(time.DateOnly), "message_id", messageID, "error", err)
+		return report, fmt.Errorf("audit reminder digest: %w", err)
+	}
+	r.logger.Info("reminder digest sent", "week_start", report.WeekStart.Format(time.DateOnly), "overdue", report.Overdue, "due_soon", report.DueSoon, "new_recalls", report.NewRecalls, "recipient_count", report.RecipientCount, "message_id", messageID)
+	return report, nil
+}
+
+// recordDelivery retries the database write once with the same receipt.
+// The relay already accepted this message, so never retry SMTP here.
+func (r *DigestRunner) recordDelivery(ctx context.Context, digest model.ReminderDigest, messageID string) error {
+	sentAt := r.now().UTC()
+	record := func() error {
+		attempt, cancel := context.WithTimeout(ctx, digestRecordTimeout)
+		defer cancel()
+		return r.store.CompleteReminderDigest(attempt, digest, messageID, sentAt)
+	}
+	if err := record(); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return err
+		}
+		r.logger.Warn("retrying reminder digest audit", "digest_id", digest.ID, "message_id", messageID, "error", err)
+		return record()
+	}
+	return nil
+}
+
+var errRecallListChanged = errors.New("recall list changed before reservation, weekly digest deferred")
+
+// prepareDigest returns a digest only when its rendered message is reserved
+// for delivery. A dry run populates the report without reserving the week.
+func (r *DigestRunner) prepareDigest(ctx context.Context, session *repository.DigestSession, today time.Time, report *DigestReport) (*repository.DigestReservation, error) {
 	reminders, err := r.store.ListRemindersAsOf(ctx, nil, false, today)
 	if err != nil {
-		return report, fmt.Errorf("list reminders: %w", err)
+		return nil, fmt.Errorf("list reminders: %w", err)
 	}
-	points, err := r.store.ListMileagePoints(ctx, reminder.ProjectionVehicles(reminders), today.AddDate(0, -reminder.EstimateWindowMonths, 0))
+	points, err := r.store.ListMileagePoints(ctx, reminder.ProjectionVehicles(reminders), reminder.ProjectionStart(today))
 	if err != nil {
-		return report, fmt.Errorf("list mileage points: %w", err)
+		return nil, fmt.Errorf("list mileage points: %w", err)
 	}
 	var items []reminder.Result
 	for _, result := range reminder.EvaluateAll(reminders, points, today) {
@@ -133,68 +197,54 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 	}
 	recalls, err := r.store.ListUnnotifiedRecalls(ctx)
 	if err != nil {
-		return report, fmt.Errorf("list new recalls: %w", err)
+		return nil, fmt.Errorf("list new recalls: %w", err)
 	}
 	report.NewRecalls = len(recalls)
 	if len(items) == 0 && len(recalls) == 0 {
-		return report, nil
+		return nil, nil
 	}
 
 	rawRecipients, err := r.store.ListReminderRecipientEmails(ctx)
 	if err != nil {
-		return report, fmt.Errorf("list reminder recipients: %w", err)
+		return nil, fmt.Errorf("list reminder recipients: %w", err)
 	}
-	recipients := NormalizeRecipients(rawRecipients)
-	if r.allowed != nil {
-		recipients = slices.DeleteFunc(recipients, func(email string) bool { return !r.allowed(email) })
-	}
+	recipients := allowedRecipients(rawRecipients, r.allowed)
 	report.RecipientCount = len(recipients)
 	if len(recipients) == 0 {
-		return report, errors.New("no valid reminder email recipients")
+		return nil, errors.New("no valid reminder email recipients")
 	}
 	message := RenderDigest(items, recalls, report.WeekStart, r.publicURL, recipients)
 	report.Message = &message
-	if options.DryRun {
-		return report, nil
+	if session == nil {
+		return nil, nil
 	}
 	// Claim the week before sending: once the relay may have the message, a
 	// crash or failed write must never lead to a second send.
 	digest := model.ReminderDigest{
 		ID: uuid.New(), WeekStart: report.WeekStart, ReservedAt: r.now().UTC(),
-		Recipients: append([]string(nil), recipients...),
+		Recipients: recipients, Recalls: recalls,
 	}
-	for _, recall := range recalls {
-		digest.Recalls = append(digest.Recalls, model.RecallKey{VehicleID: recall.VehicleID, CampaignNumber: recall.CampaignNumber})
-	}
-	reserved, err := r.store.ReserveReminderDigest(ctx, digest)
+	reserved, err := session.Reserve(ctx, digest)
 	if err != nil {
-		return report, fmt.Errorf("reserve reminder digest: %w", err)
+		return nil, fmt.Errorf("reserve reminder digest: %w", err)
 	}
-	if !reserved {
-		report.AlreadySent = true
-		return report, nil
-	}
-	messageID, err := r.sender.Send(ctx, message)
-	// Record the outcome even when ctx is canceled during shutdown. The timeout
-	// starts only now, so a slow send cannot use up the write's time.
-	recordContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), digestRecordTimeout)
-	defer cancel()
-	if err != nil {
-		r.logger.Error("reminder digest failed", "week_start", report.WeekStart.Format(time.DateOnly), "recipient_count", len(recipients), "error", err)
-		err = fmt.Errorf("send reminder digest: %w", err)
-		if releaseErr := r.store.ReleaseReminderDigest(recordContext, digest.ID); releaseErr != nil {
-			err = errors.Join(err, fmt.Errorf("release reminder digest: %w", releaseErr))
+	if reserved == nil {
+		if err := r.checkWeek(ctx, report); err != nil || report.AlreadySent || report.Unconfirmed {
+			return nil, err
 		}
-		return report, err
+		return nil, errRecallListChanged
 	}
-	report.Sent = true
-	if err = r.store.CompleteReminderDigest(recordContext, digest.ID, messageID, r.now().UTC()); err != nil {
-		// The claim still stands, so the week is not sent again.
-		r.logger.Error("reminder digest audit failed", "week_start", report.WeekStart.Format(time.DateOnly), "message_id", messageID, "error", err)
-		return report, fmt.Errorf("audit reminder digest: %w", err)
+	return reserved, nil
+}
+
+func (r *DigestRunner) checkWeek(ctx context.Context, report *DigestReport) error {
+	state, err := r.store.ReminderDigestState(ctx, report.WeekStart)
+	if err != nil {
+		return fmt.Errorf("check reminder digest: %w", err)
 	}
-	r.logger.Info("reminder digest sent", "week_start", report.WeekStart.Format(time.DateOnly), "overdue", report.Overdue, "due_soon", report.DueSoon, "new_recalls", report.NewRecalls, "recipient_count", len(recipients), "message_id", messageID)
-	return report, nil
+	report.AlreadySent = state == repository.DigestSent
+	report.Unconfirmed = state == repository.DigestReserved
+	return nil
 }
 
 // digestRecordTimeout bounds the write that records or releases a claimed week

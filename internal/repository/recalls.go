@@ -69,16 +69,14 @@ func (p *Postgres) SaveRecallCheck(ctx context.Context, vehicle model.Vehicle, r
 	if vehicle.Year == nil {
 		return 0, ErrNotFound
 	}
-	tx, err := p.pool.Begin(ctx)
+	tx, err := p.beginRecallWrite(ctx, vehicle.ID)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// Lock the vehicle so checks of one vehicle save one at a time, and refuse a
-	// result looked up for fields the vehicle no longer has: a newer check for
-	// the edited vehicle replaces it.
+	// Reject results looked up before a change to the vehicle.
 	var current model.Vehicle
-	err = tx.QueryRow(ctx, `SELECT year,make,model,trim,vin FROM vehicles WHERE id=$1 FOR UPDATE`, vehicle.ID).
+	err = tx.QueryRow(ctx, `SELECT year,make,model,trim,vin FROM vehicles WHERE id=$1`, vehicle.ID).
 		Scan(&current.Year, &current.Make, &current.Model, &current.Trim, &current.VIN)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
@@ -86,12 +84,13 @@ func (p *Postgres) SaveRecallCheck(ctx context.Context, vehicle model.Vehicle, r
 	if err != nil {
 		return 0, err
 	}
-	if current.Year == nil || *current.Year != *vehicle.Year || current.Make != vehicle.Make || current.Model != vehicle.Model ||
-		current.Trim != vehicle.Trim || current.VIN != vehicle.VIN {
+	if !current.SameRecallIdentity(vehicle) {
 		return 0, ErrStaleVehicle
 	}
 	var lastCheckedAt time.Time
-	err = tx.QueryRow(ctx, `SELECT checked_at FROM vehicle_recall_checks WHERE vehicle_id=$1`, vehicle.ID).Scan(&lastCheckedAt)
+	var covered bool
+	err = tx.QueryRow(ctx, `SELECT checked_at,model_year=$2 AND make=$3 AND model=$4
+		FROM vehicle_recall_checks WHERE vehicle_id=$1`, vehicle.ID, *vehicle.Year, vehicle.Make, vehicle.Model).Scan(&lastCheckedAt, &covered)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return 0, err
 	}
@@ -99,12 +98,6 @@ func (p *Postgres) SaveRecallCheck(ctx context.Context, vehicle model.Vehicle, r
 		return 0, ErrStaleCheck
 	}
 	checkedAt := now()
-	var covered bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM vehicle_recall_checks
-		WHERE vehicle_id=$1 AND model_year=$2 AND make=$3 AND model=$4)`,
-		vehicle.ID, *vehicle.Year, vehicle.Make, vehicle.Model).Scan(&covered); err != nil {
-		return 0, err
-	}
 	campaigns := make([]string, 0, len(recalls))
 	for _, recall := range recalls {
 		campaigns = append(campaigns, recall.CampaignNumber)
@@ -133,9 +126,14 @@ func (p *Postgres) SaveRecallCheck(ctx context.Context, vehicle model.Vehicle, r
 		}
 	}
 	if !covered && len(campaigns) > 0 {
+		// A new vehicle baseline takes precedence over an unconfirmed
+		// campaign from the previous identity, including a later release.
 		if _, err = tx.Exec(ctx, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at)
-			SELECT $1,campaign_number,$3 FROM unnest($2::text[]) AS campaign_number
-			ON CONFLICT(vehicle_id,campaign_number) DO NOTHING`, vehicle.ID, campaigns, checkedAt.UTC()); err != nil {
+			SELECT $1,campaign_number,$3 FROM (SELECT DISTINCT unnest($2::text[]) AS campaign_number) campaigns
+			ON CONFLICT(vehicle_id,campaign_number) DO UPDATE
+			SET digest_id=NULL,notified_at=excluded.notified_at
+			WHERE EXISTS (SELECT 1 FROM reminder_digests d
+				WHERE d.id=recall_notifications.digest_id AND d.sent_at IS NULL)`, vehicle.ID, campaigns, checkedAt.UTC()); err != nil {
 			return 0, err
 		}
 	}
@@ -153,6 +151,11 @@ func (p *Postgres) SaveRecallCheck(ctx context.Context, vehicle model.Vehicle, r
 	return added, tx.Commit(ctx)
 }
 
+// In addition to the model year, make and model, these inputs determine
+// which campaigns NHTSA returns. The vehicle page can label cached data as
+// stale, but the digest must only mail a matching result.
+const recallLookupMatches = `c.trim=v.trim AND c.vin=v.vin AND c.match_version=$1`
+
 // RecallCheckedAt returns when the vehicle's recalls were last checked for its
 // current year, make, model, trim, and VIN under the current RecallMatchVersion,
 // or nil when they have not been (or the vehicle has changed since). That is
@@ -163,8 +166,8 @@ func (p *Postgres) RecallCheckedAt(ctx context.Context, vehicleID uuid.UUID) (*t
 	var checkedAt time.Time
 	err := p.pool.QueryRow(ctx, `SELECT c.checked_at FROM vehicle_recall_checks c
 		JOIN vehicles v ON v.id=c.vehicle_id
-		WHERE c.vehicle_id=$1 AND c.model_year=v.year AND c.make=v.make AND c.model=v.model
-			AND c.trim=v.trim AND c.vin=v.vin AND c.match_version=$2`, vehicleID, RecallMatchVersion).Scan(&checkedAt)
+		WHERE c.vehicle_id=$2 AND c.model_year=v.year AND c.make=v.make AND c.model=v.model
+			AND `+recallLookupMatches, RecallMatchVersion, vehicleID).Scan(&checkedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -174,18 +177,20 @@ func (p *Postgres) RecallCheckedAt(ctx context.Context, vehicleID uuid.UUID) (*t
 	return &checkedAt, nil
 }
 
+const currentVehicleRecalls = `FROM vehicle_recalls r
+		JOIN vehicles v ON v.id=r.vehicle_id
+		JOIN vehicle_recall_checks c ON c.vehicle_id=r.vehicle_id
+			AND c.model_year=v.year AND c.make=v.make AND c.model=v.model`
+
 // ListRecalls returns recall campaigns for active vehicles, or for one vehicle
 // when vehicleID is set, newest report first. Campaigns found for a year, make,
 // or model the vehicle no longer has are left out until it is checked again.
 func (p *Postgres) ListRecalls(ctx context.Context, vehicleID *uuid.UUID, includeDismissed bool) ([]model.Recall, error) {
 	rows, err := p.pool.Query(ctx, `SELECT r.vehicle_id,v.nickname,r.campaign_number,r.component,r.summary,r.consequence,r.remedy,
 			r.report_received_on,r.park_it,r.park_outside,r.first_seen_at,r.dismissed_at
-		FROM vehicle_recalls r
-		JOIN vehicles v ON v.id=r.vehicle_id
-		JOIN vehicle_recall_checks c ON c.vehicle_id=r.vehicle_id
+		`+currentVehicleRecalls+`
 		WHERE ($1::uuid IS NULL OR r.vehicle_id=$1) AND ($2 OR r.dismissed_at IS NULL)
 			AND ($1::uuid IS NOT NULL OR v.archived_at IS NULL)
-			AND c.model_year=v.year AND c.make=v.make AND c.model=v.model
 		ORDER BY lower(v.nickname),v.id,r.report_received_on DESC NULLS LAST,r.campaign_number`, vehicleID, includeDismissed)
 	if err != nil {
 		return nil, err
@@ -199,19 +204,23 @@ func (p *Postgres) ListRecalls(ctx context.Context, vehicleID *uuid.UUID, includ
 	})
 }
 
-// ListUnnotifiedRecalls returns the open recall campaigns on active vehicles
-// that no digest has announced yet, in ListRecalls order, with each vehicle's
-// VIN.
-func (p *Postgres) ListUnnotifiedRecalls(ctx context.Context) ([]model.Recall, error) {
-	rows, err := p.pool.Query(ctx, `SELECT r.vehicle_id,v.nickname,v.vin,r.campaign_number,r.component,r.summary,r.consequence,r.remedy,
+const unnotifiedRecallsSQL = `SELECT r.vehicle_id,v.nickname,v.vin,r.campaign_number,r.component,r.summary,r.consequence,r.remedy,
 			r.report_received_on,r.park_it,r.park_outside,r.first_seen_at
-		FROM vehicle_recalls r
-		JOIN vehicles v ON v.id=r.vehicle_id
-		JOIN vehicle_recall_checks c ON c.vehicle_id=r.vehicle_id
+		` + currentVehicleRecalls + `
+		LEFT JOIN recall_notifications n ON n.vehicle_id=r.vehicle_id AND n.campaign_number=r.campaign_number
 		WHERE r.dismissed_at IS NULL AND v.archived_at IS NULL
-			AND NOT EXISTS(SELECT 1 FROM recall_notifications n WHERE n.vehicle_id=r.vehicle_id AND n.campaign_number=r.campaign_number)
-			AND c.model_year=v.year AND c.make=v.make AND c.model=v.model
-		ORDER BY lower(v.nickname),v.id,r.report_received_on DESC NULLS LAST,r.campaign_number`)
+			AND ` + recallLookupMatches + `
+			AND n.vehicle_id IS NULL
+		ORDER BY lower(v.nickname),v.id,r.report_received_on DESC NULLS LAST,r.campaign_number`
+
+// ListUnnotifiedRecalls preserves existing exclusions. A pending row from
+// an older release can also represent a corrected vehicle's baseline.
+// New senders write notifications only on confirmation.
+func (p *Postgres) ListUnnotifiedRecalls(ctx context.Context) ([]model.Recall, error) {
+	return collectDigestRecalls(p.pool.Query(ctx, unnotifiedRecallsSQL, RecallMatchVersion))
+}
+
+func collectDigestRecalls(rows pgx.Rows, err error) ([]model.Recall, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +235,7 @@ func (p *Postgres) ListUnnotifiedRecalls(ctx context.Context) ([]model.Recall, e
 // SetRecallDismissed records the dismissal in recall_dismissals too, so it
 // outlives the vehicle_recalls row when NHTSA drops and relists the campaign.
 func (p *Postgres) SetRecallDismissed(ctx context.Context, vehicleID uuid.UUID, campaignNumber string, dismissedAt *time.Time) error {
-	tx, err := p.pool.Begin(ctx)
+	tx, err := p.beginRecallWrite(ctx, vehicleID)
 	if err != nil {
 		return err
 	}

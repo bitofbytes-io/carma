@@ -2,10 +2,8 @@ package server
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/google/uuid"
@@ -18,15 +16,7 @@ func TestRestoreVehicleReturnsArchivedVehicleToGarageWithHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	types, err := f.store.ListServiceTypes(t.Context())
-	if err != nil || len(types) == 0 {
-		t.Fatalf("service types=%v err=%v", types, err)
-	}
-	months := 6
-	seeded, err := f.store.UpsertReminder(t.Context(), model.Reminder{ID: uuid.New(), VehicleID: v.ID, ServiceTypeID: types[0].ID, IntervalMonths: &months, Enabled: true, CreatedAt: time.Now()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	seeded := f.saveReminder(t, v, model.ServiceType{ID: record.ServiceTypeID}, model.Reminder{IntervalMonths: new(6)})
 	remindersBefore, err := f.store.ListRemindersAsOf(t.Context(), &v.ID, true, f.s.today())
 	if err != nil || len(remindersBefore) != 1 || remindersBefore[0].ID != seeded.ID {
 		t.Fatalf("reminders=%v err=%v, want only %s", remindersBefore, err, seeded.ID)
@@ -36,11 +26,11 @@ func TestRestoreVehicleReturnsArchivedVehicleToGarageWithHistory(t *testing.T) {
 	}
 
 	restoreAction := `action="/vehicles/` + v.ID.String() + `/restore"`
-	archivedPage := f.do(t, "GET", "/vehicles/archived", nil, "").Body.String()
+	archivedPage := f.getOK(t, "/vehicles/archived")
 	if !strings.Contains(archivedPage, restoreAction) || !strings.Contains(archivedPage, ">Restore</button>") {
 		t.Fatalf("archived list has no restore button: %s", archivedPage)
 	}
-	detail := f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "").Body.String()
+	detail := f.getOK(t, "/vehicles/"+v.ID.String())
 	if !strings.Contains(detail, restoreAction) || !strings.Contains(detail, "Restore vehicle") {
 		t.Fatalf("archived vehicle page has no restore button: %s", detail)
 	}
@@ -56,11 +46,15 @@ func TestRestoreVehicleReturnsArchivedVehicleToGarageWithHistory(t *testing.T) {
 	if archived, err := f.store.ListVehicles(t.Context(), true, f.s.today()); err != nil || len(archived) != 0 {
 		t.Fatalf("still archived: %+v err=%v", archived, err)
 	}
-	if body := f.do(t, "GET", "/", nil, "").Body.String(); !strings.Contains(body, `href="/vehicles/`+v.ID.String()+`"`) {
+	if body := f.getOK(t, "/"); !strings.Contains(body, `href="/vehicles/`+v.ID.String()+`"`) {
 		t.Fatalf("garage does not list the restored vehicle: %s", body)
 	}
-	detail = f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "").Body.String()
-	if strings.Contains(detail, restoreAction) || strings.Contains(detail, "This vehicle is archived") {
+	restored := f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "")
+	if restored.Code != http.StatusOK {
+		t.Fatal(restored.Code)
+	}
+	detail = restored.Body.String()
+	if strings.Contains(detail, "/restore") || strings.Contains(detail, "This vehicle is archived") {
 		t.Fatalf("restored vehicle page still looks archived: %s", detail)
 	}
 	records, err := f.store.ListRecords(t.Context(), model.RecordQuery{VehicleID: &v.ID})
@@ -80,12 +74,7 @@ func TestRestoreVehicleHTMXRedirectsAndIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		request := httptest.NewRequest(http.MethodPost, "http://example.com/vehicles/"+v.ID.String()+"/restore", nil)
-		request.AddCookie(f.cookie)
-		request.Header.Set("Origin", "http://example.com")
-		request.Header.Set("HX-Request", "true")
-		response := httptest.NewRecorder()
-		f.router.ServeHTTP(response, request)
+		response := f.postForm(t, "/vehicles/"+v.ID.String()+"/restore", nil, true)
 		if response.Code != http.StatusOK || response.Header().Get("HX-Redirect") != "/" || response.Header().Get("Location") != "" {
 			t.Fatalf("restore: status=%d hx-redirect=%q location=%q", response.Code, response.Header().Get("HX-Redirect"), response.Header().Get("Location"))
 		}
@@ -101,13 +90,5 @@ func TestRestoreVehicleUnknownOrMalformedIDIsNotFound(t *testing.T) {
 		if w := f.do(t, "POST", "/vehicles/"+id+"/restore", nil, ""); w.Code != http.StatusNotFound {
 			t.Fatalf("restore %s: %d", id, w.Code)
 		}
-	}
-}
-
-func TestVehiclePageOffersNoRestoreForActiveVehicle(t *testing.T) {
-	f := setup(t)
-	v := createVehicle(t, f)
-	if body := f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "").Body.String(); strings.Contains(body, "/restore") {
-		t.Fatalf("active vehicle offers restore: %s", body)
 	}
 }

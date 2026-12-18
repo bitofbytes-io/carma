@@ -13,7 +13,6 @@ import (
 
 	"github.com/bitofbytes-io/carma/internal/config"
 	"github.com/bitofbytes-io/carma/internal/model"
-	"github.com/bitofbytes-io/carma/internal/repository"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/google/uuid"
 	"golang.org/x/oauth2"
@@ -130,8 +129,17 @@ func (g *GoogleOIDC) Exchange(ctx context.Context, code string) (Claims, error) 
 }
 func (g *GoogleOIDC) Allowed(email string) bool { return g.allowlist.Allowed(email) }
 
+// SessionStore resolves identities atomically and manages opaque sessions.
+type SessionStore interface {
+	UpsertUser(context.Context, model.User) (model.User, error)
+	CreateSession(context.Context, model.Session, string) error
+	FindSession(context.Context, string) (*model.Session, *model.User, error)
+	DeleteSession(context.Context, uuid.UUID) error
+	DeleteExpiredSessions(context.Context, time.Time) (int64, error)
+}
+
 type Service struct {
-	store   repository.Store
+	store   SessionStore
 	ttl     time.Duration
 	allowed func(string) bool
 }
@@ -139,7 +147,7 @@ type Service struct {
 // NewService validates sessions against allowed on every request, so removing
 // an account from the allowlist revokes its existing sessions. A nil allowed
 // admits every user (development auth).
-func NewService(store repository.Store, ttl time.Duration, allowed func(string) bool) *Service {
+func NewService(store SessionStore, ttl time.Duration, allowed func(string) bool) *Service {
 	return &Service{store: store, ttl: ttl, allowed: allowed}
 }
 func (s *Service) Login(ctx context.Context, c Claims) (model.User, string, error) {
@@ -147,16 +155,7 @@ func (s *Service) Login(ctx context.Context, c Claims) (model.User, string, erro
 		return model.User{}, "", fmt.Errorf("identity is incomplete")
 	}
 	now := time.Now().UTC()
-	u := model.User{ID: uuid.New(), OAuthProvider: "google", OAuthSubject: c.Subject, Email: strings.ToLower(c.Email), DisplayName: c.Name, AvatarURL: c.Picture, CreatedAt: now, UpdatedAt: now, LastLoginAt: now}
-	if existing, err := s.store.FindUserByOAuth(ctx, "google", c.Subject); err != nil {
-		return model.User{}, "", err
-	} else if existing != nil {
-		u.ID, u.CreatedAt = existing.ID, existing.CreatedAt
-	} else if existing, err = s.store.FindUserByEmail(ctx, u.Email); err != nil {
-		return model.User{}, "", err
-	} else if existing != nil {
-		u.ID, u.CreatedAt = existing.ID, existing.CreatedAt
-	}
+	u := model.User{ID: uuid.New(), OAuthProvider: "google", OAuthSubject: c.Subject, Email: strings.ToLower(strings.TrimSpace(c.Email)), DisplayName: c.Name, AvatarURL: c.Picture, CreatedAt: now, UpdatedAt: now, LastLoginAt: now}
 	u, e := s.store.UpsertUser(ctx, u)
 	if e != nil {
 		return u, "", e

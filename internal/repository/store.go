@@ -6,10 +6,12 @@ import (
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/google/uuid"
 )
 
 var ErrNotFound = errors.New("not found")
+var ErrMileageChanged = errors.New("vehicle mileage changed while editing")
 var ErrConflict = errors.New("already exists")
 
 // ErrStaleVehicle reports a recall check made for fields the vehicle has since
@@ -21,8 +23,6 @@ var ErrStaleVehicle = errors.New("vehicle changed since the recall check")
 var ErrStaleCheck = errors.New("a newer recall check was already saved")
 
 type Store interface {
-	FindUserByOAuth(context.Context, string, string) (*model.User, error)
-	FindUserByEmail(context.Context, string) (*model.User, error)
 	UpsertUser(context.Context, model.User) (model.User, error)
 	CreateSession(context.Context, model.Session, string) error
 	FindSession(context.Context, string) (*model.Session, *model.User, error)
@@ -34,10 +34,14 @@ type Store interface {
 	// household date asOf; ListVehicles also gives the service type and date
 	// of its last record by then. Records and mileage dated later are left out.
 	ListVehicles(ctx context.Context, archived bool, asOf time.Time) ([]model.Vehicle, error)
+	ListVehicleNames(context.Context) ([]model.Vehicle, error)
+	DashboardVehicle(ctx context.Context, id uuid.UUID, asOf time.Time) (model.Vehicle, error)
 	GetVehicle(ctx context.Context, id uuid.UUID, asOf time.Time) (model.Vehicle, error)
 	// CreateVehicle saves a new vehicle and its starter reminders in one
 	// transaction; each reminder is attached to the vehicle's ID.
 	CreateVehicle(ctx context.Context, vehicle model.Vehicle, reminders []model.Reminder) (model.Vehicle, error)
+	// UpdateVehicle compares CurrentOdometer to the original LatestOdometer.
+	// A correction fails with ErrMileageChanged if the original is stale.
 	// UpdateVehicle saves the vehicle's fields. Its PhotoKey is a newly uploaded
 	// photo, or empty to keep the current one; when a new photo replaces an
 	// existing one, the replaced key is returned so its object can be deleted.
@@ -68,6 +72,7 @@ type Store interface {
 	// ListVendors returns distinct non-blank shop names from household records,
 	// most recently used first. Names that differ only by case stay separate.
 	ListVendors(context.Context) ([]string, error)
+	RecordByID(context.Context, uuid.UUID) (model.Record, error)
 	GetRecord(context.Context, uuid.UUID) (model.Record, []model.Attachment, error)
 	GetAttachment(context.Context, uuid.UUID) (model.Attachment, error)
 	// CreateRecord and UpdateRecord clear the matching reminder's snooze when
@@ -77,10 +82,10 @@ type Store interface {
 	// matching service dated through today has already ended, so changing or
 	// removing that service does not bring the snooze back.
 	CreateRecord(ctx context.Context, record model.Record, attachments []model.Attachment, today time.Time) (model.Record, error)
-	UpdateRecord(ctx context.Context, record model.Record, today time.Time) (model.Record, error)
-	DeleteRecord(ctx context.Context, id uuid.UUID, today time.Time) ([]string, error)
+	UpdateRecord(ctx context.Context, record model.Record, today time.Time) error
+	DeleteRecord(ctx context.Context, id uuid.UUID, today time.Time) (vehicleID uuid.UUID, keys []string, err error)
 	AddAttachments(context.Context, uuid.UUID, []model.Attachment) error
-	DeleteAttachment(context.Context, uuid.UUID) (string, error)
+	DeleteAttachment(context.Context, uuid.UUID) (recordID uuid.UUID, key string, err error)
 
 	// VehicleSpend totals a vehicle's record costs from January 1 through
 	// today (a calendar date) and for all time, overall and by service type.
@@ -94,14 +99,14 @@ type Store interface {
 	// ListRemindersAsOf loads service baselines and mileage through the
 	// household date asOf.
 	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
-	UpsertReminder(context.Context, model.Reminder) (model.Reminder, error)
+	// UpsertReminder snapshots mileage under the vehicle lock. It returns
+	// ErrNotFound for an unknown service type or vehicle.
+	UpsertReminder(context.Context, model.Reminder, time.Time) (model.Reminder, error)
 	// DeleteReminder removes the reminder, which must belong to vehicleID.
 	DeleteReminder(ctx context.Context, vehicleID, id uuid.UUID) error
-	// SetReminderSnooze defers the reminder until untilOn, untilMiles, or both.
-	// A nil threshold clears that side. Both nil clears the snooze. The reminder
-	// must belong to vehicleID. today is the household date, stored as when
-	// the snooze was set.
-	SetReminderSnooze(ctx context.Context, vehicleID, id uuid.UUID, untilOn *time.Time, untilMiles *int64, updatedAt, today time.Time) error
+	// SetReminderSnooze verifies ownership and resolves thresholds under the
+	// vehicle lock, using the mileage as of the household date.
+	SetReminderSnooze(ctx context.Context, vehicleID, id uuid.UUID, resolve func(*int64) (reminder.Snooze, error), updatedAt, today time.Time) error
 
 	// ListRecalls returns NHTSA recall campaigns for active vehicles, or for one
 	// vehicle when vehicleID is set, skipping dismissed ones unless asked.
@@ -115,13 +120,4 @@ type Store interface {
 	// Ping checks that the database accepts connections.
 	Ping(context.Context) error
 	Close()
-}
-
-func normalizedRecordSort(field string, descending bool) (string, bool) {
-	switch field {
-	case "date", "mileage", "cost":
-		return field, descending
-	default:
-		return "", true
-	}
 }

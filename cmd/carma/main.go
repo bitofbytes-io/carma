@@ -95,7 +95,7 @@ func run() error {
 	var reminderRunner *reminderemail.Runner
 	var digestRunner *reminderemail.DigestRunner
 	if cfg.ReminderEmail.Enabled {
-		sender, err := mailer.NewSMTP(cfg.ReminderEmail.SMTPHost, cfg.ReminderEmail.SMTPUsername, cfg.ReminderEmail.SMTPPassword, cfg.ReminderEmail.FromAddress, cfg.ReminderEmail.FromName)
+		sender, err := mailer.FromConfig(cfg.ReminderEmail)
 		if err != nil {
 			return err
 		}

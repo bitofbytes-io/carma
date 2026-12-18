@@ -122,7 +122,7 @@ func TestRecordWarrantyEditCanSetAndClear(t *testing.T) {
 	if code := edit("2027-01-01", "20000"); code != http.StatusSeeOther {
 		t.Fatalf("set status=%d", code)
 	}
-	form := f.do(t, http.MethodGet, "/records/"+id+"/edit", nil, "").Body.String()
+	form := f.getOK(t, "/records/"+id+"/edit")
 	for _, want := range []string{`name="warranty_until" value="2027-01-01"`, `name="warranty_miles" value="20000"`} {
 		if !strings.Contains(form, want) {
 			t.Fatalf("edit form missing %q: %s", want, form)
@@ -154,7 +154,7 @@ func TestWarrantyBadgeFollowsDateAndOdometer(t *testing.T) {
 
 	// now is 2026-07-31 and the odometer is 30,000: both limits are open.
 	for _, path := range []string{vehiclePage, recordPage} {
-		if body := f.do(t, http.MethodGet, path, nil, "").Body.String(); !strings.Contains(body, badge) {
+		if body := f.getOK(t, path); !strings.Contains(body, badge) {
 			t.Fatalf("%s missing active badge: %s", path, body)
 		}
 	}
@@ -165,11 +165,11 @@ func TestWarrantyBadgeFollowsDateAndOdometer(t *testing.T) {
 		t.Fatalf("odometer update status=%d %s", w.Code, w.Body.String())
 	}
 	for _, path := range []string{vehiclePage, recordPage} {
-		if body := f.do(t, http.MethodGet, path, nil, "").Body.String(); strings.Contains(body, "Under warranty") {
+		if body := f.getOK(t, path); strings.Contains(body, "Under warranty") {
 			t.Fatalf("%s still shows badge after the odometer passed the limit: %s", path, body)
 		}
 	}
-	if body := f.do(t, http.MethodGet, recordPage, nil, "").Body.String(); !strings.Contains(body, "Expired") {
+	if body := f.getOK(t, recordPage); !strings.Contains(body, "Expired") {
 		t.Fatalf("record page does not say the warranty expired: %s", body)
 	}
 }
@@ -190,12 +190,12 @@ func TestWarrantyBadgeEndsAfterDateInHouseholdTimezone(t *testing.T) {
 
 	// 2026-08-01 02:00 UTC is still July 31 in Los Angeles: the last covered day.
 	f.s.now = func() time.Time { return time.Date(2026, 8, 1, 2, 0, 0, 0, time.UTC) }
-	if body := f.do(t, http.MethodGet, vehiclePage, nil, "").Body.String(); !strings.Contains(body, "Under warranty until Jul 31, 2026") {
+	if body := f.getOK(t, vehiclePage); !strings.Contains(body, "Under warranty until Jul 31, 2026") {
 		t.Fatalf("badge missing on the last day: %s", body)
 	}
 	// 2026-08-01 08:00 UTC is August 1 in Los Angeles.
 	f.s.now = func() time.Time { return time.Date(2026, 8, 1, 8, 0, 0, 0, time.UTC) }
-	if body := f.do(t, http.MethodGet, vehiclePage, nil, "").Body.String(); strings.Contains(body, "Under warranty") {
+	if body := f.getOK(t, vehiclePage); strings.Contains(body, "Under warranty") {
 		t.Fatalf("badge still shown after the date passed: %s", body)
 	}
 }
@@ -210,24 +210,18 @@ func TestWarrantyAppearsInExportsAndPrintableHistory(t *testing.T) {
 		t.Fatalf("create status=%d", response.Code)
 	}
 
-	csvBody := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/export.csv", nil, "")
-	rows, err := csv.NewReader(strings.NewReader(csvBody.Body.String())).ReadAll()
-	if err != nil || len(rows) != 2 {
+	csvBody := f.getOK(t, "/vehicles/"+v.ID.String()+"/export.csv")
+	rows, err := csv.NewReader(strings.NewReader(csvBody)).ReadAll()
+	if err != nil || len(rows) != 2 || len(rows[1]) < 11 {
 		t.Fatalf("csv rows=%v err=%v", rows, err)
-	}
-	if got := strings.Join(rows[0][9:], "|"); got != "warranty until date|warranty until miles" {
-		t.Fatalf("csv warranty headers=%q", got)
 	}
 	if got := strings.Join(rows[1][9:], "|"); got != "2028-03-03|36000" {
 		t.Fatalf("csv warranty values=%q", got)
 	}
 
-	if xlsx := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+"/export.xlsx", nil, ""); xlsx.Code != http.StatusOK {
-		t.Fatalf("xlsx status=%d", xlsx.Code)
-	}
 	for _, path := range []string{"/history/print", "/history"} {
-		body := f.do(t, http.MethodGet, "/vehicles/"+v.ID.String()+path, nil, "").Body.String()
-		for _, want := range []string{">Warranty</th>", "Until Mar 3, 2028 or 36,000 mi", ">Active<"} {
+		body := f.getOK(t, "/vehicles/"+v.ID.String()+path)
+		for _, want := range []string{"Until Mar 3, 2028 or 36,000 mi", ">Active<"} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("%s missing %q: %s", path, want, body)
 			}

@@ -8,10 +8,11 @@
     action="{{if .Editing}}/vehicles/{{.Vehicle.ID}}{{else}}/vehicles{{end}}" class="form-grid">
     <label>Nickname <input name="nickname" required value="{{.Vehicle.Nickname}}"></label>
     {{template "vehicle-identity" .}}
+    {{if and .Editing (not .LegacyVehicleEdit)}}<input type="hidden" name="original_odometer" value="{{with .Vehicle.LatestOdometer}}{{.}}{{end}}">{{end}}
     <label class="full">
       Current odometer (miles)
       <input type="number" name="current_odometer" min="0" step="1" inputmode="numeric"
-        value="{{if .Vehicle.CurrentOdometer}}{{.Vehicle.CurrentOdometer}}{{end}}">
+        value="{{if .Vehicle.CurrentOdometer}}{{.Vehicle.CurrentOdometer}}{{else}}{{.InvalidVehicleMileage}}{{end}}">
       <small>Optional. Used as the starting mileage for new reminders; service records can raise the vehicle's latest known mileage.</small>
     </label>
     <div class="photo-field full">

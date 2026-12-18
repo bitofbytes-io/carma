@@ -1,7 +1,9 @@
 package server
 
 import (
+	"errors"
 	"net/http"
+	"time"
 
 	"github.com/bitofbytes-io/carma/internal/metrics"
 	"github.com/bitofbytes-io/carma/internal/model"
@@ -10,23 +12,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
-
-func (s *Server) dashboard(response http.ResponseWriter, request *http.Request) {
-	// The garage cards, attention list, and forecast share one household date.
-	today := s.today()
-	data, err := s.baseOn(request, "Garage", today)
-	if err != nil {
-		s.fail(response, err)
-		return
-	}
-	// The garage lists the same active vehicles as the navigation.
-	data.Vehicles = data.NavVehicles
-	if err = s.loadAttention(request.Context(), &data, today); err != nil {
-		s.fail(response, err)
-		return
-	}
-	s.render(response, http.StatusOK, "dashboard", data)
-}
 
 func (s *Server) archivedVehicles(response http.ResponseWriter, request *http.Request) {
 	data, err := s.base(request, "Archived vehicles")
@@ -53,7 +38,7 @@ func (s *Server) newVehicle(response http.ResponseWriter, request *http.Request)
 }
 
 func (s *Server) editVehicle(response http.ResponseWriter, request *http.Request) {
-	vehicle, err := s.getVehicle(request)
+	vehicle, err := s.getVehicle(request, s.today())
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -77,31 +62,33 @@ func (s *Server) createVehicle(response http.ResponseWriter, request *http.Reque
 		return
 	}
 	vehicle, validation := vehicleFromForm(request)
+	if s.invalidVehicle(response, request, vehicle, false, validation) {
+		return
+	}
 	vehicle.ID = uuid.New()
-	vehicle.CreatedAt = s.now()
-	vehicle.UpdatedAt = vehicle.CreatedAt
-	today := s.today()
+	now, today := s.nowAndToday()
+	vehicle.CreatedAt = now
+	vehicle.UpdatedAt = now
 	vehicle.CurrentOdometerOn = &today
 	reminders, err := s.presetReminders(request.Context(), vehicle, request.Form["reminder_preset"])
 	if err != nil {
 		s.fail(response, err)
 		return
 	}
-	photoKey, validation := s.savePhoto(request, validation)
-	if validation != "" {
-		s.vehicleFormError(response, request, vehicle, false, validation)
+	photoKey, ok := s.savePhoto(response, request, vehicle, false)
+	if !ok {
 		return
 	}
 	vehicle.PhotoKey = photoKey
 	created, err := s.store.CreateVehicle(request.Context(), vehicle, reminders)
 	if err != nil {
-		s.countUploads(uploadVehiclePhoto, metrics.ResultFailure, []string{photoKey})
+		s.countPhoto(photoKey, metrics.ResultFailure)
 		deferPhotoCleanup(vehicle.ID, photoKey, err)
 		s.fail(response, err)
 		return
 	}
-	s.countUploads(uploadVehiclePhoto, metrics.ResultSuccess, []string{photoKey})
-	s.checkRecallsSoon(created)
+	s.countPhoto(photoKey, metrics.ResultSuccess)
+	s.checkRecallsSoon(created, nil)
 	http.Redirect(response, request, "/vehicles/"+vehicle.ID.String(), http.StatusSeeOther)
 }
 
@@ -110,7 +97,8 @@ func (s *Server) updateVehicle(response http.ResponseWriter, request *http.Reque
 		s.multipartError(response, err)
 		return
 	}
-	old, err := s.getVehicle(request)
+	now, today := s.nowAndToday()
+	old, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -118,30 +106,57 @@ func (s *Server) updateVehicle(response http.ResponseWriter, request *http.Reque
 	vehicle, validation := vehicleFromForm(request)
 	vehicle.ID = old.ID
 	vehicle.CreatedAt = old.CreatedAt
-	vehicle.UpdatedAt = s.now()
-	today := s.today()
+	if request.PostForm.Has("original_odometer") {
+		vehicle.LatestOdometer, err = optionalMileage(request.FormValue("original_odometer"))
+		if err != nil {
+			http.Error(response, "Invalid original mileage", http.StatusBadRequest)
+			return
+		}
+	} else {
+		// A form opened before the mileage guard was deployed cannot safely
+		// authorize a decrease. A missing field leaves mileage alone.
+		vehicle.LatestOdometer = old.LatestOdometer
+		if !request.PostForm.Has("current_odometer") {
+			vehicle.CurrentOdometer = old.LatestOdometer
+		}
+		if validation == "" && old.LatestOdometer != nil && (vehicle.CurrentOdometer == nil || *vehicle.CurrentOdometer < *old.LatestOdometer) {
+			http.Error(response, "Reload this vehicle before lowering its mileage.", http.StatusConflict)
+			return
+		}
+	}
+	vehicle.UpdatedAt = now
 	vehicle.CurrentOdometerOn = &today
-	photoKey, validation := s.savePhoto(request, validation)
-	if validation != "" {
-		vehicle.PhotoKey = old.PhotoKey
-		s.vehicleFormError(response, request, vehicle, true, validation)
+	vehicle.PhotoKey = old.PhotoKey
+	if s.invalidVehicle(response, request, vehicle, true, validation) {
+		return
+	}
+	photoKey, ok := s.savePhoto(response, request, vehicle, true)
+	if !ok {
 		return
 	}
 	// An empty key keeps whatever photo is stored now, which may be newer than
 	// the one loaded above.
 	vehicle.PhotoKey = photoKey
 	updated, replacedKey, err := s.store.UpdateVehicle(request.Context(), vehicle, today)
+	if errors.Is(err, repository.ErrMileageChanged) {
+		if photoKey != "" {
+			s.deleteAsset(request, photoKey)
+			s.metrics.Upload(uploadVehiclePhoto, metrics.ResultRejected)
+		}
+		http.Error(response, "The mileage has changed. Reload this vehicle before correcting it.", http.StatusConflict)
+		return
+	}
 	if err != nil {
-		s.countUploads(uploadVehiclePhoto, metrics.ResultFailure, []string{photoKey})
+		s.countPhoto(photoKey, metrics.ResultFailure)
 		deferPhotoCleanup(vehicle.ID, photoKey, err)
-		s.fail(response, err)
+		s.notFound(response, err)
 		return
 	}
 	if replacedKey != "" {
-		_ = s.assets.Delete(request.Context(), replacedKey)
+		s.deleteAsset(request, replacedKey)
 	}
-	s.countUploads(uploadVehiclePhoto, metrics.ResultSuccess, []string{photoKey})
-	s.checkRecallsSoon(updated)
+	s.countPhoto(photoKey, metrics.ResultSuccess)
+	s.checkRecallsSoon(updated, &old)
 	http.Redirect(response, request, "/vehicles/"+vehicle.ID.String(), http.StatusSeeOther)
 }
 
@@ -171,10 +186,10 @@ func (s *Server) restoreVehicle(response http.ResponseWriter, request *http.Requ
 	redirectAfterPost(response, request, "/")
 }
 
-func (s *Server) getVehicle(request *http.Request) (model.Vehicle, error) {
+func (s *Server) getVehicle(request *http.Request, today time.Time) (model.Vehicle, error) {
 	id, err := uuid.Parse(chi.URLParam(request, "vehicleID"))
 	if err != nil {
 		return model.Vehicle{}, repository.ErrNotFound
 	}
-	return s.store.GetVehicle(request.Context(), id, s.today())
+	return s.store.GetVehicle(request.Context(), id, today)
 }

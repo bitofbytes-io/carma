@@ -14,7 +14,8 @@ import (
 )
 
 func (s *Server) createRecord(response http.ResponseWriter, request *http.Request) {
-	vehicle, err := s.getVehicle(request)
+	now, today := s.nowAndToday()
+	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -27,30 +28,31 @@ func (s *Server) createRecord(response http.ResponseWriter, request *http.Reques
 	record.ID = uuid.New()
 	record.VehicleID = vehicle.ID
 	record.CreatedBy = middleware.User(request).ID
-	record.CreatedAt = s.now()
+	record.CreatedAt = now
 	record.UpdatedAt = record.CreatedAt
 	if msg != "" {
 		s.recordFormError(response, request, vehicle, record, false, msg)
 		return
 	}
-	attachments, keys, err := s.saveUploads(request, record.ID, "receipts")
+	attachments, err := s.saveUploads(request, record.ID)
 	if err != nil {
-		s.cleanup(request, keys)
-		s.recordFormError(response, request, vehicle, record, false, err.Error())
+		if msg := s.rejectReceipts(response, request, attachments, err); msg != "" {
+			s.recordFormError(response, request, vehicle, record, false, msg)
+		}
 		return
 	}
-	if _, err = s.store.CreateRecord(request.Context(), record, attachments, s.today()); err != nil {
-		s.countUploads(uploadReceipt, metrics.ResultFailure, keys)
-		deferUploadCleanup(record.ID, keys, err)
+	if _, err = s.store.CreateRecord(request.Context(), record, attachments, today); err != nil {
+		s.countReceipts(metrics.ResultFailure, attachments)
+		deferUploadCleanup(record.ID, attachments, err)
 		s.fail(response, err)
 		return
 	}
-	s.countUploads(uploadReceipt, metrics.ResultSuccess, keys)
+	s.countReceipts(metrics.ResultSuccess, attachments)
 	http.Redirect(response, request, "/records/"+record.ID.String(), http.StatusSeeOther)
 }
 
 func (s *Server) updateRecord(response http.ResponseWriter, request *http.Request) {
-	old, _, err := s.getRecord(request)
+	id, err := recordID(request)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -60,34 +62,44 @@ func (s *Server) updateRecord(response http.ResponseWriter, request *http.Reques
 		return
 	}
 	record, msg := recordFromForm(request)
-	record.ID = old.ID
-	record.VehicleID = old.VehicleID
-	record.CreatedBy = old.CreatedBy
-	record.CreatedAt = old.CreatedAt
-	record.UpdatedAt = s.now()
-	vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID, s.today())
-	if err != nil {
-		s.notFound(response, err)
-		return
-	}
+	record.ID = id
+	now, today := s.nowAndToday()
+	record.UpdatedAt = now
 	if msg != "" {
+		old, err := s.store.RecordByID(request.Context(), id)
+		if err != nil {
+			s.notFound(response, err)
+			return
+		}
+		record.VehicleID = old.VehicleID
+		vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID, today)
+		if err != nil {
+			s.notFound(response, err)
+			return
+		}
 		s.recordFormError(response, request, vehicle, record, true, msg)
 		return
 	}
-	if _, err = s.store.UpdateRecord(request.Context(), record, s.today()); err != nil {
-		s.fail(response, err)
+	if err = s.store.UpdateRecord(request.Context(), record, today); err != nil {
+		s.notFound(response, err)
 		return
 	}
-	http.Redirect(response, request, "/records/"+record.ID.String(), http.StatusSeeOther)
+	redirectAfterPost(response, request, "/records/"+id.String())
 }
 
 func (s *Server) record(response http.ResponseWriter, request *http.Request) {
-	record, attachments, err := s.getRecord(request)
+	id, err := recordID(request)
 	if err != nil {
 		s.notFound(response, err)
 		return
 	}
-	vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID, s.today())
+	record, attachments, err := s.store.GetRecord(request.Context(), id)
+	if err != nil {
+		s.notFound(response, err)
+		return
+	}
+	today := s.today()
+	vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID, today)
 	if err != nil {
 		s.notFound(response, err)
 		return
@@ -97,25 +109,27 @@ func (s *Server) record(response http.ResponseWriter, request *http.Request) {
 		s.fail(response, err)
 		return
 	}
-	data.WarrantyActive = s.warrantyActive([]model.Record{record}, vehicle)
+	data.WarrantyActive = warrantyActive([]model.Record{record}, vehicle, today)
 	data.Record = record
 	data.Attachments = attachments
 	s.render(response, 200, "record", data)
 }
 
 func (s *Server) deleteRecord(response http.ResponseWriter, request *http.Request) {
-	record, _, err := s.getRecord(request)
+	id, err := recordID(request)
 	if err != nil {
 		s.notFound(response, err)
 		return
 	}
-	keys, err := s.store.DeleteRecord(request.Context(), record.ID, s.today())
+	vehicleID, keys, err := s.store.DeleteRecord(request.Context(), id, s.today())
 	if err != nil {
 		s.notFound(response, err)
 		return
 	}
-	s.cleanup(request, keys)
-	redirectAfterPost(response, request, "/vehicles/"+record.VehicleID.String())
+	for _, key := range keys {
+		s.deleteAsset(request, key)
+	}
+	redirectAfterPost(response, request, "/vehicles/"+vehicleID.String())
 }
 
 func (s *Server) createServiceType(response http.ResponseWriter, request *http.Request) {
@@ -141,10 +155,18 @@ func (s *Server) createServiceType(response http.ResponseWriter, request *http.R
 	http.Redirect(response, request, dest, http.StatusSeeOther) //nolint:gosec // G710: dest is validated by safeRedirectTarget
 }
 
-func (s *Server) getRecord(request *http.Request) (model.Record, []model.Attachment, error) {
-	id, err := uuid.Parse(chi.URLParam(request, "recordID"))
+func recordID(r *http.Request) (uuid.UUID, error) {
+	id, err := uuid.Parse(chi.URLParam(r, "recordID"))
 	if err != nil {
-		return model.Record{}, nil, repository.ErrNotFound
+		return uuid.Nil, repository.ErrNotFound
 	}
-	return s.store.GetRecord(request.Context(), id)
+	return id, nil
+}
+
+func (s *Server) recordByID(r *http.Request) (model.Record, error) {
+	id, err := recordID(r)
+	if err != nil {
+		return model.Record{}, err
+	}
+	return s.store.RecordByID(r.Context(), id)
 }
