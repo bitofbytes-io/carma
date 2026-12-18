@@ -170,11 +170,16 @@ due soon, but only an actual reading makes it overdue, so email is unaffected.
   due-soon reminder (including projected mileage dates) grouped by vehicle, overdue
   first. It leads with open NHTSA recalls and links to NHTSA's VIN lookup
   for valid VINs and `PUBLIC_URL/vehicles/{id}#recalls` for dismissal.
-  Reserving a week inserts a `reminder_digests` row and claims its campaigns in
-  `recall_notifications` in one transaction. A definite failure releases both.
-  Losing the final SMTP reply keeps the week reserved and logs the message ID.
-  Only a populated `sent_at` confirms acceptance. A later week can claim open
-  campaigns from an earlier unconfirmed digest. Baseline campaigns have no
+  Reserving a week inserts a `reminder_digests` row. The same transaction
+  locks the affected vehicles and rechecks the rendered recalls, including
+  VIN links and safety warnings. A changed list rolls back the reservation
+  and triggers one rebuild before the sender contacts SMTP.
+  A definite rejection releases the week. Losing the final reply keeps
+  the week reserved and logs the message ID. The sender records `sent_at`
+  and inserts `recall_notifications` together only after relay acceptance.
+  A later week's failed attempt cannot erase a late confirmation.
+  Open campaigns from unconfirmed earlier weeks remain eligible, including
+  pending notifications written by older releases. Baseline campaigns have no
   digest ID and stay excluded, as do confirmed campaigns, even if NHTSA drops
   and later relists them. A week with nothing to report is never
   recorded, so a later check that week still sends once something comes due or a

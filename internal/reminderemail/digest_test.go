@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -22,13 +21,18 @@ type fakeDigest struct {
 	MessageID string
 }
 
+type recallKey struct {
+	vehicleID uuid.UUID
+	campaign  string
+}
+
 type fakeDigestStore struct {
 	reminders []model.Reminder
 	points    []model.MileagePoint
 	emails    []string
 	recalls   []model.Recall
-	// notified maps each announced recall to the digest that claimed it.
-	notified      map[model.RecallKey]uuid.UUID
+	// notified records only confirmed deliveries.
+	notified      map[recallKey]bool
 	digests       []fakeDigest
 	lockAvailable bool
 	lockCalls     int
@@ -58,11 +62,10 @@ func (f *fakeDigestStore) ListMileagePoints(context.Context, []uuid.UUID, time.T
 func (f *fakeDigestStore) ListReminderRecipientEmails(context.Context) ([]string, error) {
 	return append([]string(nil), f.emails...), nil
 }
-func (f *fakeDigestStore) ListUnnotifiedRecalls(_ context.Context, weekStart time.Time) ([]model.Recall, error) {
+func (f *fakeDigestStore) ListUnnotifiedRecalls(context.Context, time.Time) ([]model.Recall, error) {
 	var recalls []model.Recall
 	for _, recall := range f.recalls {
-		id, claimed := f.notified[model.RecallKey{VehicleID: recall.VehicleID, CampaignNumber: recall.CampaignNumber}]
-		if !claimed || slices.ContainsFunc(f.digests, func(d fakeDigest) bool { return d.ID == id && d.MessageID == "" && d.WeekStart.Before(weekStart) }) {
+		if !f.notified[recallKey{recall.VehicleID, recall.CampaignNumber}] {
 			recalls = append(recalls, recall)
 		}
 	}
@@ -93,15 +96,9 @@ func (f *fakeDigestStore) ReserveReminderDigest(ctx context.Context, digest mode
 		return false, nil
 	}
 	f.digests = append(f.digests, fakeDigest{ReminderDigest: digest})
-	for _, key := range digest.Recalls {
-		if f.notified == nil {
-			f.notified = map[model.RecallKey]uuid.UUID{}
-		}
-		f.notified[key] = digest.ID
-	}
 	return true, nil
 }
-func (f *fakeDigestStore) CompleteReminderDigest(ctx context.Context, id uuid.UUID, messageID string, _ time.Time) error {
+func (f *fakeDigestStore) CompleteReminderDigest(ctx context.Context, digest model.ReminderDigest, messageID string, _ time.Time) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -109,8 +106,14 @@ func (f *fakeDigestStore) CompleteReminderDigest(ctx context.Context, id uuid.UU
 		return f.completeErr
 	}
 	for i := range f.digests {
-		if f.digests[i].ID == id {
+		if f.digests[i].ID == digest.ID {
 			f.digests[i].MessageID = messageID
+			if f.notified == nil {
+				f.notified = make(map[recallKey]bool)
+			}
+			for _, recall := range digest.Recalls {
+				f.notified[recallKey{recall.VehicleID, recall.CampaignNumber}] = true
+			}
 			return nil
 		}
 	}
@@ -118,11 +121,7 @@ func (f *fakeDigestStore) CompleteReminderDigest(ctx context.Context, id uuid.UU
 }
 func (f *fakeDigestStore) ReleaseReminderDigest(ctx context.Context, id uuid.UUID) error {
 	f.releaseDeadline, _ = ctx.Deadline()
-	before := len(f.digests)
 	f.digests = slices.DeleteFunc(f.digests, func(digest fakeDigest) bool { return digest.ID == id && digest.MessageID == "" })
-	if len(f.digests) < before {
-		maps.DeleteFunc(f.notified, func(_ model.RecallKey, digestID uuid.UUID) bool { return digestID == id })
-	}
 	return nil
 }
 func (f *fakeDigestStore) TryReminderDigestLock(context.Context) (func(context.Context) error, bool, error) {
@@ -571,7 +570,7 @@ func TestDigestLostFinalReplyRetainsWeekAndRetriesCampaignsNextWeek(t *testing.T
 	store.recalls = recallFixture(uuid.New(), uuid.New())
 	sender := &fakeSender{err: &mailer.SMTPStatusError{Operation: mailer.FinalDataReply}}
 	runner := newTestDigestRunner(store, sender, now)
-	if report, err := runner.Run(t.Context(), DigestOptions{}); !mailer.DeliveryUncertain(err) || !report.Unconfirmed || report.Sent || len(store.notified) != 3 || len(store.digests) != 1 || store.digests[0].MessageID != "" {
+	if report, err := runner.Run(t.Context(), DigestOptions{}); !mailer.DeliveryUncertain(err) || !report.Unconfirmed || report.Sent || len(store.notified) != 0 || len(store.digests) != 1 || store.digests[0].MessageID != "" {
 		t.Fatalf("report=%+v error=%v digests=%v", report, err, store.digests)
 	}
 	sender.err = nil

@@ -179,8 +179,6 @@ const currentVehicleRecalls = `FROM vehicle_recalls r
 		JOIN vehicle_recall_checks c ON c.vehicle_id=r.vehicle_id
 			AND c.model_year=v.year AND c.make=v.make AND c.model=v.model`
 
-const openRecallFilter = `r.dismissed_at IS NULL AND v.archived_at IS NULL`
-
 // ListRecalls returns recall campaigns for active vehicles, or for one vehicle
 // when vehicleID is set, newest report first. Campaigns found for a year, make,
 // or model the vehicle no longer has are left out until it is checked again.
@@ -203,17 +201,22 @@ func (p *Postgres) ListRecalls(ctx context.Context, vehicleID *uuid.UUID, includ
 	})
 }
 
-// ListUnnotifiedRecalls includes open campaigns from earlier weeks whose
-// delivery was never confirmed. Baseline campaigns have no digest ID.
-func (p *Postgres) ListUnnotifiedRecalls(ctx context.Context, weekStart time.Time) ([]model.Recall, error) {
-	rows, err := p.pool.Query(ctx, `SELECT r.vehicle_id,v.nickname,v.vin,r.campaign_number,r.component,r.summary,r.consequence,r.remedy,
+const unnotifiedRecallsSQL = `SELECT r.vehicle_id,v.nickname,v.vin,r.campaign_number,r.component,r.summary,r.consequence,r.remedy,
 			r.report_received_on,r.park_it,r.park_outside,r.first_seen_at
-		`+currentVehicleRecalls+`
+		` + currentVehicleRecalls + `
 		LEFT JOIN recall_notifications n ON n.vehicle_id=r.vehicle_id AND n.campaign_number=r.campaign_number
 		LEFT JOIN reminder_digests d ON d.id=n.digest_id
-		WHERE `+openRecallFilter+`
+		WHERE r.dismissed_at IS NULL AND v.archived_at IS NULL
 			AND (n.vehicle_id IS NULL OR (d.sent_at IS NULL AND d.week_start < $1::date))
-		ORDER BY lower(v.nickname),v.id,r.report_received_on DESC NULLS LAST,r.campaign_number`, dateOnly(weekStart))
+		ORDER BY lower(v.nickname),v.id,r.report_received_on DESC NULLS LAST,r.campaign_number`
+
+// ListUnnotifiedRecalls also includes open campaigns claimed by older
+// releases in earlier weeks without confirmation of delivery.
+func (p *Postgres) ListUnnotifiedRecalls(ctx context.Context, weekStart time.Time) ([]model.Recall, error) {
+	return collectDigestRecalls(p.pool.Query(ctx, unnotifiedRecallsSQL, dateOnly(weekStart)))
+}
+
+func collectDigestRecalls(rows pgx.Rows, err error) ([]model.Recall, error) {
 	if err != nil {
 		return nil, err
 	}

@@ -62,7 +62,7 @@ func TestReminderDigestPostgresIntegration(t *testing.T) {
 	if reserved, err := store.ReserveReminderDigest(ctx, duplicate); err != nil || !reserved {
 		t.Fatalf("reserved after release=%v err=%v", reserved, err)
 	}
-	if err := store.CompleteReminderDigest(ctx, duplicate.ID, "<digest-1@example.com>", time.Now()); err != nil {
+	if err := store.CompleteReminderDigest(ctx, duplicate, "<digest-1@example.com>", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	// A completed digest is never released.
@@ -72,7 +72,7 @@ func TestReminderDigestPostgresIntegration(t *testing.T) {
 	if claimed, err := store.ReminderDigestState(ctx, monday); err != nil || claimed != repository.DigestSent {
 		t.Fatalf("claimed after completed release=%v err=%v", claimed, err)
 	}
-	if err := store.CompleteReminderDigest(ctx, uuid.New(), "<digest-2@example.com>", time.Now()); !errors.Is(err, repository.ErrNotFound) {
+	if err := store.CompleteReminderDigest(ctx, model.ReminderDigest{ID: uuid.New()}, "<digest-2@example.com>", time.Now()); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("complete unknown digest err=%v", err)
 	}
 

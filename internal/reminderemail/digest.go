@@ -136,7 +136,7 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 		return report, err
 	}
 	report.Sent = true
-	if err = r.store.CompleteReminderDigest(recordContext, digest.ID, messageID, r.now().UTC()); err != nil {
+	if err = r.store.CompleteReminderDigest(recordContext, *digest, messageID, r.now().UTC()); err != nil {
 		// The claim still stands, so the week is not sent again.
 		r.logger.Error("reminder digest audit failed", "week_start", report.WeekStart.Format(time.DateOnly), "message_id", messageID, "error", err)
 		return report, fmt.Errorf("audit reminder digest: %w", err)
@@ -197,10 +197,7 @@ func (r *DigestRunner) prepareDigest(ctx context.Context, options DigestOptions,
 	// crash or failed write must never lead to a second send.
 	digest := model.ReminderDigest{
 		ID: uuid.New(), WeekStart: report.WeekStart, ReservedAt: r.now().UTC(),
-		Recipients: append([]string(nil), recipients...),
-	}
-	for _, recall := range recalls {
-		digest.Recalls = append(digest.Recalls, model.RecallKey{VehicleID: recall.VehicleID, CampaignNumber: recall.CampaignNumber})
+		Recipients: recipients, Recalls: recalls,
 	}
 	reserved, err := r.store.ReserveReminderDigest(ctx, digest)
 	if err != nil {

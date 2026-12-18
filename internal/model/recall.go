@@ -25,12 +25,6 @@ type Recall struct {
 	DismissedAt         *time.Time
 }
 
-// RecallKey identifies one recall campaign on one vehicle.
-type RecallKey struct {
-	VehicleID      uuid.UUID
-	CampaignNumber string
-}
-
 // SameRecallIdentity compares all inputs to a vehicle's recall check.
 func (v Vehicle) SameRecallIdentity(other Vehicle) bool {
 	return v.Year != nil && other.Year != nil && *v.Year == *other.Year &&

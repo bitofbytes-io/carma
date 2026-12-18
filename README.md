@@ -61,12 +61,19 @@ vehicle's VIN (when valid) and to the vehicle page, where it can be dismissed.
 Preview the digest with `/app/carma-reminders --digest --dry-run`. Use `--digest`
 alone to send it once the week is eligible and there is something to report.
 
-A definite rejection releases the week and its recall reservations for retry.
+Carma reserves the week before contacting the relay. It records a recall as
+announced only when it saves a confirmed send. A definite rejection releases
+the week for retry.
 If the final SMTP reply is lost, check the relay logs using the logged message
 ID. The CLI reports `unconfirmed=true` and exits with an error. Carma skips
 further sends that week. Still-open recalls from an unconfirmed digest are
 eligible again the following week, so a recall notice may appear twice if the
 first message arrived. Confirmed campaigns stay excluded.
+
+Before rolling back, stop the current sender and check the relay logs for
+unconfirmed message IDs. Leave the weekly reservation in place to prevent a
+second send that week. Older releases can still find the open campaigns next
+week because an unconfirmed send creates no campaign notifications.
 
 `/app/carma-reminders --check-recalls` runs the recall check once for every vehicle
 due one, without sending email.

@@ -21,7 +21,7 @@ type ReminderDigest struct {
 	WeekStart  time.Time
 	ReservedAt time.Time
 	Recipients []string
-	// Recalls are claimed for the week and become permanent notifications
-	// when delivery is confirmed.
-	Recalls []RecallKey
+	// Recalls is the snapshot rendered into this message. A reservation
+	// validates it, and relay acceptance makes its notifications permanent.
+	Recalls []Recall
 }

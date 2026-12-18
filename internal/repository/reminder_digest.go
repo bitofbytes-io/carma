@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+	"reflect"
+	"slices"
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
@@ -28,13 +30,12 @@ type ReminderDigestStore interface {
 	// A campaign from an unconfirmed earlier week is eligible again.
 	ListUnnotifiedRecalls(ctx context.Context, weekStart time.Time) ([]model.Recall, error)
 	ReminderDigestState(ctx context.Context, weekStart time.Time) (DigestState, error)
-	// ReserveReminderDigest claims the week and its campaigns before sending,
-	// returning false if the week or any campaign has become ineligible.
+	// ReserveReminderDigest claims the week before sending, returning false
+	// if the week is taken or the rendered recall snapshot has changed.
 	ReserveReminderDigest(context.Context, model.ReminderDigest) (bool, error)
-	// CompleteReminderDigest records the accepted message for a claimed week.
-	CompleteReminderDigest(ctx context.Context, id uuid.UUID, messageID string, sentAt time.Time) error
-	// ReleaseReminderDigest drops a claim whose message was not sent and
-	// unmarks its recalls, so a later run can retry the week.
+	// CompleteReminderDigest records the accepted message and its campaigns together.
+	CompleteReminderDigest(ctx context.Context, digest model.ReminderDigest, messageID string, sentAt time.Time) error
+	// ReleaseReminderDigest makes a definitively rejected week retryable.
 	ReleaseReminderDigest(ctx context.Context, id uuid.UUID) error
 	TryReminderDigestLock(context.Context) (unlock func(context.Context) error, acquired bool, err error)
 }
@@ -66,65 +67,76 @@ func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.Remin
 	if err != nil || tag.RowsAffected() == 0 {
 		return false, err
 	}
-	if len(digest.Recalls) > 0 {
-		vehicleIDs := make([]uuid.UUID, 0, len(digest.Recalls))
-		campaigns := make([]string, 0, len(digest.Recalls))
-		for _, key := range digest.Recalls {
-			vehicleIDs = append(vehicleIDs, key.VehicleID)
-			campaigns = append(campaigns, key.CampaignNumber)
-		}
-		// Serialize with vehicle edits, recall checks and dismissals. Use a
-		// separate statement so the claim sees any changes we waited for.
-		if _, err = tx.Exec(ctx, `SELECT id FROM vehicles WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, vehicleIDs); err != nil {
-			return false, err
-		}
-		// Take over only an earlier week's unconfirmed claims. A confirmed
-		// notification or a baseline campaign stays permanently excluded.
-		tag, err := tx.Exec(ctx, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at,digest_id)
-			SELECT r.vehicle_id,r.campaign_number,$2,$1
-			`+currentVehicleRecalls+`
-			JOIN unnest($3::uuid[],$4::text[]) AS k(vehicle_id,campaign_number)
-				ON k.vehicle_id=r.vehicle_id AND k.campaign_number=r.campaign_number
-			WHERE `+openRecallFilter+`
-			ON CONFLICT(vehicle_id,campaign_number) DO UPDATE
-			SET digest_id=excluded.digest_id,notified_at=excluded.notified_at
-			WHERE EXISTS (SELECT 1 FROM reminder_digests d
-				WHERE d.id=recall_notifications.digest_id AND d.sent_at IS NULL AND d.week_start < $5::date)`,
-			digest.ID, digest.ReservedAt.UTC(), vehicleIDs, campaigns, dateOnly(digest.WeekStart))
-		if err != nil {
-			return false, err
-		}
-		if tag.RowsAffected() != int64(len(digest.Recalls)) {
-			// The rendered list changed. Roll back the entire claim so
-			// the sender can rebuild it before attempting delivery.
-			return false, nil
-		}
+	// Check the full rendered snapshot, including VIN and safety warnings.
+	// Read it in a new statement after waiting for any vehicle changes.
+	if _, err := lockDigestVehicles(ctx, tx, digest.Recalls); err != nil {
+		return false, err
+	}
+	current, err := collectDigestRecalls(tx.Query(ctx, unnotifiedRecallsSQL, dateOnly(digest.WeekStart)))
+	if err != nil {
+		return false, err
+	}
+	if !slices.EqualFunc(current, digest.Recalls, func(a, b model.Recall) bool {
+		return reflect.DeepEqual(a, b)
+	}) {
+		return false, nil
 	}
 	return true, tx.Commit(ctx)
 }
 
-func (p *Postgres) CompleteReminderDigest(ctx context.Context, id uuid.UUID, messageID string, sentAt time.Time) error {
-	tag, err := p.pool.Exec(ctx, `UPDATE reminder_digests SET sent_at=$2,message_id=$3 WHERE id=$1`, id, sentAt.UTC(), messageID)
-	if err == nil && tag.RowsAffected() == 0 {
-		return ErrNotFound
+func lockDigestVehicles(ctx context.Context, tx pgx.Tx, recalls []model.Recall) ([]uuid.UUID, error) {
+	if len(recalls) == 0 {
+		return nil, nil
 	}
-	return err
+	ids := make([]uuid.UUID, len(recalls))
+	for i, recall := range recalls {
+		ids[i] = recall.VehicleID
+	}
+	_, err := tx.Exec(ctx, `SELECT id FROM vehicles WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, ids)
+	return ids, err
 }
 
-func (p *Postgres) ReleaseReminderDigest(ctx context.Context, id uuid.UUID) error {
+func (p *Postgres) CompleteReminderDigest(ctx context.Context, digest model.ReminderDigest, messageID string, sentAt time.Time) error {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	tag, err := tx.Exec(ctx, `DELETE FROM reminder_digests WHERE id=$1 AND sent_at IS NULL`, id)
-	if err != nil || tag.RowsAffected() == 0 {
+	tag, err := tx.Exec(ctx, `UPDATE reminder_digests SET sent_at=$2,message_id=$3 WHERE id=$1 AND sent_at IS NULL`, digest.ID, sentAt.UTC(), messageID)
+	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `DELETE FROM recall_notifications WHERE digest_id=$1`, id); err != nil {
-		return err
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if len(digest.Recalls) > 0 {
+		vehicleIDs, err := lockDigestVehicles(ctx, tx, digest.Recalls)
+		if err != nil {
+			return err
+		}
+		campaigns := make([]string, len(digest.Recalls))
+		for i, recall := range digest.Recalls {
+			campaigns[i] = recall.CampaignNumber
+		}
+		// A late confirmation survives a subsequent week's release. Only
+		// replace legacy unconfirmed claims, never a baseline or confirmed send.
+		if _, err := tx.Exec(ctx, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at,digest_id)
+			SELECT k.vehicle_id,k.campaign_number,$2,$1 FROM unnest($3::uuid[],$4::text[]) AS k(vehicle_id,campaign_number)
+			JOIN vehicles v ON v.id=k.vehicle_id
+			ON CONFLICT(vehicle_id,campaign_number) DO UPDATE
+			SET digest_id=excluded.digest_id,notified_at=excluded.notified_at
+			WHERE EXISTS (SELECT 1 FROM reminder_digests d
+				WHERE d.id=recall_notifications.digest_id AND d.sent_at IS NULL)`,
+			digest.ID, sentAt.UTC(), vehicleIDs, campaigns); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
+}
+
+func (p *Postgres) ReleaseReminderDigest(ctx context.Context, id uuid.UUID) error {
+	_, err := p.pool.Exec(ctx, `DELETE FROM reminder_digests WHERE id=$1 AND sent_at IS NULL`, id)
+	return err
 }
 
 func (p *Postgres) TryReminderDigestLock(ctx context.Context) (func(context.Context) error, bool, error) {
