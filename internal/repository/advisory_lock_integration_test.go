@@ -30,7 +30,13 @@ func TestLeaderLocksLeavePoolForQueries(t *testing.T) {
 	}{
 		{"asset cleanup", store.TryAssetCleanupLock},
 		{"reminder email", store.TryReminderEmailLock},
-		{"reminder digest", store.TryReminderDigestLock},
+		{"reminder digest", func(ctx context.Context) (func(context.Context) error, bool, error) {
+			session, err := store.TryReminderDigestLock(ctx)
+			if session == nil {
+				return nil, false, err
+			}
+			return session.Unlock, true, nil
+		}},
 		{"recall check", store.TryRecallCheckLock},
 	}
 	if maxConns := int(store.PoolStat().MaxConns()); maxConns != len(locks) {

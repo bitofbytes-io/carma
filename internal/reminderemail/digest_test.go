@@ -125,12 +125,15 @@ func (f *fakeDigestStore) ReleaseReminderDigest(ctx context.Context, id uuid.UUI
 	f.digests = slices.DeleteFunc(f.digests, func(digest fakeDigest) bool { return digest.ID == id && digest.MessageID == "" })
 	return nil
 }
-func (f *fakeDigestStore) TryReminderDigestLock(context.Context) (func(context.Context) error, bool, error) {
+func (f *fakeDigestStore) TryReminderDigestLock(context.Context) (*repository.DigestSession, error) {
 	f.lockCalls++
 	if !f.lockAvailable {
-		return nil, false, nil
+		return nil, nil
 	}
-	return func(context.Context) error { f.unlockCalls++; return nil }, true, nil
+	return &repository.DigestSession{
+		Reserve: f.ReserveReminderDigest,
+		Unlock:  func(context.Context) error { f.unlockCalls++; return nil },
+	}, nil
 }
 
 func newTestDigestRunner(store *fakeDigestStore, sender mailer.Sender, now time.Time) *DigestRunner {

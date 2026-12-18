@@ -13,6 +13,7 @@ import (
 	"github.com/bitofbytes-io/carma/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestRecallNotificationsPostgresIntegration(t *testing.T) {
@@ -279,7 +280,12 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 	if !digest.Recalls[0].ParkIt || digest.Recalls[0].VehicleVIN != outback.VIN {
 		t.Fatalf("outdated recall after refresh: %+v", digest.Recalls[0])
 	}
-	reservation, err := store.ReserveReminderDigest(ctx, digest)
+	session, err := store.TryReminderDigestLock(ctx)
+	if err != nil || session == nil {
+		t.Fatalf("digest lock unavailable: %v", err)
+	}
+	defer func() { _ = session.Unlock(ctx) }()
+	reservation, err := session.Reserve(ctx, digest)
 	if err != nil || reservation == nil {
 		t.Fatalf("fresh reservation failed: %v", err)
 	}
@@ -290,6 +296,14 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 		defer reservation.Unlock()
 		if state, err := store.ReminderDigestState(ctx, monday); err != nil || state != repository.DigestReserved {
 			t.Fatalf("reservation not durable during delivery: state=%v err=%v", state, err)
+		}
+		execSQL(t, ctx, conn, `SELECT id FROM vehicles WHERE id=$1 FOR NO KEY UPDATE NOWAIT`, outback.ID)
+		// The previous release dismisses a recall directly, without the
+		// vehicle lock. That update must wait too during a rolling deployment.
+		var lockErr *pgconn.PgError
+		_, err := conn.Exec(ctx, `SELECT 1 FROM vehicle_recalls WHERE vehicle_id=$1 FOR NO KEY UPDATE NOWAIT`, outback.ID)
+		if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
+			t.Fatalf("legacy dismissal could invalidate an in-flight alert: %v", err)
 		}
 		before := store.PoolStat().AcquireCount()
 		go func() {
@@ -306,8 +320,10 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 			case <-time.After(5 * time.Millisecond):
 			}
 		}
-		execSQL(t, ctx, conn, `SELECT id FROM vehicles WHERE id=$1 FOR UPDATE`, outback.ID)
 	}()
+	if err := session.Unlock(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

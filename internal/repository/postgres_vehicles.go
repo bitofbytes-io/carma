@@ -175,7 +175,7 @@ func (p *Postgres) CreateVehicle(ctx context.Context, vehicle model.Vehicle, rem
 // still see the previous snapshot of service records and check-in history.
 func lockVehicle(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
 	var locked int
-	err := tx.QueryRow(ctx, `SELECT 1 FROM vehicles WHERE id=$1 FOR UPDATE`, id).Scan(&locked)
+	err := tx.QueryRow(ctx, `SELECT 1 FROM vehicles WHERE id=$1 FOR NO KEY UPDATE`, id).Scan(&locked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}

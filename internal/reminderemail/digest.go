@@ -82,16 +82,18 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 	now := r.now()
 	today := reminder.Today(now, r.location)
 	report.WeekStart = WeekStart(today)
+	var session *repository.DigestSession
 	if !options.DryRun {
 		if now.Before(report.WeekStart.Add(DigestSendHour * time.Hour)) {
 			report.TooEarly = true
 			return report, nil
 		}
-		unlock, acquired, err := r.store.TryReminderDigestLock(ctx)
+		var err error
+		session, err = r.store.TryReminderDigestLock(ctx)
 		if err != nil {
 			return report, err
 		}
-		if !acquired {
+		if session == nil {
 			report.LockContended = true
 			r.logger.Info("reminder digest run skipped", "reason", "lock_contended")
 			return report, nil
@@ -99,18 +101,18 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 		defer func() {
 			unlockContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			runErr = errors.Join(runErr, unlock(unlockContext))
+			runErr = errors.Join(runErr, session.Unlock(unlockContext))
 		}()
 		if err := r.checkWeek(ctx, &report); err != nil || report.AlreadySent || report.Unconfirmed {
 			return report, err
 		}
 	}
 
-	digest, err := r.prepareDigest(ctx, options, today, &report)
+	digest, err := r.prepareDigest(ctx, session, today, &report)
 	if errors.Is(err, errRecallListChanged) {
 		// Rebuild once under the same lock, before contacting the relay.
 		report = DigestReport{WeekStart: report.WeekStart}
-		digest, err = r.prepareDigest(ctx, options, today, &report)
+		digest, err = r.prepareDigest(ctx, session, today, &report)
 	}
 	if err != nil || digest == nil {
 		return report, err
@@ -172,7 +174,7 @@ var errRecallListChanged = errors.New("recall list changed before reservation, w
 
 // prepareDigest returns a digest only when its rendered message is reserved
 // for delivery. A dry run populates the report without reserving the week.
-func (r *DigestRunner) prepareDigest(ctx context.Context, options DigestOptions, today time.Time, report *DigestReport) (*repository.DigestReservation, error) {
+func (r *DigestRunner) prepareDigest(ctx context.Context, session *repository.DigestSession, today time.Time, report *DigestReport) (*repository.DigestReservation, error) {
 	reminders, err := r.store.ListRemindersAsOf(ctx, nil, false, today)
 	if err != nil {
 		return nil, fmt.Errorf("list reminders: %w", err)
@@ -213,7 +215,7 @@ func (r *DigestRunner) prepareDigest(ctx context.Context, options DigestOptions,
 	}
 	message := RenderDigest(items, recalls, report.WeekStart, r.publicURL, recipients)
 	report.Message = &message
-	if options.DryRun {
+	if session == nil {
 		return nil, nil
 	}
 	// Claim the week before sending: once the relay may have the message, a
@@ -222,7 +224,7 @@ func (r *DigestRunner) prepareDigest(ctx context.Context, options DigestOptions,
 		ID: uuid.New(), WeekStart: report.WeekStart, ReservedAt: r.now().UTC(),
 		Recipients: recipients, Recalls: recalls,
 	}
-	reserved, err := r.store.ReserveReminderDigest(ctx, digest)
+	reserved, err := session.Reserve(ctx, digest)
 	if err != nil {
 		return nil, fmt.Errorf("reserve reminder digest: %w", err)
 	}

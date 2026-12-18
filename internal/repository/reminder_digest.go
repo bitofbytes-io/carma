@@ -10,6 +10,7 @@ import (
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const reminderDigestAdvisoryLockID int64 = 0x4341524d41444754 // "CARMADGT"
@@ -30,6 +31,13 @@ type DigestReservation struct {
 	Unlock func()
 }
 
+// DigestSession reuses the leader connection to protect the rendered
+// recalls through handoff, without a second connection outside the pool.
+type DigestSession struct {
+	Reserve func(context.Context, model.ReminderDigest) (*DigestReservation, error)
+	Unlock  func(context.Context) error
+}
+
 type ReminderDigestStore interface {
 	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
 	ListMileagePoints(ctx context.Context, vehicleIDs []uuid.UUID, since time.Time) ([]model.MileagePoint, error)
@@ -37,14 +45,11 @@ type ReminderDigestStore interface {
 	// A campaign from an unconfirmed earlier week is eligible again.
 	ListUnnotifiedRecalls(ctx context.Context, weekStart time.Time) ([]model.Recall, error)
 	ReminderDigestState(ctx context.Context, weekStart time.Time) (DigestState, error)
-	// ReserveReminderDigest claims the week before sending, returning nil
-	// if the week is taken or the rendered recall snapshot has changed.
-	ReserveReminderDigest(context.Context, model.ReminderDigest) (*DigestReservation, error)
 	// CompleteReminderDigest records the accepted message and its campaigns together.
 	CompleteReminderDigest(ctx context.Context, digest model.ReminderDigest, messageID string, sentAt time.Time) error
 	// ReleaseReminderDigest makes a definitively rejected week retryable.
 	ReleaseReminderDigest(ctx context.Context, id uuid.UUID) error
-	TryReminderDigestLock(context.Context) (unlock func(context.Context) error, acquired bool, err error)
+	TryReminderDigestLock(context.Context) (*DigestSession, error)
 }
 
 func (p *Postgres) ReminderDigestState(ctx context.Context, weekStart time.Time) (DigestState, error) {
@@ -62,7 +67,21 @@ func (p *Postgres) ReminderDigestState(ctx context.Context, weekStart time.Time)
 	return DigestReserved, nil
 }
 
-func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.ReminderDigest) (*DigestReservation, error) {
+func (p *Postgres) TryReminderDigestLock(ctx context.Context) (*DigestSession, error) {
+	conn, unlock, err := p.tryLeaderSession(ctx, reminderDigestAdvisoryLockID, "reminder digest")
+	if conn == nil {
+		return nil, err
+	}
+	return &DigestSession{
+		Unlock: unlock,
+		Reserve: func(ctx context.Context, digest model.ReminderDigest) (*DigestReservation, error) {
+			return p.reserveReminderDigest(ctx, conn, digest)
+		},
+	}, nil
+}
+
+// A nil reservation means the week was taken or the snapshot changed.
+func (p *Postgres) reserveReminderDigest(ctx context.Context, leader *pgx.Conn, digest model.ReminderDigest) (*DigestReservation, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -75,13 +94,13 @@ func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.Remin
 		return nil, err
 	}
 
-	// The row locks end when the reservation commits. Only the per-vehicle
-	// advisory locks survive until SMTP returns.
+	// Lock writers before checking the rendered snapshot. The leader
+	// session retains only the weaker locks needed during delivery.
 	ids, err := lockDigestVehicles(ctx, tx, digest.Recalls)
 	if err != nil {
 		return nil, err
 	}
-	unlock, err := p.holdRecallVehicles(ctx, ids)
+	unlock, err := holdRecallVehicles(ctx, leader, ids)
 	if err != nil || unlock == nil {
 		return nil, err
 	}
@@ -100,29 +119,24 @@ func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.Remin
 	return &DigestReservation{ReminderDigest: digest, Unlock: unlock}, nil
 }
 
-// Both queries derive the same advisory key from the vehicle UUID.
-const recallLockKey = `hashtextextended('carma.recall:' || id::text, 0)`
-
-// beginRecallWrite serializes changes to the data used by recall alerts.
-// During handoff to SMTP, release the row and the pool slot between attempts.
-// Mileage check-ins and service records need only the ordinary vehicle lock.
+// beginRecallWrite serializes corrections, archiving, dismissals and
+// refreshes. Wait normally for mileage writes, then try the stronger lock.
+// A digest in flight holds KEY SHARE, so return the slot before retrying.
 func (p *Postgres) beginRecallWrite(ctx context.Context, vehicleID uuid.UUID) (pgx.Tx, error) {
 	for delay := 100 * time.Millisecond; ; delay = min(2*delay, time.Second) {
 		tx, err := p.pool.Begin(ctx)
 		if err != nil {
 			return nil, err
 		}
-		var ready bool
-		err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock_shared(`+recallLockKey+`)
-			FROM vehicles WHERE id=$1 FOR UPDATE`, vehicleID).Scan(&ready)
-		if err == nil && ready {
+		if err = lockVehicle(ctx, tx, vehicleID); err == nil {
+			_, err = tx.Exec(ctx, `SELECT id FROM vehicles WHERE id=$1 FOR UPDATE NOWAIT`, vehicleID)
+		}
+		if err == nil {
 			return tx, nil
 		}
 		_ = tx.Rollback(ctx)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		if err != nil {
+		var lockErr *pgconn.PgError
+		if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
 			return nil, err
 		}
 		select {
@@ -133,28 +147,32 @@ func (p *Postgres) beginRecallWrite(ctx context.Context, vehicleID uuid.UUID) (p
 	}
 }
 
-func (p *Postgres) holdRecallVehicles(ctx context.Context, ids []uuid.UUID) (func(), error) {
+func holdRecallVehicles(ctx context.Context, leader *pgx.Conn, ids []uuid.UUID) (func(), error) {
 	if len(ids) == 0 {
 		return func() {}, nil
 	}
-	acquire, cancel := context.WithTimeout(ctx, advisoryLockAcquireTimeout)
-	defer cancel()
-	conn, err := pgx.ConnectConfig(acquire, p.pool.Config().ConnConfig)
+	tx, err := leader.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	unlock := func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = conn.Close(closeCtx)
+		_ = tx.Rollback(closeCtx)
 	}
-	// Never wait on a writer while holding its vehicle row. Closing the
-	// session releases even a partial set of locks before we rebuild.
-	var ready bool
-	err = conn.QueryRow(acquire, `SELECT bool_and(pg_try_advisory_lock(`+recallLockKey+`))
-		FROM (SELECT DISTINCT unnest($1::uuid[]) AS id) vehicles`, ids).Scan(&ready)
-	if err != nil || !ready {
+	// KEY SHARE allows mileage and service writes (NO KEY UPDATE) but
+	// blocks vehicle corrections (UPDATE). Protect the recall rows too:
+	// older replicas can dismiss a campaign without locking its vehicle.
+	_, err = tx.Exec(ctx, `SELECT v.id FROM vehicles v
+		JOIN vehicle_recalls r ON r.vehicle_id=v.id
+		WHERE v.id=ANY($1::uuid[]) ORDER BY v.id,r.campaign_number
+		FOR KEY SHARE OF v NOWAIT FOR SHARE OF r NOWAIT`, ids)
+	if err != nil {
 		unlock()
+		var lockErr *pgconn.PgError
+		if errors.As(err, &lockErr) && lockErr.Code == "55P03" {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return unlock, nil
@@ -168,7 +186,7 @@ func lockDigestVehicles(ctx context.Context, tx pgx.Tx, recalls []model.Recall) 
 	for i, recall := range recalls {
 		ids[i] = recall.VehicleID
 	}
-	_, err := tx.Exec(ctx, `SELECT id FROM vehicles WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, ids)
+	_, err := tx.Exec(ctx, `SELECT id FROM vehicles WHERE id=ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE`, ids)
 	return ids, err
 }
 
@@ -227,8 +245,4 @@ func (p *Postgres) ReleaseReminderDigest(ctx context.Context, id uuid.UUID) erro
 		DELETE FROM reminder_digests WHERE id=$1 AND sent_at IS NULL RETURNING id
 	) DELETE FROM recall_notifications n USING released WHERE n.digest_id=released.id`, id)
 	return err
-}
-
-func (p *Postgres) TryReminderDigestLock(ctx context.Context) (func(context.Context) error, bool, error) {
-	return p.tryAdvisoryLock(ctx, reminderDigestAdvisoryLockID, "reminder digest")
 }

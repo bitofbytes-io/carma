@@ -20,21 +20,26 @@ const advisoryLockAcquireTimeout = 2 * time.Second
 // can release the lock while the job continues: this is not an exactly-once
 // guarantee. LeaderLocksHeld observes that loss but does not cancel the job.
 func (p *Postgres) tryAdvisoryLock(ctx context.Context, lockID int64, purpose string) (func(context.Context) error, bool, error) {
+	_, unlock, err := p.tryLeaderSession(ctx, lockID, purpose)
+	return unlock, unlock != nil, err
+}
+
+func (p *Postgres) tryLeaderSession(ctx context.Context, lockID int64, purpose string) (*pgx.Conn, func(context.Context) error, error) {
 	ctx, cancel := context.WithTimeout(ctx, advisoryLockAcquireTimeout)
 	defer cancel()
 	connection, err := pgx.ConnectConfig(ctx, p.pool.Config().ConnConfig)
 	if err != nil {
-		return nil, false, fmt.Errorf("connect for %s lock: %w", purpose, err)
+		return nil, nil, fmt.Errorf("connect for %s lock: %w", purpose, err)
 	}
 	var acquired bool
 	if err = connection.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, lockID).Scan(&acquired); err != nil {
 		// The lock may have been taken before the error, so end the session.
 		_ = connection.Close(ctx)
-		return nil, false, fmt.Errorf("acquire %s advisory lock: %w", purpose, err)
+		return nil, nil, fmt.Errorf("acquire %s advisory lock: %w", purpose, err)
 	}
 	if !acquired {
 		_ = connection.Close(ctx)
-		return nil, false, nil
+		return nil, nil, nil
 	}
 	pid := connection.PgConn().PID()
 	p.leaderMu.Lock()
@@ -58,7 +63,7 @@ func (p *Postgres) tryAdvisoryLock(ctx context.Context, lockID int64, purpose st
 		})
 		return unlockErr
 	}
-	return unlock, true, nil
+	return connection, unlock, nil
 }
 
 // LeaderLocksHeld reports the actual database locks owned by this instance's

@@ -212,7 +212,7 @@ func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record, today 
 	var previousOccurred time.Time
 	err = tx.QueryRow(ctx, `SELECT r.vehicle_id,r.service_type_id,r.occurred_on
 		FROM records r JOIN vehicles v ON v.id=r.vehicle_id
-		WHERE r.id=$1 FOR UPDATE OF v,r`, record.ID).Scan(&vehicleID, &previousType, &previousOccurred)
+		WHERE r.id=$1 FOR NO KEY UPDATE OF v FOR UPDATE OF r`, record.ID).Scan(&vehicleID, &previousType, &previousOccurred)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -250,7 +250,7 @@ func (p *Postgres) DeleteRecord(ctx context.Context, id uuid.UUID, today time.Ti
 	defer func() { _ = tx.Rollback(ctx) }()
 	var vehicleID uuid.UUID
 	err = tx.QueryRow(ctx, `SELECT r.vehicle_id FROM records r
-		JOIN vehicles v ON v.id=r.vehicle_id WHERE r.id=$1 FOR UPDATE OF v,r`, id).Scan(&vehicleID)
+		JOIN vehicles v ON v.id=r.vehicle_id WHERE r.id=$1 FOR NO KEY UPDATE OF v FOR UPDATE OF r`, id).Scan(&vehicleID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, nil, ErrNotFound
 	}

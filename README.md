@@ -98,9 +98,9 @@ Leave weekly reservations in place. The query excludes baseline and
 confirmed notifications. Do not delete notification history to force a retry.
 
 When the query is empty, drain all senders and stop writes before switching
-versions together. Recheck the query while writes are stopped. Older web
-handlers and background checks do not coordinate edits with this sender.
-Disabling email alone still allows recall checks and dismissals.
+versions together. Recheck the query while writes are stopped. Older senders
+do not protect campaigns during SMTP. Disabling email alone still allows
+recall checks and dismissals.
 
 `/app/carma-reminders --check-recalls` runs the recall check once for every vehicle
 due one, without sending email.
@@ -181,13 +181,13 @@ In Grafana, run it newest-first with a line limit of one to confirm the latest r
 The leader jobs (asset cleanup, reminder email, the weekly digest, and the recall
 check) each hold their advisory lock on a connection of their own, outside the
 `DATABASE_URL` pool, for the whole run, while their queries go through the pool.
-A replica that wins all four locks opens four extra connections. A digest
-with recall entries briefly uses one more to lock those vehicles during
-SMTP handoff. Budget for up to five connections outside the pool per
-replica. The `pgxpool_*` metrics exclude these connections. The pool needs
-no slots set aside for locks. After 30 minutes the scheduler cancels the
+A replica that wins all four locks opens four extra connections. The digest
+uses its existing lock connection to protect the recalled vehicles and
+campaigns during SMTP handoff. The `pgxpool_*` metrics exclude these
+connections. The pool needs no slots set aside for locks.
+After 30 minutes the scheduler cancels the
 job context and logs `background job timed out` once the job returns.
-Allow additional time for digest cleanup. Closing the recall lock session
+Allow additional time for digest cleanup. Releasing recall row locks
 can take up to two seconds. Two confirmation attempts can take five seconds
 each, followed by up to five seconds to release the leader lock.
 

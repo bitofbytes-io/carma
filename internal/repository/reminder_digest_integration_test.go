@@ -17,7 +17,15 @@ import (
 
 // reserveAndUnlock simulates a relay that returns immediately.
 func reserveAndUnlock(ctx context.Context, store *repository.Postgres, digest model.ReminderDigest) (bool, error) {
-	reservation, err := store.ReserveReminderDigest(ctx, digest)
+	session, err := store.TryReminderDigestLock(ctx)
+	if err != nil {
+		return false, err
+	}
+	if session == nil {
+		return false, errors.New("digest lock unavailable")
+	}
+	defer func() { _ = session.Unlock(ctx) }()
+	reservation, err := session.Reserve(ctx, digest)
 	if reservation == nil {
 		return false, err
 	}
@@ -86,14 +94,14 @@ func TestReminderDigestPostgresIntegration(t *testing.T) {
 		t.Fatalf("complete unknown digest err=%v", err)
 	}
 
-	unlock, acquired, err := store.TryReminderDigestLock(ctx)
-	if err != nil || !acquired {
-		t.Fatalf("acquired=%v err=%v", acquired, err)
+	session, err := store.TryReminderDigestLock(ctx)
+	if err != nil || session == nil {
+		t.Fatalf("digest lock unavailable: %v", err)
 	}
-	if _, again, err := store.TryReminderDigestLock(ctx); err != nil || again {
-		t.Fatalf("second lock acquired=%v err=%v", again, err)
+	if again, err := store.TryReminderDigestLock(ctx); err != nil || again != nil {
+		t.Fatalf("second digest lock=%v err=%v", again != nil, err)
 	}
-	if err := unlock(ctx); err != nil {
+	if err := session.Unlock(ctx); err != nil {
 		t.Fatal(err)
 	}
 

@@ -175,13 +175,14 @@ due soon, but only an actual reading makes it overdue, so email is unaffected.
   identical blanks. Maintenance can go out while a refresh is pending,
   leaving newly verified recalls eligible in a later week.
   The reservation transaction locks the vehicle rows, rechecks the list
-  and commits the `reminder_digests` row before SMTP. A dedicated session
-  acquires per-vehicle advisory locks before that final check and releases
-  them when SMTP returns. Corrections, archiving, dismissals and refreshes
-  try the matching shared locks and release their transactions and pool
-  slots before waiting to retry. Check-ins and service records need only
-  the ordinary row locks. A dropped session can release advisory locks
-  early. Deploy web handlers and senders together so both use this protocol.
+  and commits the `reminder_digests` row before SMTP. The digest reuses
+  its leader connection to hold `KEY SHARE` on the affected vehicles and
+  `SHARE` on their recall rows through handoff. This blocks corrections and
+  direct dismissals from older replicas during a rolling update. Mileage
+  and service writes use `NO KEY UPDATE` and can proceed. New handlers
+  release their pool slots between attempts to obtain a stronger lock.
+  A lost leader connection can release the row locks early. Senders from
+  older releases retain their previous behavior until drained.
   A changed list rolls back the reservation and triggers one rebuild.
   A second change defers the entire digest to the next run, keeping the
   weekly slot available for maintenance and the changing recall entries.
