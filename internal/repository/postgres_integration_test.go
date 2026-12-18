@@ -331,3 +331,28 @@ func TestAuthPostgresIntegration(t *testing.T) {
 		}
 	})
 }
+
+// commitWhileBlocked runs write on a separate connection, releasing the test
+// transaction only once PostgreSQL confirms that write is waiting for it.
+func commitWhileBlocked(t *testing.T, ctx context.Context, conn *pgx.Conn, write func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- write() }()
+	// Observe actual contention instead of assuming how long a worker needs.
+	for {
+		var waiting bool
+		if err := conn.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("write bypassed the vehicle lock: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	execSQL(t, ctx, conn, `COMMIT`)
+	return <-done
+}

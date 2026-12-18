@@ -2,6 +2,7 @@ package repository_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -15,9 +16,7 @@ import (
 )
 
 func TestRecallNotificationsPostgresIntegration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	store := testdb.Store(t)
+	ctx, store, conn := openPostgresDB(t)
 	var _ repository.ReminderDigestStore = store
 
 	year := 2019
@@ -161,6 +160,42 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 		t.Fatalf("expected one retry, got %v", got)
 	}
 
+	// The rendered campaign becomes ineligible while a retry is waiting on an
+	// archive. It must also be rechecked after a dismissal or NHTSA removal.
+	retry := digest
+	retry.ID, retry.WeekStart = uuid.New(), monday
+	reserve := func() error {
+		reserved, err := store.ReserveReminderDigest(ctx, retry)
+		if reserved {
+			return errors.New("reserved an ineligible recall")
+		}
+		return err
+	}
+	execSQL(t, ctx, conn, `BEGIN`)
+	defer func() { _, _ = conn.Exec(ctx, `ROLLBACK`) }()
+	execSQL(t, ctx, conn, `UPDATE vehicles SET archived_at=now() WHERE id=$1`, outback.ID)
+	if err := commitWhileBlocked(t, ctx, conn, reserve); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RestoreVehicle(ctx, outback.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetRecallDismissed(ctx, outback.ID, "26V200000", &now); err != nil {
+		t.Fatal(err)
+	}
+	if err := reserve(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetRecallDismissed(ctx, outback.ID, "26V200000", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testdb.SaveRecallCheckAt(ctx, store, outback, baseline, now.Add(30*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := reserve(); err != nil {
+		t.Fatal(err)
+	}
+
 	// A model change starts a new baseline.
 	outback.Model = "Forester"
 	if _, _, err := store.UpdateVehicle(ctx, outback, testToday); err != nil {
@@ -218,9 +253,7 @@ func TestRecallNotificationMigrationBackfill(t *testing.T) {
 }
 
 func TestRecallDismissalSurvivesRelistingPostgresIntegration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	store := testdb.Store(t)
+	ctx, store := newPostgresIntegrationStore(t)
 	year := 2019
 	now := time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
 	vehicle, err := store.CreateVehicle(ctx, model.Vehicle{ID: uuid.New(), Nickname: "Outback", Year: &year, Make: "Subaru", Model: "Outback", CreatedAt: now, UpdatedAt: now}, nil)

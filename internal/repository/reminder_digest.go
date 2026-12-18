@@ -73,11 +73,19 @@ func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.Remin
 			vehicleIDs = append(vehicleIDs, key.VehicleID)
 			campaigns = append(campaigns, key.CampaignNumber)
 		}
+		// Serialize with vehicle edits, recall checks and dismissals. Use a
+		// separate statement so the claim sees any changes we waited for.
+		if _, err = tx.Exec(ctx, `SELECT id FROM vehicles WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, vehicleIDs); err != nil {
+			return false, err
+		}
 		// Take over only an earlier week's unconfirmed claims. A confirmed
 		// notification or a baseline campaign stays permanently excluded.
 		tag, err := tx.Exec(ctx, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at,digest_id)
-			SELECT k.vehicle_id,k.campaign_number,$2,$1 FROM unnest($3::uuid[],$4::text[]) AS k(vehicle_id,campaign_number)
-			JOIN vehicles v ON v.id=k.vehicle_id
+			SELECT r.vehicle_id,r.campaign_number,$2,$1
+			`+currentVehicleRecalls+`
+			JOIN unnest($3::uuid[],$4::text[]) AS k(vehicle_id,campaign_number)
+				ON k.vehicle_id=r.vehicle_id AND k.campaign_number=r.campaign_number
+			WHERE `+openRecallFilter+`
 			ON CONFLICT(vehicle_id,campaign_number) DO UPDATE
 			SET digest_id=excluded.digest_id,notified_at=excluded.notified_at
 			WHERE EXISTS (SELECT 1 FROM reminder_digests d
@@ -87,8 +95,8 @@ func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.Remin
 			return false, err
 		}
 		if tag.RowsAffected() != int64(len(digest.Recalls)) {
-			// A new baseline or completed digest superseded the rendered list.
-			// Roll back the whole reservation and rebuild on the next run.
+			// The rendered list changed. Roll back the entire claim so
+			// the sender can rebuild it before attempting delivery.
 			return false, nil
 		}
 	}

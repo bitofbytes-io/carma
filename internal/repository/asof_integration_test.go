@@ -386,25 +386,7 @@ func TestMileageWritesWaitForCheckInHistory(t *testing.T) {
 					return err
 				}
 			}
-			done := make(chan error, 1)
-			go func() { done <- write() }()
-			// Observe actual contention instead of assuming how long a worker needs.
-			for {
-				var waiting bool
-				if err := conn.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
-					t.Fatal(err)
-				}
-				if waiting {
-					break
-				}
-				select {
-				case err := <-done:
-					t.Fatalf("write bypassed the vehicle lock: %v", err)
-				case <-time.After(5 * time.Millisecond):
-				}
-			}
-			execSQL(t, ctx, conn, `COMMIT`)
-			err := <-done
+			err := commitWhileBlocked(t, ctx, conn, write)
 			if op == "correction" {
 				if !errors.Is(err, repository.ErrMileageChanged) {
 					t.Fatalf("stale correction: %v", err)

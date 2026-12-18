@@ -38,7 +38,8 @@ type fakeDigestStore struct {
 	releaseDeadline time.Time
 	// claimOnCheck makes the week look unclaimed to the first check and
 	// claimed on reservation, as if another writer raced it.
-	claimOnCheck bool
+	claimOnCheck         bool
+	dismissBeforeReserve bool
 	// remindersAsOf, when set, loads the reminders as of the requested date.
 	remindersAsOf func(time.Time) []model.Reminder
 	listedAsOf    []time.Time
@@ -79,6 +80,11 @@ func (f *fakeDigestStore) ReminderDigestState(_ context.Context, weekStart time.
 	return repository.DigestUnclaimed, nil
 }
 func (f *fakeDigestStore) ReserveReminderDigest(ctx context.Context, digest model.ReminderDigest) (bool, error) {
+	if f.dismissBeforeReserve {
+		f.dismissBeforeReserve = false
+		f.recalls = f.recalls[1:]
+		return false, nil
+	}
 	if f.claimOnCheck {
 		f.digests = append(f.digests, fakeDigest{ReminderDigest: model.ReminderDigest{ID: uuid.New(), WeekStart: digest.WeekStart}})
 		return false, nil
@@ -390,6 +396,26 @@ type cancelingSender struct{ cancel context.CancelFunc }
 func (s *cancelingSender) Send(context.Context, mailer.Message) (string, error) {
 	s.cancel()
 	return "<canceled@bitofbytes.io>", nil
+}
+
+func TestDigestRebuildsBeforeSendingIfRecallDismissed(t *testing.T) {
+	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
+	store, roadster, truck := digestFixture(now)
+	store.recalls = recallFixture(roadster, truck)
+	store.dismissBeforeReserve = true
+	sender := &fakeSender{}
+
+	report, err := newTestDigestRunner(store, sender, now).Run(t.Context(), DigestOptions{})
+	if err != nil || !report.Sent || report.NewRecalls != 2 || report.Overdue != 1 || report.DueSoon != 2 {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+	if len(sender.messages) != 1 || len(store.digests) != 1 || len(store.notified) != 2 {
+		t.Fatalf("messages=%d digests=%+v notified=%v", len(sender.messages), store.digests, store.notified)
+	}
+	body := sender.messages[0].Body
+	if strings.Contains(body, "26V101000") || !strings.Contains(body, "26V102000") || !strings.Contains(body, "26V103000") {
+		t.Fatalf("unexpected campaigns after dismissal: %s", body)
+	}
 }
 
 func TestDigestConcurrentClaimSkipsSend(t *testing.T) {

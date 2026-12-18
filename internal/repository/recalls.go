@@ -174,18 +174,22 @@ func (p *Postgres) RecallCheckedAt(ctx context.Context, vehicleID uuid.UUID) (*t
 	return &checkedAt, nil
 }
 
+const currentVehicleRecalls = `FROM vehicle_recalls r
+		JOIN vehicles v ON v.id=r.vehicle_id
+		JOIN vehicle_recall_checks c ON c.vehicle_id=r.vehicle_id
+			AND c.model_year=v.year AND c.make=v.make AND c.model=v.model`
+
+const openRecallFilter = `r.dismissed_at IS NULL AND v.archived_at IS NULL`
+
 // ListRecalls returns recall campaigns for active vehicles, or for one vehicle
 // when vehicleID is set, newest report first. Campaigns found for a year, make,
 // or model the vehicle no longer has are left out until it is checked again.
 func (p *Postgres) ListRecalls(ctx context.Context, vehicleID *uuid.UUID, includeDismissed bool) ([]model.Recall, error) {
 	rows, err := p.pool.Query(ctx, `SELECT r.vehicle_id,v.nickname,r.campaign_number,r.component,r.summary,r.consequence,r.remedy,
 			r.report_received_on,r.park_it,r.park_outside,r.first_seen_at,r.dismissed_at
-		FROM vehicle_recalls r
-		JOIN vehicles v ON v.id=r.vehicle_id
-		JOIN vehicle_recall_checks c ON c.vehicle_id=r.vehicle_id
+		`+currentVehicleRecalls+`
 		WHERE ($1::uuid IS NULL OR r.vehicle_id=$1) AND ($2 OR r.dismissed_at IS NULL)
 			AND ($1::uuid IS NOT NULL OR v.archived_at IS NULL)
-			AND c.model_year=v.year AND c.make=v.make AND c.model=v.model
 		ORDER BY lower(v.nickname),v.id,r.report_received_on DESC NULLS LAST,r.campaign_number`, vehicleID, includeDismissed)
 	if err != nil {
 		return nil, err
@@ -204,14 +208,11 @@ func (p *Postgres) ListRecalls(ctx context.Context, vehicleID *uuid.UUID, includ
 func (p *Postgres) ListUnnotifiedRecalls(ctx context.Context, weekStart time.Time) ([]model.Recall, error) {
 	rows, err := p.pool.Query(ctx, `SELECT r.vehicle_id,v.nickname,v.vin,r.campaign_number,r.component,r.summary,r.consequence,r.remedy,
 			r.report_received_on,r.park_it,r.park_outside,r.first_seen_at
-		FROM vehicle_recalls r
-		JOIN vehicles v ON v.id=r.vehicle_id
-		JOIN vehicle_recall_checks c ON c.vehicle_id=r.vehicle_id
+		`+currentVehicleRecalls+`
 		LEFT JOIN recall_notifications n ON n.vehicle_id=r.vehicle_id AND n.campaign_number=r.campaign_number
 		LEFT JOIN reminder_digests d ON d.id=n.digest_id
-		WHERE r.dismissed_at IS NULL AND v.archived_at IS NULL
+		WHERE `+openRecallFilter+`
 			AND (n.vehicle_id IS NULL OR (d.sent_at IS NULL AND d.week_start < $1::date))
-			AND c.model_year=v.year AND c.make=v.make AND c.model=v.model
 		ORDER BY lower(v.nickname),v.id,r.report_received_on DESC NULLS LAST,r.campaign_number`, dateOnly(weekStart))
 	if err != nil {
 		return nil, err
@@ -232,6 +233,9 @@ func (p *Postgres) SetRecallDismissed(ctx context.Context, vehicleID uuid.UUID, 
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err = lockVehicle(ctx, tx, vehicleID); err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx, `UPDATE vehicle_recalls SET dismissed_at=$3 WHERE vehicle_id=$1 AND campaign_number=$2`, vehicleID, campaignNumber, dismissedAt)
 	if err != nil {
 		return err
