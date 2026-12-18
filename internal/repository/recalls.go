@@ -153,6 +153,11 @@ func (p *Postgres) SaveRecallCheck(ctx context.Context, vehicle model.Vehicle, r
 	return added, tx.Commit(ctx)
 }
 
+// In addition to the model year, make and model, these inputs determine
+// which campaigns NHTSA returns. The vehicle page can label cached data as
+// stale, but the digest must only mail a matching result.
+const recallLookupMatches = `c.trim=v.trim AND c.vin=v.vin AND c.match_version=$2`
+
 // RecallCheckedAt returns when the vehicle's recalls were last checked for its
 // current year, make, model, trim, and VIN under the current RecallMatchVersion,
 // or nil when they have not been (or the vehicle has changed since). That is
@@ -164,7 +169,7 @@ func (p *Postgres) RecallCheckedAt(ctx context.Context, vehicleID uuid.UUID) (*t
 	err := p.pool.QueryRow(ctx, `SELECT c.checked_at FROM vehicle_recall_checks c
 		JOIN vehicles v ON v.id=c.vehicle_id
 		WHERE c.vehicle_id=$1 AND c.model_year=v.year AND c.make=v.make AND c.model=v.model
-			AND c.trim=v.trim AND c.vin=v.vin AND c.match_version=$2`, vehicleID, RecallMatchVersion).Scan(&checkedAt)
+			AND `+recallLookupMatches, vehicleID, RecallMatchVersion).Scan(&checkedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -207,13 +212,14 @@ const unnotifiedRecallsSQL = `SELECT r.vehicle_id,v.nickname,v.vin,r.campaign_nu
 		LEFT JOIN recall_notifications n ON n.vehicle_id=r.vehicle_id AND n.campaign_number=r.campaign_number
 		LEFT JOIN reminder_digests d ON d.id=n.digest_id
 		WHERE r.dismissed_at IS NULL AND v.archived_at IS NULL
+			AND ` + recallLookupMatches + `
 			AND (n.vehicle_id IS NULL OR (d.sent_at IS NULL AND d.week_start < $1::date))
 		ORDER BY lower(v.nickname),v.id,r.report_received_on DESC NULLS LAST,r.campaign_number`
 
 // ListUnnotifiedRecalls also includes open campaigns claimed by older
 // releases in earlier weeks without confirmation of delivery.
 func (p *Postgres) ListUnnotifiedRecalls(ctx context.Context, weekStart time.Time) ([]model.Recall, error) {
-	return collectDigestRecalls(p.pool.Query(ctx, unnotifiedRecallsSQL, dateOnly(weekStart)))
+	return collectDigestRecalls(p.pool.Query(ctx, unnotifiedRecallsSQL, dateOnly(weekStart), RecallMatchVersion))
 }
 
 func collectDigestRecalls(rows pgx.Rows, err error) ([]model.Recall, error) {

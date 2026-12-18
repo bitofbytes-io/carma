@@ -37,13 +37,13 @@ type fakeDigestStore struct {
 	lockAvailable bool
 	lockCalls     int
 	unlockCalls   int
-	completeErr   error
+	auditFailures int
 	// releaseDeadline is the deadline of the last release call's context.
 	releaseDeadline time.Time
 	// claimOnCheck makes the week look unclaimed to the first check and
 	// claimed on reservation, as if another writer raced it.
 	claimOnCheck         bool
-	dismissBeforeReserve bool
+	dismissBeforeReserve int
 	// remindersAsOf, when set, loads the reminders as of the requested date.
 	remindersAsOf func(time.Time) []model.Reminder
 	listedAsOf    []time.Time
@@ -83,8 +83,8 @@ func (f *fakeDigestStore) ReminderDigestState(_ context.Context, weekStart time.
 	return repository.DigestUnclaimed, nil
 }
 func (f *fakeDigestStore) ReserveReminderDigest(ctx context.Context, digest model.ReminderDigest) (bool, error) {
-	if f.dismissBeforeReserve {
-		f.dismissBeforeReserve = false
+	if f.dismissBeforeReserve > 0 {
+		f.dismissBeforeReserve--
 		f.recalls = f.recalls[1:]
 		return false, nil
 	}
@@ -102,8 +102,9 @@ func (f *fakeDigestStore) CompleteReminderDigest(ctx context.Context, digest mod
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if f.completeErr != nil {
-		return f.completeErr
+	if f.auditFailures > 0 {
+		f.auditFailures--
+		return context.DeadlineExceeded
 	}
 	for i := range f.digests {
 		if f.digests[i].ID == digest.ID {
@@ -360,22 +361,22 @@ func (s *slowFailingSender) Send(context.Context, mailer.Message) (string, error
 func TestDigestAuditFailureAfterDeliveryDoesNotResend(t *testing.T) {
 	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
 	store, _, _ := digestFixture(now)
-	store.completeErr = errors.New("database unavailable")
+	store.auditFailures = 2
 	sender := &fakeSender{}
 	runner := newTestDigestRunner(store, sender, now)
 	if report, err := runner.Run(context.Background(), DigestOptions{}); err == nil || !report.Sent || len(sender.messages) != 1 {
 		t.Fatalf("report=%+v err=%v", report, err)
 	}
-	store.completeErr = nil
 	runner.now = func() time.Time { return now.Add(time.Hour) }
 	if report, err := runner.Run(context.Background(), DigestOptions{}); err != nil || report.AlreadySent || !report.Unconfirmed || len(sender.messages) != 1 {
 		t.Fatalf("retry after audit failure: report=%+v err=%v messages=%d", report, err, len(sender.messages))
 	}
 }
 
-func TestDigestRecordsDeliveryWhenCanceledDuringSend(t *testing.T) {
+func TestDigestRetriesOnlyTheAuditWhenCanceledDuringSend(t *testing.T) {
 	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
 	store, _, _ := digestFixture(now)
+	store.auditFailures = 1
 	ctx, cancel := context.WithCancel(context.Background())
 	sender := &cancelingSender{cancel: cancel}
 	runner := NewDigestRunner(store, sender, "https://carma.bitofbytes.io", nil, time.UTC, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -383,16 +384,20 @@ func TestDigestRecordsDeliveryWhenCanceledDuringSend(t *testing.T) {
 	if report, err := runner.Run(ctx, DigestOptions{}); err != nil || !report.Sent {
 		t.Fatalf("report=%+v err=%v", report, err)
 	}
-	if len(store.digests) != 1 || store.digests[0].MessageID != "<canceled@bitofbytes.io>" {
+	if sender.calls != 1 || len(store.digests) != 1 || store.digests[0].MessageID != "<canceled@bitofbytes.io>" {
 		t.Fatalf("digests=%+v", store.digests)
 	}
 }
 
 // cancelingSender accepts the message and then cancels the run's context, as a
 // shutdown arriving right after delivery would.
-type cancelingSender struct{ cancel context.CancelFunc }
+type cancelingSender struct {
+	cancel context.CancelFunc
+	calls  int
+}
 
 func (s *cancelingSender) Send(context.Context, mailer.Message) (string, error) {
+	s.calls++
 	s.cancel()
 	return "<canceled@bitofbytes.io>", nil
 }
@@ -401,7 +406,7 @@ func TestDigestRebuildsBeforeSendingIfRecallDismissed(t *testing.T) {
 	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
 	store, roadster, truck := digestFixture(now)
 	store.recalls = recallFixture(roadster, truck)
-	store.dismissBeforeReserve = true
+	store.dismissBeforeReserve = 1
 	sender := &fakeSender{}
 
 	report, err := newTestDigestRunner(store, sender, now).Run(t.Context(), DigestOptions{})
@@ -414,6 +419,22 @@ func TestDigestRebuildsBeforeSendingIfRecallDismissed(t *testing.T) {
 	body := sender.messages[0].Body
 	if strings.Contains(body, "26V101000") || !strings.Contains(body, "26V102000") || !strings.Contains(body, "26V103000") {
 		t.Fatalf("unexpected campaigns after dismissal: %s", body)
+	}
+}
+
+func TestDigestDefersWholeWeekWhenRecallsKeepChanging(t *testing.T) {
+	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
+	store, roadster, truck := digestFixture(now)
+	store.recalls = recallFixture(roadster, truck)
+	store.dismissBeforeReserve = 2
+	sender := &fakeSender{}
+	runner := newTestDigestRunner(store, sender, now)
+	if _, err := runner.Run(t.Context(), DigestOptions{}); !errors.Is(err, errRecallListChanged) || len(sender.messages) != 0 || len(store.digests) != 0 {
+		t.Fatalf("unexpected send or claim: messages=%d digests=%d err=%v", len(sender.messages), len(store.digests), err)
+	}
+	report, err := runner.Run(t.Context(), DigestOptions{})
+	if err != nil || !report.Sent || report.Overdue != 1 || report.DueSoon != 2 || report.NewRecalls != 1 || len(sender.messages) != 1 {
+		t.Fatalf("retry report=%+v err=%v", report, err)
 	}
 }
 

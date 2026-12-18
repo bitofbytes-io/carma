@@ -56,17 +56,25 @@ mismatch. Recipient addresses cannot be supplied or overridden through the CLI.
 Reminder email also sends a weekly digest over the same SMTP settings: from
 Monday 08:00 household time, one summary per week of every overdue and due-soon
 reminder grouped by vehicle, led by any NHTSA recalls found since the last digest.
-Dismissed recalls are excluded. A campaign links to NHTSA's lookup for the
-vehicle's VIN (when valid) and to the vehicle page, where it can be dismissed.
+Dismissed recalls are excluded. After a vehicle correction, email waits for
+a matching recall check before including its campaigns. A campaign links to
+NHTSA's lookup for the vehicle's VIN (when valid) and to the vehicle page,
+where it can be dismissed.
 Preview the digest with `/app/carma-reminders --digest --dry-run`. Use `--digest`
 alone to send it once the week is eligible and there is something to report.
 
 Carma reserves the week before contacting the relay. It records a recall as
 announced only when it saves a confirmed send. A definite rejection releases
-the week for retry.
-If the final SMTP reply is lost, check the relay logs using the logged message
-ID. The CLI reports `unconfirmed=true` and exits with an error. Carma skips
-further sends that week. Still-open recalls from an unconfirmed digest are
+the week for retry. If recalls change twice during preparation, Carma defers
+the whole digest until the next run so the maintenance summary cannot take
+the week's only email slot before the recall list is ready.
+
+After relay acceptance Carma retries a failed database write once without
+resending the email. If both writes fail, the week remains reserved and open
+recalls may repeat in a later week. If the final SMTP reply is lost, check
+the relay logs using the logged message ID. The CLI reports `unconfirmed=true`
+and exits with an error. Carma skips further sends that week. Still-open
+recalls from an unconfirmed digest are
 eligible again the following week, so a recall notice may appear twice if the
 first message arrived. Confirmed campaigns stay excluded.
 

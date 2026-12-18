@@ -72,7 +72,7 @@ func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.Remin
 	if _, err := lockDigestVehicles(ctx, tx, digest.Recalls); err != nil {
 		return false, err
 	}
-	current, err := collectDigestRecalls(tx.Query(ctx, unnotifiedRecallsSQL, dateOnly(digest.WeekStart)))
+	current, err := collectDigestRecalls(tx.Query(ctx, unnotifiedRecallsSQL, dateOnly(digest.WeekStart), RecallMatchVersion))
 	if err != nil {
 		return false, err
 	}
@@ -107,6 +107,16 @@ func (p *Postgres) CompleteReminderDigest(ctx context.Context, digest model.Remi
 		return err
 	}
 	if tag.RowsAffected() == 0 {
+		// A lost commit acknowledgment may have hidden a successful write.
+		// Never replace an existing confirmation with a different message.
+		var recorded bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM reminder_digests
+			WHERE id=$1 AND sent_at IS NOT NULL AND message_id=$2)`, digest.ID, messageID).Scan(&recorded); err != nil {
+			return err
+		}
+		if recorded {
+			return nil
+		}
 		return ErrNotFound
 	}
 	if len(digest.Recalls) > 0 {
@@ -135,7 +145,11 @@ func (p *Postgres) CompleteReminderDigest(ctx context.Context, digest model.Remi
 }
 
 func (p *Postgres) ReleaseReminderDigest(ctx context.Context, id uuid.UUID) error {
-	_, err := p.pool.Exec(ctx, `DELETE FROM reminder_digests WHERE id=$1 AND sent_at IS NULL`, id)
+	// Older versions wrote pending notifications at reservation. Only
+	// remove those still owned by the unsent week we actually released.
+	_, err := p.pool.Exec(ctx, `WITH released AS (
+		DELETE FROM reminder_digests WHERE id=$1 AND sent_at IS NULL RETURNING id
+	) DELETE FROM recall_notifications n USING released WHERE n.digest_id=released.id`, id)
 	return err
 }
 

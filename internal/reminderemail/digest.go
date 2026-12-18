@@ -116,10 +116,9 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 		return report, err
 	}
 	messageID, err := r.sender.Send(ctx, *report.Message)
-	// Record the outcome even when ctx is canceled during shutdown. The timeout
-	// starts only now, so a slow send cannot use up the write's time.
-	recordContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), digestRecordTimeout)
-	defer cancel()
+	// Allow the outcome to be recorded even during shutdown. Bound each
+	// write independently so a slow send cannot use up the audit timeout.
+	recordContext := context.WithoutCancel(ctx)
 	if err != nil {
 		err = fmt.Errorf("send reminder digest: %w", err)
 		if mailer.DeliveryUncertain(err) {
@@ -130,13 +129,15 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 			return report, err
 		}
 		r.logger.Error("reminder digest failed", "week_start", report.WeekStart.Format(time.DateOnly), "recipient_count", report.RecipientCount, "error", err)
-		if releaseErr := r.store.ReleaseReminderDigest(recordContext, digest.ID); releaseErr != nil {
+		releaseContext, cancel := context.WithTimeout(recordContext, digestRecordTimeout)
+		defer cancel()
+		if releaseErr := r.store.ReleaseReminderDigest(releaseContext, digest.ID); releaseErr != nil {
 			err = errors.Join(err, fmt.Errorf("release reminder digest: %w", releaseErr))
 		}
 		return report, err
 	}
 	report.Sent = true
-	if err = r.store.CompleteReminderDigest(recordContext, *digest, messageID, r.now().UTC()); err != nil {
+	if err = r.recordDelivery(recordContext, *digest, messageID); err != nil {
 		// The claim still stands, so the week is not sent again.
 		r.logger.Error("reminder digest audit failed", "week_start", report.WeekStart.Format(time.DateOnly), "message_id", messageID, "error", err)
 		return report, fmt.Errorf("audit reminder digest: %w", err)
@@ -145,7 +146,26 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 	return report, nil
 }
 
-var errRecallListChanged = errors.New("recall list changed before digest reservation")
+// recordDelivery retries the database write once with the same receipt.
+// The relay already accepted this message, so never retry SMTP here.
+func (r *DigestRunner) recordDelivery(ctx context.Context, digest model.ReminderDigest, messageID string) error {
+	sentAt := r.now().UTC()
+	record := func() error {
+		attempt, cancel := context.WithTimeout(ctx, digestRecordTimeout)
+		defer cancel()
+		return r.store.CompleteReminderDigest(attempt, digest, messageID, sentAt)
+	}
+	if err := record(); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return err
+		}
+		r.logger.Warn("retrying reminder digest audit", "digest_id", digest.ID, "message_id", messageID, "error", err)
+		return record()
+	}
+	return nil
+}
+
+var errRecallListChanged = errors.New("recall list changed before reservation, weekly digest deferred")
 
 // prepareDigest returns a digest only when its rendered message is reserved
 // for delivery. A dry run populates the report without reserving the week.

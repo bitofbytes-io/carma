@@ -172,11 +172,15 @@ due soon, but only an actual reading makes it overdue, so email is unaffected.
   for valid VINs and `PUBLIC_URL/vehicles/{id}#recalls` for dismissal.
   Reserving a week inserts a `reminder_digests` row. The same transaction
   locks the affected vehicles and rechecks the rendered recalls, including
-  VIN links and safety warnings. A changed list rolls back the reservation
-  and triggers one rebuild before the sender contacts SMTP.
+  VIN links and safety warnings. Email requires the current year, make,
+  model, trim, VIN and matching version. A changed list rolls back the
+  reservation and triggers one rebuild before the sender contacts SMTP.
+  If it changes again the whole digest waits for the next run. This keeps
+  the single weekly slot available for both maintenance and recall alerts.
   A definite rejection releases the week. Losing the final reply keeps
   the week reserved and logs the message ID. The sender records `sent_at`
   and inserts `recall_notifications` together only after relay acceptance.
+  A failed write gets one independent retry with the same message ID.
   A later week's failed attempt cannot erase a late confirmation.
   Open campaigns from unconfirmed earlier weeks remain eligible, including
   pending notifications written by older releases. Baseline campaigns have no

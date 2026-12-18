@@ -98,6 +98,9 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	if reserved, err := store.ReserveReminderDigest(ctx, loser); err != nil || reserved {
 		t.Fatalf("duplicate week reserved=%v err=%v", reserved, err)
 	}
+	// Simulate a pending notification written by an older sender.
+	execSQL(t, ctx, conn, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at,digest_id)
+		VALUES ($1,'26V100000',$2,$3)`, outback.ID, now, digest.ID)
 	if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +127,13 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	}
 	if err := store.CompleteReminderDigest(ctx, digest, "<digest@example.com>", now); err != nil {
 		t.Fatal(err)
+	}
+	// Lost commit acknowledgments may prompt an identical audit retry.
+	if err := store.CompleteReminderDigest(ctx, digest, "<digest@example.com>", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteReminderDigest(ctx, digest, "<other@example.com>", now); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("accepted a different message for a confirmed week: %v", err)
 	}
 	if err := store.ReleaseReminderDigest(ctx, successor.ID); err != nil {
 		t.Fatal(err)
@@ -231,17 +241,37 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 		return err
 	}
 
-	// Changing the VIN or a safety warning keeps the same campaign key.
+	// A changed VIN or trim can change which models the lookup covers.
+	// Keep the cached campaigns on screen but out of mail until refreshed.
+	staleLookup := func() {
+		t.Helper()
+		if err := rejectStale(); err != nil {
+			t.Fatal(err)
+		}
+		if rows, err := store.ListUnnotifiedRecalls(ctx, monday); err != nil || len(rows) != 0 {
+			t.Fatalf("stale lookup yielded %d alerts, err=%v", len(rows), err)
+		}
+	}
 	outback.VIN = "4S4BSANC5K3000001"
 	if _, _, err := store.UpdateVehicle(ctx, outback, testToday); err != nil {
 		t.Fatal(err)
 	}
-	if err := rejectStale(); err != nil {
+	staleLookup()
+	check(3, alert)
+	digest = render()
+	outback.Trim = "Limited"
+	if _, _, err := store.UpdateVehicle(ctx, outback, testToday); err != nil {
 		t.Fatal(err)
 	}
+	staleLookup()
+	check(4, alert)
+	digest = render()
+	execSQL(t, ctx, conn, `UPDATE vehicle_recall_checks SET match_version=match_version-1 WHERE vehicle_id=$1`, outback.ID)
+	staleLookup()
+	check(5, alert)
 	digest = render()
 	alert.ParkIt = true
-	check(3, alert)
+	check(6, alert)
 	if err := rejectStale(); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +305,7 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 	if err := store.SetRecallDismissed(ctx, outback.ID, alert.CampaignNumber, nil); err != nil {
 		t.Fatal(err)
 	}
-	check(4) // The campaign disappears from the feed.
+	check(7) // The campaign disappears from the feed.
 	if err := rejectStale(); err != nil {
 		t.Fatal(err)
 	}
