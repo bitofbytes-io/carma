@@ -23,6 +23,13 @@ const (
 	DigestSent
 )
 
+// DigestReservation holds a durable weekly claim and a short-lived lock on
+// the recalled vehicles. Unlock after SMTP returns, before recording its outcome.
+type DigestReservation struct {
+	model.ReminderDigest
+	Unlock func()
+}
+
 type ReminderDigestStore interface {
 	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
 	ListMileagePoints(ctx context.Context, vehicleIDs []uuid.UUID, since time.Time) ([]model.MileagePoint, error)
@@ -30,9 +37,9 @@ type ReminderDigestStore interface {
 	// A campaign from an unconfirmed earlier week is eligible again.
 	ListUnnotifiedRecalls(ctx context.Context, weekStart time.Time) ([]model.Recall, error)
 	ReminderDigestState(ctx context.Context, weekStart time.Time) (DigestState, error)
-	// ReserveReminderDigest claims the week before sending, returning false
+	// ReserveReminderDigest claims the week before sending, returning nil
 	// if the week is taken or the rendered recall snapshot has changed.
-	ReserveReminderDigest(context.Context, model.ReminderDigest) (bool, error)
+	ReserveReminderDigest(context.Context, model.ReminderDigest) (*DigestReservation, error)
 	// CompleteReminderDigest records the accepted message and its campaigns together.
 	CompleteReminderDigest(ctx context.Context, digest model.ReminderDigest, messageID string, sentAt time.Time) error
 	// ReleaseReminderDigest makes a definitively rejected week retryable.
@@ -55,33 +62,68 @@ func (p *Postgres) ReminderDigestState(ctx context.Context, weekStart time.Time)
 	return DigestReserved, nil
 }
 
-func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.ReminderDigest) (bool, error) {
+func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.ReminderDigest) (*DigestReservation, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	tag, err := tx.Exec(ctx, `INSERT INTO reminder_digests(id,week_start,reserved_at,recipients)
 		VALUES($1,$2::date,$3,$4)
 		ON CONFLICT(week_start) DO NOTHING`, digest.ID, dateOnly(digest.WeekStart), digest.ReservedAt.UTC(), digest.Recipients)
 	if err != nil || tag.RowsAffected() == 0 {
-		return false, err
+		return nil, err
 	}
-	// Check the full rendered snapshot, including VIN and safety warnings.
-	// Read it in a new statement after waiting for any vehicle changes.
-	if _, err := lockDigestVehicles(ctx, tx, digest.Recalls); err != nil {
-		return false, err
-	}
-	current, err := collectDigestRecalls(tx.Query(ctx, unnotifiedRecallsSQL, dateOnly(digest.WeekStart), RecallMatchVersion))
+
+	// A separate session lets the week commit before SMTP while vehicle
+	// corrections, dismissals and refreshes wait until handoff to the relay.
+	// The pool connection is free for other requests during delivery.
+	unlock, err := p.holdRecallVehicles(ctx, digest.Recalls)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	if !slices.EqualFunc(current, digest.Recalls, func(a, b model.Recall) bool {
+	// Read the full snapshot in a new statement after waiting for writers.
+	current, err := collectDigestRecalls(tx.Query(ctx, unnotifiedRecallsSQL, dateOnly(digest.WeekStart), RecallMatchVersion))
+	if err != nil || !slices.EqualFunc(current, digest.Recalls, func(a, b model.Recall) bool {
 		return reflect.DeepEqual(a, b)
 	}) {
-		return false, nil
+		unlock()
+		return nil, err
 	}
-	return true, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		unlock()
+		return nil, err
+	}
+	return &DigestReservation{ReminderDigest: digest, Unlock: unlock}, nil
+}
+
+func (p *Postgres) holdRecallVehicles(ctx context.Context, recalls []model.Recall) (func(), error) {
+	if len(recalls) == 0 {
+		return func() {}, nil
+	}
+	acquire, cancel := context.WithTimeout(ctx, advisoryLockAcquireTimeout)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(acquire, p.pool.Config().ConnConfig)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := conn.Begin(ctx)
+	unlock := func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if tx != nil {
+			_ = tx.Rollback(closeCtx)
+		}
+		_ = conn.Close(closeCtx)
+	}
+	if err == nil {
+		_, err = lockDigestVehicles(ctx, tx, recalls)
+	}
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
 }
 
 func lockDigestVehicles(ctx context.Context, tx pgx.Tx, recalls []model.Recall) ([]uuid.UUID, error) {

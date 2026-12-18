@@ -13,6 +13,7 @@ import (
 	"github.com/bitofbytes-io/carma/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestRecallNotificationsPostgresIntegration(t *testing.T) {
@@ -79,7 +80,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	// Only the week is claimed before delivery. An older runner must still
 	// see every unconfirmed campaign as unannounced after a rollback.
 	digest := model.ReminderDigest{ID: uuid.New(), WeekStart: monday, ReservedAt: now, Recipients: []string{"user@example.com"}, Recalls: recalls}
-	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, digest); err != nil || !reserved {
 		t.Fatalf("reserved=%v err=%v", reserved, err)
 	}
 	var claimed bool
@@ -95,7 +96,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	if err != nil || len(loser.Recalls) != 2 {
 		t.Fatalf("restored recalls=%+v err=%v", loser.Recalls, err)
 	}
-	if reserved, err := store.ReserveReminderDigest(ctx, loser); err != nil || reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, loser); err != nil || reserved {
 		t.Fatalf("duplicate week reserved=%v err=%v", reserved, err)
 	}
 	// Simulate a pending notification written by an older sender.
@@ -111,7 +112,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest.ID = uuid.New()
-	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, digest); err != nil || !reserved {
 		t.Fatalf("re-reserved=%v err=%v", reserved, err)
 	}
 	// The first sender loses its advisory lock, then records acceptance
@@ -122,7 +123,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	}
 	successor := digest
 	successor.WeekStart, successor.ID = monday, uuid.New()
-	if reserved, err := store.ReserveReminderDigest(ctx, successor); err != nil || !reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, successor); err != nil || !reserved {
 		t.Fatalf("retry reservation=%v err=%v", reserved, err)
 	}
 	if err := store.CompleteReminderDigest(ctx, digest, "<digest@example.com>", now); err != nil {
@@ -171,7 +172,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	if err != nil || len(digest.Recalls) != 1 {
 		t.Fatalf("remaining campaign=%+v err=%v", digest.Recalls, err)
 	}
-	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, digest); err != nil || !reserved {
 		t.Fatalf("reserve before model change=%v err=%v", reserved, err)
 	}
 	// Older releases also wrote pending notifications while reserving.
@@ -196,7 +197,7 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 	// A digest prepared before the correction cannot claim the new baseline.
 	digest.ID = uuid.New()
 	digest.WeekStart = monday
-	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, digest); err != nil || reserved {
 		t.Fatalf("stale digest reserved=%v err=%v", reserved, err)
 	}
 	if state, err := store.ReminderDigestState(ctx, monday); err != nil || state != repository.DigestUnclaimed {
@@ -234,7 +235,7 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 	}
 	digest := render()
 	rejectStale := func() error {
-		reserved, err := store.ReserveReminderDigest(ctx, digest)
+		reserved, err := reserveAndUnlock(ctx, store, digest)
 		if reserved {
 			return errors.New("reserved a stale recall")
 		}
@@ -279,9 +280,24 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 	if !digest.Recalls[0].ParkIt || digest.Recalls[0].VehicleVIN != outback.VIN {
 		t.Fatalf("outdated recall after refresh: %+v", digest.Recalls[0])
 	}
-	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
-		t.Fatalf("fresh reservation=%v err=%v", reserved, err)
+	reservation, err := store.ReserveReminderDigest(ctx, digest)
+	if err != nil || reservation == nil {
+		t.Fatalf("fresh reservation failed: %v", err)
 	}
+	// The week is visible on another connection while a correction is
+	// blocked. No pool slot is needed to release the row lock after SMTP.
+	func() {
+		defer reservation.Unlock()
+		if state, err := store.ReminderDigestState(ctx, monday); err != nil || state != repository.DigestReserved {
+			t.Fatalf("reservation not durable during delivery: state=%v err=%v", state, err)
+		}
+		var lockErr *pgconn.PgError
+		_, err := conn.Exec(ctx, `SELECT id FROM vehicles WHERE id=$1 FOR UPDATE NOWAIT`, outback.ID)
+		if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
+			t.Fatalf("expected locked vehicle during delivery: %v", err)
+		}
+	}()
+	execSQL(t, ctx, conn, `SELECT id FROM vehicles WHERE id=$1 FOR UPDATE`, outback.ID)
 	if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
 		t.Fatal(err)
 	}

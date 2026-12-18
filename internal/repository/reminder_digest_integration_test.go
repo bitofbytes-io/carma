@@ -15,6 +15,16 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// reserveAndUnlock simulates a relay that returns immediately.
+func reserveAndUnlock(ctx context.Context, store *repository.Postgres, digest model.ReminderDigest) (bool, error) {
+	reservation, err := store.ReserveReminderDigest(ctx, digest)
+	if reservation == nil {
+		return false, err
+	}
+	reservation.Unlock()
+	return true, nil
+}
+
 func TestReminderDigestPostgresIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -37,7 +47,7 @@ func TestReminderDigestPostgresIntegration(t *testing.T) {
 		t.Fatalf("claimed=%v err=%v", claimed, err)
 	}
 	digest := model.ReminderDigest{ID: uuid.New(), WeekStart: monday, ReservedAt: time.Now(), Recipients: []string{"user@example.com"}}
-	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, digest); err != nil || !reserved {
 		t.Fatalf("reserved=%v err=%v", reserved, err)
 	}
 	if claimed, err := store.ReminderDigestState(ctx, monday); err != nil || claimed != repository.DigestReserved {
@@ -48,7 +58,7 @@ func TestReminderDigestPostgresIntegration(t *testing.T) {
 	}
 	duplicate := digest
 	duplicate.ID = uuid.New()
-	if reserved, err := store.ReserveReminderDigest(ctx, duplicate); err != nil || reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, duplicate); err != nil || reserved {
 		t.Fatalf("second reservation for the same week: reserved=%v err=%v", reserved, err)
 	}
 
@@ -59,7 +69,7 @@ func TestReminderDigestPostgresIntegration(t *testing.T) {
 	if claimed, err := store.ReminderDigestState(ctx, monday); err != nil || claimed != repository.DigestUnclaimed {
 		t.Fatalf("claimed after release=%v err=%v", claimed, err)
 	}
-	if reserved, err := store.ReserveReminderDigest(ctx, duplicate); err != nil || !reserved {
+	if reserved, err := reserveAndUnlock(ctx, store, duplicate); err != nil || !reserved {
 		t.Fatalf("reserved after release=%v err=%v", reserved, err)
 	}
 	if err := store.CompleteReminderDigest(ctx, duplicate, "<digest-1@example.com>", time.Now()); err != nil {

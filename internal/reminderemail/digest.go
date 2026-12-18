@@ -115,7 +115,10 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 	if err != nil || digest == nil {
 		return report, err
 	}
-	messageID, err := r.sender.Send(ctx, *report.Message)
+	messageID, err := func() (string, error) {
+		defer digest.Unlock()
+		return r.sender.Send(ctx, *report.Message)
+	}()
 	// Allow the outcome to be recorded even during shutdown. Bound each
 	// write independently so a slow send cannot use up the audit timeout.
 	recordContext := context.WithoutCancel(ctx)
@@ -137,7 +140,7 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 		return report, err
 	}
 	report.Sent = true
-	if err = r.recordDelivery(recordContext, *digest, messageID); err != nil {
+	if err = r.recordDelivery(recordContext, digest.ReminderDigest, messageID); err != nil {
 		// The claim still stands, so the week is not sent again.
 		r.logger.Error("reminder digest audit failed", "week_start", report.WeekStart.Format(time.DateOnly), "message_id", messageID, "error", err)
 		return report, fmt.Errorf("audit reminder digest: %w", err)
@@ -169,7 +172,7 @@ var errRecallListChanged = errors.New("recall list changed before reservation, w
 
 // prepareDigest returns a digest only when its rendered message is reserved
 // for delivery. A dry run populates the report without reserving the week.
-func (r *DigestRunner) prepareDigest(ctx context.Context, options DigestOptions, today time.Time, report *DigestReport) (*model.ReminderDigest, error) {
+func (r *DigestRunner) prepareDigest(ctx context.Context, options DigestOptions, today time.Time, report *DigestReport) (*repository.DigestReservation, error) {
 	reminders, err := r.store.ListRemindersAsOf(ctx, nil, false, today)
 	if err != nil {
 		return nil, fmt.Errorf("list reminders: %w", err)
@@ -223,13 +226,13 @@ func (r *DigestRunner) prepareDigest(ctx context.Context, options DigestOptions,
 	if err != nil {
 		return nil, fmt.Errorf("reserve reminder digest: %w", err)
 	}
-	if !reserved {
+	if reserved == nil {
 		if err := r.checkWeek(ctx, report); err != nil || report.AlreadySent || report.Unconfirmed {
 			return nil, err
 		}
 		return nil, errRecallListChanged
 	}
-	return &digest, nil
+	return reserved, nil
 }
 
 func (r *DigestRunner) checkWeek(ctx context.Context, report *DigestReport) error {

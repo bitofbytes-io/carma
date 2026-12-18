@@ -82,21 +82,21 @@ func (f *fakeDigestStore) ReminderDigestState(_ context.Context, weekStart time.
 	}
 	return repository.DigestUnclaimed, nil
 }
-func (f *fakeDigestStore) ReserveReminderDigest(ctx context.Context, digest model.ReminderDigest) (bool, error) {
+func (f *fakeDigestStore) ReserveReminderDigest(ctx context.Context, digest model.ReminderDigest) (*repository.DigestReservation, error) {
 	if f.dismissBeforeReserve > 0 {
 		f.dismissBeforeReserve--
 		f.recalls = f.recalls[1:]
-		return false, nil
+		return nil, nil
 	}
 	if f.claimOnCheck {
 		f.digests = append(f.digests, fakeDigest{ReminderDigest: model.ReminderDigest{ID: uuid.New(), WeekStart: digest.WeekStart}})
-		return false, nil
+		return nil, nil
 	}
 	if state, _ := f.ReminderDigestState(ctx, digest.WeekStart); state != repository.DigestUnclaimed {
-		return false, nil
+		return nil, nil
 	}
 	f.digests = append(f.digests, fakeDigest{ReminderDigest: digest})
-	return true, nil
+	return &repository.DigestReservation{ReminderDigest: digest, Unlock: func() {}}, nil
 }
 func (f *fakeDigestStore) CompleteReminderDigest(ctx context.Context, digest model.ReminderDigest, messageID string, _ time.Time) error {
 	if ctx.Err() != nil {

@@ -56,32 +56,48 @@ mismatch. Recipient addresses cannot be supplied or overridden through the CLI.
 Reminder email also sends a weekly digest over the same SMTP settings: from
 Monday 08:00 household time, one summary per week of every overdue and due-soon
 reminder grouped by vehicle, led by any NHTSA recalls found since the last digest.
-Dismissed recalls are excluded. After a vehicle correction, email waits for
-a matching recall check before including its campaigns. A campaign links to
-NHTSA's lookup for the vehicle's VIN (when valid) and to the vehicle page,
-where it can be dismissed.
+Dismissed recalls are excluded. A campaign links to NHTSA's lookup for the
+vehicle's VIN (when valid) and to the vehicle page, where it can be dismissed.
 Preview the digest with `/app/carma-reminders --digest --dry-run`. Use `--digest`
 alone to send it once the week is eligible and there is something to report.
 
-Carma reserves the week before contacting the relay. It records a recall as
-announced only when it saves a confirmed send. A definite rejection releases
-the week for retry. If recalls change twice during preparation, Carma defers
-the whole digest until the next run so the maintenance summary cannot take
-the week's only email slot before the recall list is ready.
+Only recall entries need a matching lookup. After a correction, campaigns
+for that vehicle wait for a fresh check. Maintenance and other eligible
+recalls can still use this week's slot. A campaign verified after that send
+can appear in the next weekly digest. If the list changes twice while the
+sender prepares a message, it defers the entire digest to the next run and
+leaves the weekly slot available.
 
-After relay acceptance Carma retries a failed database write once without
-resending the email. If both writes fail, the week remains reserved and open
-recalls may repeat in a later week. If the final SMTP reply is lost, check
-the relay logs using the logged message ID. The CLI reports `unconfirmed=true`
-and exits with an error. Carma skips further sends that week. Still-open
-recalls from an unconfirmed digest are
-eligible again the following week, so a recall notice may appear twice if the
-first message arrived. Confirmed campaigns stay excluded.
+Carma reserves the week before contacting the relay. For messages with
+recalls, edits to the affected vehicles wait through the SMTP handoff.
+A definite rejection releases the week for retry. If the final SMTP reply
+is lost, check the relay logs using the logged message ID. The CLI reports
+`unconfirmed=true` and exits with an error. After relay acceptance Carma
+retries a failed database write once without resending the email.
 
-Before rolling back, stop the current sender and check the relay logs for
-unconfirmed message IDs. Leave the weekly reservation in place to prevent a
-second send that week. Older releases can still find the open campaigns next
-week because an unconfirmed send creates no campaign notifications.
+Losing the final reply or failing both database writes leaves the week
+reserved. Open recalls without a confirmed send can appear again in a later
+week, even if the first message arrived. Confirmed campaigns stay excluded.
+
+**Rolling back reminder email**. Stop the sender before switching versions.
+Check unconfirmed message IDs against the relay logs and leave the weekly
+reservations in place. Older releases wrote pending campaign notifications
+at reservation time. Find those rows before rolling back the sender.
+
+```sql
+SELECT n.vehicle_id, n.campaign_number, d.week_start
+FROM recall_notifications n
+JOIN reminder_digests d ON d.id = n.digest_id
+WHERE d.sent_at IS NULL;
+```
+
+An unconfirmed retry leaves these earlier rows intact. An older sender
+would skip them indefinitely. If the query returns rows, keep the sender
+on this release or newer. If the web app must roll back, disable its email
+jobs with `REMINDER_EMAIL_ENABLED=false` and run the compatible
+`carma-reminders` command separately with email enabled, daily for overdue
+reminders and hourly with `--digest`. The query excludes baseline and
+confirmed notifications. Do not delete them to force a retry.
 
 `/app/carma-reminders --check-recalls` runs the recall check once for every vehicle
 due one, without sending email.
@@ -161,12 +177,12 @@ In Grafana, run it newest-first with a line limit of one to confirm the latest r
 The leader jobs (asset cleanup, reminder email, the weekly digest, and the recall
 check) each hold their advisory lock on a connection of their own, outside the
 `DATABASE_URL` pool, for the whole run, while their queries go through the pool.
-A replica that wins every lock therefore opens up to four extra database
-connections, which the `pgxpool_*` metrics do not count, and the pool needs no
-slots set aside for locks: pgx's default size (`pool_max_conns`, the larger of 4
-and the CPU count) still serves HTTP while all four jobs run. Each scheduled run
-is cut off after 30 minutes, which logs `background job timed out` and releases
-its lock.
+A replica that wins all four locks opens four extra connections. A digest
+with recall entries briefly uses one more to lock those vehicles during
+SMTP handoff. Budget for up to five connections outside the pool per
+replica. The `pgxpool_*` metrics exclude these connections. The pool needs
+no slots set aside for locks. Each scheduled run is cut off after 30 minutes,
+which logs `background job timed out` and releases its lock.
 
 A dropped dedicated connection releases its PostgreSQL lock immediately while
 its job may continue using the pool. Another replica can then start the same

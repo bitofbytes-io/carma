@@ -170,13 +170,20 @@ due soon, but only an actual reading makes it overdue, so email is unaffected.
   due-soon reminder (including projected mileage dates) grouped by vehicle, overdue
   first. It leads with open NHTSA recalls and links to NHTSA's VIN lookup
   for valid VINs and `PUBLIC_URL/vehicles/{id}#recalls` for dismissal.
-  Reserving a week inserts a `reminder_digests` row. The same transaction
-  locks the affected vehicles and rechecks the rendered recalls, including
-  VIN links and safety warnings. Email requires the current year, make,
-  model, trim, VIN and matching version. A changed list rolls back the
-  reservation and triggers one rebuild before the sender contacts SMTP.
-  If it changes again the whole digest waits for the next run. This keeps
-  the single weekly slot available for both maintenance and recall alerts.
+  Only recall entries require a lookup matching the current year, make,
+  model, trim, VIN and matching version. Blank trim and VIN values match
+  identical blanks. Maintenance can go out while a refresh is pending,
+  leaving newly verified recalls eligible in a later week.
+  A durable `reminder_digests` reservation precedes SMTP. For messages
+  with recalls, a separate PostgreSQL session locks only the affected
+  vehicles before rechecking the rendered list. The pooled reservation
+  transaction commits before sending. The separate session holds the row
+  locks through SMTP and releases them before the delivery audit. Edits and
+  refreshes can wait during the relay exchange. Losing the lock connection
+  during SMTP can also release those locks early.
+  A changed list rolls back the reservation and triggers one rebuild.
+  A second change defers the entire digest to the next run, keeping the
+  weekly slot available for maintenance and the changing recall entries.
   A definite rejection releases the week. Losing the final reply keeps
   the week reserved and logs the message ID. The sender records `sent_at`
   and inserts `recall_notifications` together only after relay acceptance.
