@@ -32,31 +32,31 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 	if request.FormValue("return") == "vehicle" {
 		form.Return = "vehicle"
 	}
+	now, today := s.nowAndToday()
 	miles, err := model.ParseOdometerMiles(form.Value)
 	if err != nil {
-		if form.Vehicle, err = s.store.GetVehicle(request.Context(), id, s.today()); err != nil {
+		if form.Vehicle, err = s.store.GetVehicle(request.Context(), id, today); err != nil {
 			s.notFound(response, err)
 			return
 		}
 		form.Error = "Mileage must be a nonnegative whole number."
-		s.odometerFormError(response, request, form, http.StatusBadRequest)
+		s.odometerFormError(response, request, form, http.StatusBadRequest, today)
 		return
 	}
 	// The reading, the refreshed card, and the forecast share one household date.
-	today := s.today()
 	vehicle, err := s.store.AddOdometerReading(request.Context(), model.OdometerReading{
 		ID:            uuid.New(),
 		VehicleID:     id,
 		ReadOn:        today,
 		OdometerMiles: miles,
 		CreatedBy:     middleware.User(request).ID,
-		CreatedAt:     s.now(),
+		CreatedAt:     now,
 	}, request.FormValue("confirm") == "1")
 	if errors.Is(err, repository.ErrOdometerBelowLatest) {
 		form.Vehicle = vehicle
 		form.Confirm = true
 		form.Error = fmt.Sprintf("That's lower than the latest %d mi. Save anyway to keep it in the history; the vehicle stays at %d mi.", *vehicle.LatestOdometer, *vehicle.LatestOdometer)
-		s.odometerFormError(response, request, form, http.StatusConflict)
+		s.odometerFormError(response, request, form, http.StatusConflict, today)
 		return
 	}
 	if err != nil {
@@ -86,13 +86,13 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 
 // odometerFormError shows a rejected mileage update. htmx only swaps successful
 // responses, so its inline error is sent with 200; other browsers get a page.
-func (s *Server) odometerFormError(response http.ResponseWriter, request *http.Request, form ui.OdometerForm, status int) {
+func (s *Server) odometerFormError(response http.ResponseWriter, request *http.Request, form ui.OdometerForm, status int, today time.Time) {
 	if isHTMX(request) {
 		if form.Return == "vehicle" {
 			s.renderNamed(response, "vehicle", "odometer-form", form)
 			return
 		}
-		vehicle, err := s.dashboardVehicle(request.Context(), form.Vehicle, s.today())
+		vehicle, err := s.dashboardVehicle(request.Context(), form.Vehicle, today)
 		if err != nil {
 			s.fail(response, err)
 			return

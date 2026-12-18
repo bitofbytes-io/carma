@@ -157,6 +157,9 @@ func (p *Postgres) UpsertReminder(ctx context.Context, reminder model.Reminder) 
 		reminder.IntervalMiles, reminder.StartingOdometer, reminder.StartingOdometerPending,
 		reminder.Enabled, reminder.CreatedAt, reminder.UpdatedAt,
 	).Scan(&reminder.ID, &reminder.CreatedAt, &reminder.StartingOdometer, &reminder.StartingOdometerPending)
+	if violatesConstraint(err, "23503", "reminders_service_type_id_fkey") {
+		return reminder, ErrNotFound
+	}
 	return reminder, err
 }
 

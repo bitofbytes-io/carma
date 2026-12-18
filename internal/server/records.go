@@ -14,7 +14,7 @@ import (
 )
 
 func (s *Server) createRecord(response http.ResponseWriter, request *http.Request) {
-	today := s.today()
+	now, today := s.nowAndToday()
 	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
@@ -28,7 +28,7 @@ func (s *Server) createRecord(response http.ResponseWriter, request *http.Reques
 	record.ID = uuid.New()
 	record.VehicleID = vehicle.ID
 	record.CreatedBy = middleware.User(request).ID
-	record.CreatedAt = s.now()
+	record.CreatedAt = now
 	record.UpdatedAt = record.CreatedAt
 	if msg != "" {
 		s.recordFormError(response, request, vehicle, record, false, msg)
@@ -63,8 +63,8 @@ func (s *Server) updateRecord(response http.ResponseWriter, request *http.Reques
 	}
 	record, msg := recordFromForm(request)
 	record.ID = id
-	record.UpdatedAt = s.now()
-	today := s.today()
+	now, today := s.nowAndToday()
+	record.UpdatedAt = now
 	if msg != "" {
 		old, err := s.store.RecordByID(request.Context(), id)
 		if err != nil {

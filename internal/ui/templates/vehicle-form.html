@@ -12,7 +12,7 @@
     <label class="full">
       Current odometer (miles)
       <input type="number" name="current_odometer" min="0" step="1" inputmode="numeric"
-        value="{{if .Vehicle.CurrentOdometer}}{{.Vehicle.CurrentOdometer}}{{end}}">
+        value="{{if .Vehicle.CurrentOdometer}}{{.Vehicle.CurrentOdometer}}{{else}}{{.InvalidVehicleMileage}}{{end}}">
       <small>Optional. Used as the starting mileage for new reminders; service records can raise the vehicle's latest known mileage.</small>
     </label>
     <div class="photo-field full">

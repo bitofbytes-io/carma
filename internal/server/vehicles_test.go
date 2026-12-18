@@ -33,7 +33,7 @@ func TestVehicleCurrentOdometerCreateEditAndValidation(t *testing.T) {
 	for _, invalid := range []string{"-1", "1.5", "999999999999999999999"} {
 		b, ct = formBody(t, map[string]string{"nickname": "Ranger", "current_odometer": invalid}, "", nil)
 		response = f.do(t, http.MethodPost, "/vehicles/"+v.ID.String(), b, ct)
-		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "Current odometer must be a nonnegative whole number.") {
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "Current odometer must be a nonnegative whole number.") || !strings.Contains(response.Body.String(), `value="`+invalid+`"`) {
 			t.Fatalf("odometer %q status=%d body=%s", invalid, response.Code, response.Body.String())
 		}
 	}

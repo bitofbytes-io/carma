@@ -100,5 +100,12 @@ func (s *Server) notFound(response http.ResponseWriter, err error) {
 
 // today returns the current calendar date in the configured time zone.
 func (s *Server) today() time.Time {
-	return reminder.Today(s.now(), s.cfg.Location)
+	_, today := s.nowAndToday()
+	return today
+}
+
+// nowAndToday gives writes and their as-of queries the same calendar boundary.
+func (s *Server) nowAndToday() (time.Time, time.Time) {
+	now := s.now()
+	return now, reminder.Today(now, s.cfg.Location)
 }

@@ -99,6 +99,7 @@ type Store interface {
 	// household date asOf.
 	ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, disabled bool, asOf time.Time) ([]model.Reminder, error)
 	CheckReminder(ctx context.Context, vehicleID, id uuid.UUID) error
+	// UpsertReminder returns ErrNotFound for an unknown service type.
 	UpsertReminder(context.Context, model.Reminder) (model.Reminder, error)
 	// DeleteReminder removes the reminder, which must belong to vehicleID.
 	DeleteReminder(ctx context.Context, vehicleID, id uuid.UUID) error

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
+	"github.com/google/uuid"
 )
 
 func TestCreateVehicleSeedsCheckedReminderPresets(t *testing.T) {
@@ -202,18 +203,19 @@ func TestFirstMileageIntervalStartsOnce(t *testing.T) {
 	oil := serviceTypeNamed(t, f, "Oil change")
 	for _, tc := range []struct {
 		name, initial string
+		beforeEdit    *int64
 		want          int64
 	}{
-		{"first reading", "", 10000},
-		{"zero starting mileage", "0", 0},
-		{"known before edit", "", 9000},
+		{"first reading", "", nil, 10000},
+		{"zero starting mileage", "0", nil, 0},
+		{"known before edit", "", i64p(9000), 9000},
 	} {
 		v := createVehicleWithOdometer(t, f, tc.name, tc.initial)
 		path := "/vehicles/" + v.ID.String()
 		values := url.Values{"service_type_id": {oil.ID.String()}, "enabled": {"true"}, "months": {"6"}}
 		f.postRedirect(t, path+"/reminders", values)
-		if tc.name == "known before edit" {
-			f.addReading(t, v, f.s.today(), 9000)
+		if tc.beforeEdit != nil {
+			f.addReading(t, v, f.s.today(), *tc.beforeEdit)
 		}
 		f.recordOn(t, v, oil, f.s.today().AddDate(0, 0, 1), i64p(22000), nil)
 		values.Del("months")
@@ -246,5 +248,25 @@ func TestReminderValidationReturnsInlineError(t *testing.T) {
 	}
 	if r := f.postForm(t, path, vals, false); r.Code != http.StatusBadRequest {
 		t.Fatal(r.Code)
+	}
+	vals.Set("months", "6")
+	vals.Set("service_type_id", uuid.NewString())
+	if r := f.postForm(t, path, vals, true); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `role="alert"`) || !strings.Contains(r.Body.String(), `value="6"`) {
+		t.Fatalf("missing service type: %d %s", r.Code, r.Body.String())
+	}
+}
+
+func TestReminderWithMissingStartingMileageRequiresExplicitSave(t *testing.T) {
+	f := setup(t)
+	v := createVehicleWithOdometer(t, f, "Wagon", "10000")
+	oil := serviceTypeNamed(t, f, "Oil change")
+	f.saveReminder(t, v, oil, model.Reminder{IntervalMiles: i64p(5000)})
+	path := "/vehicles/" + v.ID.String()
+	if !strings.Contains(f.getOK(t, path), "No starting mileage") {
+		t.Fatal("missing reminder baseline was hidden")
+	}
+	f.postRedirect(t, path+"/reminders", url.Values{"edit": {"1"}, "service_type_id": {oil.ID.String()}, "miles": {"5000"}, "enabled": {"true"}})
+	if page := f.getOK(t, path+"/reminders"); strings.Contains(page, "No starting mileage") || !strings.Contains(page, "5,000 mi left") {
+		t.Fatal("resaving did not start the first mileage interval")
 	}
 }

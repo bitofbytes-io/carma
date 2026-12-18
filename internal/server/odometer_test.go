@@ -261,3 +261,20 @@ func TestOdometerUpdateFromVehiclePage(t *testing.T) {
 		t.Fatalf("missing vehicle status=%d", response.Code)
 	}
 }
+
+func TestOdometerErrorKeepsCardAtRequestDate(t *testing.T) {
+	f := setup(t)
+	v := createVehicleWithOdometer(t, f, "Wagon", "10000")
+	f.recordOn(t, v, serviceTypeNamed(t, f, "Oil change"), f.s.today().AddDate(0, 0, 1), i64p(16000), nil)
+	now := f.s.now()
+	f.s.now = func() time.Time {
+		current := now
+		now = now.AddDate(0, 0, 1)
+		return current
+	}
+	w := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"oops"}}, true)
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, "10000 mi") || !strings.Contains(body, "Mileage must be") || strings.Contains(body, "16000 mi") {
+		t.Fatalf("dashboard error crossed the date boundary: %d %s", w.Code, body)
+	}
+}

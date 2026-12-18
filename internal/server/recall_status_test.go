@@ -69,8 +69,22 @@ func TestSavingAVehiclePersistsTrimAndChecksRecallsInTheBackground(t *testing.T)
 		t.Fatalf("edit form missing trim: %s", page)
 	}
 
-	// An edit checks again, with the edited fields, and a failed check does not
-	// fail the save.
+	// The background checker above is a spy. Save a fresh result explicitly.
+	if _, err := f.store.SaveRecallCheck(t.Context(), vehicles[0], nil, f.s.now(), f.s.now); err != nil {
+		t.Fatal(err)
+	}
+	fields["nickname"] = "Renamed"
+	body, contentType = formBody(t, fields, "", nil)
+	if w := f.do(t, http.MethodPost, "/vehicles/"+vehicles[0].ID.String(), body, contentType); w.Code != http.StatusSeeOther {
+		t.Fatalf("rename: %d %s", w.Code, w.Body.String())
+	}
+	f.s.recallChecks.Wait()
+	if len(checker.vehicles) != 1 {
+		t.Fatal("renaming a recently checked vehicle triggered another lookup")
+	}
+
+	// A trim change checks again even with a fresh result. A failed check does
+	// not fail the save.
 	checker.err = errors.New("HTTP 503")
 	fields["trim"] = "E 450"
 	body, contentType = formBody(t, fields, "", nil)

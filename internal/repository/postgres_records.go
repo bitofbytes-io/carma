@@ -9,7 +9,6 @@ import (
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func (p *Postgres) ListServiceTypes(ctx context.Context) ([]model.ServiceType, error) {
@@ -34,8 +33,7 @@ func (p *Postgres) CreateServiceType(ctx context.Context, serviceType model.Serv
 		ctx, `INSERT INTO service_types(id,name,is_seeded,created_at) VALUES($1,$2,false,$3) RETURNING id,name,is_seeded,created_at`, serviceType.ID,
 		serviceType.Name, serviceType.CreatedAt,
 	).Scan(&serviceType.ID, &serviceType.Name, &serviceType.Seeded, &serviceType.CreatedAt)
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "service_types_name_ci_idx" {
+	if violatesConstraint(err, "23505", "service_types_name_ci_idx") {
 		err = ErrConflict
 	}
 	return serviceType, err
@@ -120,7 +118,6 @@ func escapeLikePattern(value string) string {
 }
 
 func recordOrder(query model.RecordQuery) string {
-
 	order := "r.occurred_on DESC,r.created_at DESC,r.id DESC"
 	direction := "ASC"
 	if query.Desc {

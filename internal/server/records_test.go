@@ -56,6 +56,11 @@ func TestRecordEditUsesBrowserFormEncoding(t *testing.T) {
 		t.Fatalf("edit form must be urlencoded: %d %s", form.Code, form.Body.String())
 	}
 	values := url.Values{"occurred_on": {"2026-02-03"}, "service_type_id": {types[1].ID.String()}, "odometer": {"250"}, "cost": {"12.34"}, "vendor": {"After"}, "notes": {"Edited through form"}}
+	for _, id := range []string{"bad-id", uuid.NewString()} {
+		if w := f.postForm(t, "/records/"+id, values, false); w.Code != http.StatusNotFound {
+			t.Fatalf("edit of missing record %s: %d", id, w.Code)
+		}
+	}
 	w := f.postForm(t, "/records/"+rec.ID.String(), values, false)
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("edit: %d %s", w.Code, w.Body.String())

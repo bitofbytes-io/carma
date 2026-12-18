@@ -66,9 +66,9 @@ func (s *Server) createVehicle(response http.ResponseWriter, request *http.Reque
 		return
 	}
 	vehicle.ID = uuid.New()
-	vehicle.CreatedAt = s.now()
-	vehicle.UpdatedAt = vehicle.CreatedAt
-	today := s.today()
+	now, today := s.nowAndToday()
+	vehicle.CreatedAt = now
+	vehicle.UpdatedAt = now
 	vehicle.CurrentOdometerOn = &today
 	reminders, err := s.presetReminders(request.Context(), vehicle, request.Form["reminder_preset"])
 	if err != nil {
@@ -97,7 +97,7 @@ func (s *Server) updateVehicle(response http.ResponseWriter, request *http.Reque
 		s.multipartError(response, err)
 		return
 	}
-	today := s.today()
+	now, today := s.nowAndToday()
 	old, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
@@ -124,7 +124,7 @@ func (s *Server) updateVehicle(response http.ResponseWriter, request *http.Reque
 			return
 		}
 	}
-	vehicle.UpdatedAt = s.now()
+	vehicle.UpdatedAt = now
 	vehicle.CurrentOdometerOn = &today
 	vehicle.PhotoKey = old.PhotoKey
 	if s.invalidVehicle(response, request, vehicle, true, validation) {

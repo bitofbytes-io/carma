@@ -122,9 +122,11 @@ flowchart TD
 One SQL query joins reminders to the latest matching record and the vehicle's
 effective odometer (the greater of its manually maintained current odometer and
 record readings); the handler classifies each row as overdue / due soon / ok. A
-reminder snapshots that effective odometer when first created. Edits preserve its
-creation date and snapshot, while logging a matching record naturally replaces both
-first-cycle baselines.
+reminder snapshots the effective mileage when first created. Edits preserve a
+known starting value, including zero. If a mileage interval is added without a
+starting value, it uses the current reading or waits for the first one. A matching
+service record takes precedence. For older reminders missing a starting value,
+the UI prompts the user to save after checking the mileage.
 
 Every read of current state uses the household date (`APP_TIMEZONE`) as an
 inclusive as-of boundary, so a record dated after today counts only once its date
@@ -172,7 +174,8 @@ due soon, but only an actual reading makes it overdue, so email is unaffected.
   A `reminder_digests` row per `week_start` (the local Monday) dedupes sends
   across replicas; reserving it also records its recalls in `recall_notifications`
   (with the digest's id) in the same transaction, and releasing an unsent claim
-  deletes them, so a recall is announced at most once. That table is kept apart from
+  deletes them. Losing the final SMTP reply leaves both claims in place and logs
+  the message ID for investigation. `recall_notifications` is kept apart from
   `vehicle_recalls`, whose rows each check replaces, so a campaign NHTSA drops and
   lists again is not announced twice. A week with nothing to report is not
   recorded, so a later check that week still sends once something comes due or a
@@ -188,7 +191,8 @@ outbound HTTPS to `vpic.nhtsa.dot.gov` and `api.nhtsa.gov`.
   from vPIC, keeping what was typed when the VIN can't be decoded.
 - `internal/recallcheck.Runner` runs at startup and every 6 hours under its own
   advisory lock. It checks vehicles never checked, last checked over 7 days ago, or
-  whose year, make, or model changed since (`vehicle_recall_checks`), and replaces
+  whose year, make, model, trim, VIN or matching version changed since the last
+  check (`vehicle_recall_checks`), and replaces
   their `vehicle_recalls` rows. Dismissals (`recall_dismissals`) and notifications
   (`recall_notifications`) are kept apart from those rows, so a campaign NHTSA drops
   and lists again stays dismissed and is not announced twice. A failed fetch is retried on the next run. A vehicle's first check

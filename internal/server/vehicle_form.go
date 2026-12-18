@@ -21,6 +21,11 @@ func (s *Server) vehicleFormError(response http.ResponseWriter, request *http.Re
 	data.Editing = editing
 	data.Vehicle = vehicle
 	data.Error = validation
+	if vehicle.CurrentOdometer == nil {
+		// An invalid optional reading must not silently become a request to
+		// clear mileage on the next submit.
+		data.InvalidVehicleMileage = strings.TrimSpace(request.PostFormValue("current_odometer"))
+	}
 	if !editing {
 		data.ReminderPresets = ui.ReminderPresets(request.Form["reminder_preset"])
 	}

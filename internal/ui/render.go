@@ -39,11 +39,12 @@ type PageData struct {
 	Reminders, Attention []reminder.Result
 	// SnoozeReminderID is the reminder whose snooze form failed, so that panel
 	// stays open beside Error.
-	SnoozeReminderID uuid.UUID
-	ReminderInput    url.Values
-	Params           url.Values
-	OdometerForm     OdometerForm
-	ReminderPresets  []ReminderPreset
+	SnoozeReminderID      uuid.UUID
+	ReminderInput         url.Values
+	InvalidVehicleMileage string
+	Params                url.Values
+	OdometerForm          OdometerForm
+	ReminderPresets       []ReminderPreset
 	// Forecast is the dashboard's expected services over the next 12 months.
 	Forecast reminder.Forecast
 	// Recalls are the vehicle page's NHTSA campaigns, open and dismissed.

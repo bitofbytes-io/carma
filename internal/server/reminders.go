@@ -27,7 +27,7 @@ func (s *Server) remindersPage(response http.ResponseWriter, request *http.Reque
 }
 
 func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Request) {
-	today := s.today()
+	now, today := s.nowAndToday()
 	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
@@ -48,9 +48,14 @@ func (s *Server) upsertReminder(response http.ResponseWriter, request *http.Requ
 		s.writeReminders(response, request, vehicle, today, "Set a positive month or mileage interval", uuid.Nil)
 		return
 	}
-	savedReminder := newReminder(vehicle.ID, serviceTypeID, months, miles, vehicle.LatestOdometer, s.now())
+	savedReminder := newReminder(vehicle.ID, serviceTypeID, months, miles, vehicle.LatestOdometer, now)
 	savedReminder.Enabled = request.FormValue("enabled") == "true"
-	if _, err = s.store.UpsertReminder(request.Context(), savedReminder); err != nil {
+	_, err = s.store.UpsertReminder(request.Context(), savedReminder)
+	if errors.Is(err, repository.ErrNotFound) {
+		s.writeReminders(response, request, vehicle, today, "Choose an existing service type.", uuid.Nil)
+		return
+	}
+	if err != nil {
 		s.fail(response, err)
 		return
 	}
@@ -67,7 +72,7 @@ func newReminder(vehicleID, typeID uuid.UUID, months *int, miles, odometer *int6
 }
 
 func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Request) {
-	today := s.today()
+	now, today := s.nowAndToday()
 	vehicle, err := s.getVehicle(request, today)
 	if err != nil {
 		s.notFound(response, err)
@@ -97,7 +102,7 @@ func (s *Server) snoozeReminder(response http.ResponseWriter, request *http.Requ
 		s.writeReminders(response, request, vehicle, today, message, id)
 		return
 	}
-	if err = s.store.SetReminderSnooze(request.Context(), vehicle.ID, id, window.UntilOn, window.UntilMiles, s.now(), today); err != nil {
+	if err = s.store.SetReminderSnooze(request.Context(), vehicle.ID, id, window.UntilOn, window.UntilMiles, now, today); err != nil {
 		s.notFound(response, err)
 		return
 	}
