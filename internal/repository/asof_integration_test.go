@@ -347,3 +347,85 @@ func TestServiceThatEndedSnoozeCannotReviveItWhenChangedLater(t *testing.T) {
 		})
 	}
 }
+
+// A future-dated vehicle point makes the effective reading come from history.
+// A writer waiting for a check-in must see the new history after the lock handoff.
+func TestMileageWritesWaitForCheckInHistory(t *testing.T) {
+	for _, op := range []string{"correction", "interval", "snooze", "record edit", "record delete"} {
+		t.Run(op, func(t *testing.T) {
+			ctx, store, conn := openPostgresDB(t)
+			vehicleID, userID, serviceID, reminderID, recordID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+			execSQL(t, ctx, conn, `INSERT INTO users(id,oauth_provider,oauth_subject,email) VALUES($1,'test','waiting','waiting@example.com')`, userID)
+			execSQL(t, ctx, conn, `INSERT INTO service_types(id,name) VALUES($1,'Waiting service')`, serviceID)
+			execSQL(t, ctx, conn, `INSERT INTO vehicles(id,nickname,current_odometer_miles,current_odometer_on) VALUES($1,'Wagon',20000,$2)`, vehicleID, asOfToday.AddDate(0, 0, 1))
+			execSQL(t, ctx, conn, `INSERT INTO odometer_readings(vehicle_id,read_on,odometer_miles,created_by) VALUES($1,$2,10000,$3)`, vehicleID, asOfToday, userID)
+			execSQL(t, ctx, conn, `INSERT INTO reminders(id,vehicle_id,service_type_id,interval_months) VALUES($1,$2,$3,6)`, reminderID, vehicleID, serviceID)
+			execSQL(t, ctx, conn, `INSERT INTO records(id,vehicle_id,service_type_id,created_by,occurred_on) VALUES($1,$2,$3,$4,$5)`, recordID, vehicleID, serviceID, userID, asOfToday)
+
+			execSQL(t, ctx, conn, `BEGIN`)
+			defer func() { _, _ = conn.Exec(ctx, `ROLLBACK`) }()
+			execSQL(t, ctx, conn, `UPDATE vehicles SET current_odometer_miles=20000 WHERE id=$1`, vehicleID)
+			execSQL(t, ctx, conn, `INSERT INTO odometer_readings(vehicle_id,read_on,odometer_miles,created_by) VALUES($1,$2,12000,$3)`, vehicleID, asOfToday, userID)
+
+			write := func() error {
+				switch op {
+				case "correction":
+					_, _, err := store.UpdateVehicle(ctx, model.Vehicle{ID: vehicleID, Nickname: "Wagon", CurrentOdometer: int64Pointer(9000), LatestOdometer: int64Pointer(10000), CurrentOdometerOn: &asOfToday, UpdatedAt: asOfToday}, asOfToday)
+					return err
+				case "interval":
+					_, err := store.UpsertReminder(ctx, model.Reminder{ID: uuid.New(), VehicleID: vehicleID, ServiceTypeID: serviceID, IntervalMiles: int64Pointer(5000), Enabled: true, CreatedAt: asOfToday, UpdatedAt: asOfToday}, asOfToday)
+					return err
+				case "snooze":
+					return store.SetReminderSnooze(ctx, vehicleID, reminderID, func(latest *int64) (reminder.Snooze, error) {
+						return reminder.ResolveSnooze("500mi", "", "", asOfToday, latest)
+					}, asOfToday, asOfToday)
+				case "record edit":
+					return store.UpdateRecord(ctx, model.Record{ID: recordID, ServiceTypeID: serviceID, OccurredOn: asOfToday, UpdatedAt: asOfToday, OdometerMiles: int64Pointer(14000)}, asOfToday)
+				default:
+					_, _, err := store.DeleteRecord(ctx, recordID, asOfToday)
+					return err
+				}
+			}
+			done := make(chan error, 1)
+			go func() { done <- write() }()
+			// Observe actual contention instead of assuming how long a worker needs.
+			for {
+				var waiting bool
+				if err := conn.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
+					t.Fatal(err)
+				}
+				if waiting {
+					break
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("write bypassed the vehicle lock: %v", err)
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			execSQL(t, ctx, conn, `COMMIT`)
+			err := <-done
+			if op == "correction" {
+				if !errors.Is(err, repository.ErrMileageChanged) {
+					t.Fatalf("stale correction: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if op == "interval" || op == "snooze" {
+				rows, err := store.ListRemindersAsOf(ctx, &vehicleID, true, asOfToday)
+				if err != nil || len(rows) != 1 {
+					t.Fatalf("reminders=%v err=%v", rows, err)
+				}
+				if op == "interval" && !sameInt64(rows[0].StartingOdometer, int64Pointer(12000)) {
+					t.Fatal("baseline missed the new reading")
+				}
+				if op == "snooze" && !sameInt64(rows[0].SnoozedUntilMiles, int64Pointer(12500)) {
+					t.Fatal("snooze missed the new reading")
+				}
+			}
+		})
+	}
+}

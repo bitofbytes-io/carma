@@ -128,9 +128,14 @@ func (p *Postgres) SaveRecallCheck(ctx context.Context, vehicle model.Vehicle, r
 		}
 	}
 	if !covered && len(campaigns) > 0 {
+		// A new vehicle baseline takes precedence over an unconfirmed
+		// campaign from the previous identity, including a later release.
 		if _, err = tx.Exec(ctx, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at)
-			SELECT $1,campaign_number,$3 FROM unnest($2::text[]) AS campaign_number
-			ON CONFLICT(vehicle_id,campaign_number) DO NOTHING`, vehicle.ID, campaigns, checkedAt.UTC()); err != nil {
+			SELECT $1,campaign_number,$3 FROM (SELECT DISTINCT unnest($2::text[]) AS campaign_number) campaigns
+			ON CONFLICT(vehicle_id,campaign_number) DO UPDATE
+			SET digest_id=NULL,notified_at=excluded.notified_at
+			WHERE EXISTS (SELECT 1 FROM reminder_digests d
+				WHERE d.id=recall_notifications.digest_id AND d.sent_at IS NULL)`, vehicle.ID, campaigns, checkedAt.UTC()); err != nil {
 			return 0, err
 		}
 	}

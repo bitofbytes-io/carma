@@ -7,7 +7,6 @@ import (
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // ErrOdometerBelowLatest reports an unconfirmed reading lower than the
@@ -33,13 +32,7 @@ func (p *Postgres) AddOdometerReading(ctx context.Context, reading model.Odomete
 		return model.Vehicle{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// Lock the vehicle so concurrent check-ins are compared against each other.
-	var locked int
-	err = tx.QueryRow(ctx, `SELECT 1 FROM vehicles WHERE id=$1 FOR UPDATE`, reading.VehicleID).Scan(&locked)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return model.Vehicle{}, ErrNotFound
-	}
-	if err != nil {
+	if err = lockVehicle(ctx, tx, reading.VehicleID); err != nil {
 		return model.Vehicle{}, err
 	}
 	// A check-in is read on the household date, so compare it with the mileage

@@ -170,14 +170,28 @@ func (p *Postgres) CreateVehicle(ctx context.Context, vehicle model.Vehicle, rem
 	return vehicle, tx.Commit(ctx)
 }
 
+// lockVehicle orders writes that affect mileage. Read mileage in a separate
+// statement after this lock is granted. A statement that waited on the row can
+// still see the previous snapshot of service records and check-in history.
+func lockVehicle(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	var locked int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM vehicles WHERE id=$1 FOR UPDATE`, id).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
+
 func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, today time.Time) (model.Vehicle, string, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return vehicle, "", err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// Lock the row and read the photo it held before this write, so a concurrent
-	// replacement is never overwritten or reported as the wrong old key.
+	if err = lockVehicle(ctx, tx, vehicle.ID); err != nil {
+		return vehicle, "", err
+	}
+	// The lock also protects the previous photo key during replacement.
 	// Mileage saved here corrects the vehicle's point rather than adding a
 	// reading, so the old point is replaced; check-ins keep history instead.
 	// Matching the stored mileage keeps its date if the point is eligible
@@ -205,7 +219,7 @@ func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, tod
 				CASE WHEN $15 AND $10::bigint < v.current_odometer_miles THEN
 					(SELECT max(odometer_miles) FROM records WHERE vehicle_id=$1 AND occurred_on <= $14::date)
 				END AS record_odometer_miles
-			FROM vehicles v WHERE v.id=$1 FOR UPDATE) previous
+			FROM vehicles v WHERE v.id=$1) previous
 		WHERE v.id=previous.id AND (NOT $15 OR previous.latest IS NOT DISTINCT FROM $16::bigint)
 		RETURNING previous.photo_key`, vehicle.ID,
 		vehicle.Nickname, vehicle.Year, vehicle.Make,
@@ -215,14 +229,8 @@ func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, tod
 		dateOnly(today), changeMileage, vehicle.LatestOdometer,
 	).Scan(&previousPhotoKey)
 	if errors.Is(err, pgx.ErrNoRows) {
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM vehicles WHERE id=$1)`, vehicle.ID).Scan(&exists); err != nil {
-			return vehicle, "", err
-		}
-		if exists {
-			return vehicle, "", ErrMileageChanged
-		}
-		return vehicle, "", ErrNotFound
+		// The locked row exists, so only the correction guard can fail.
+		return vehicle, "", ErrMileageChanged
 	}
 	if err != nil {
 		return vehicle, "", err

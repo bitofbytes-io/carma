@@ -29,7 +29,7 @@ type ReminderDigestStore interface {
 	ListUnnotifiedRecalls(ctx context.Context, weekStart time.Time) ([]model.Recall, error)
 	ReminderDigestState(ctx context.Context, weekStart time.Time) (DigestState, error)
 	// ReserveReminderDigest claims the week and its campaigns before sending,
-	// returning false when the week is already claimed.
+	// returning false if the week or any campaign has become ineligible.
 	ReserveReminderDigest(context.Context, model.ReminderDigest) (bool, error)
 	// CompleteReminderDigest records the accepted message for a claimed week.
 	CompleteReminderDigest(ctx context.Context, id uuid.UUID, messageID string, sentAt time.Time) error
@@ -75,15 +75,21 @@ func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.Remin
 		}
 		// Take over only an earlier week's unconfirmed claims. A confirmed
 		// notification or a baseline campaign stays permanently excluded.
-		if _, err = tx.Exec(ctx, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at,digest_id)
+		tag, err := tx.Exec(ctx, `INSERT INTO recall_notifications(vehicle_id,campaign_number,notified_at,digest_id)
 			SELECT k.vehicle_id,k.campaign_number,$2,$1 FROM unnest($3::uuid[],$4::text[]) AS k(vehicle_id,campaign_number)
 			JOIN vehicles v ON v.id=k.vehicle_id
 			ON CONFLICT(vehicle_id,campaign_number) DO UPDATE
 			SET digest_id=excluded.digest_id,notified_at=excluded.notified_at
 			WHERE EXISTS (SELECT 1 FROM reminder_digests d
 				WHERE d.id=recall_notifications.digest_id AND d.sent_at IS NULL AND d.week_start < $5::date)`,
-			digest.ID, digest.ReservedAt.UTC(), vehicleIDs, campaigns, dateOnly(digest.WeekStart)); err != nil {
+			digest.ID, digest.ReservedAt.UTC(), vehicleIDs, campaigns, dateOnly(digest.WeekStart))
+		if err != nil {
 			return false, err
+		}
+		if tag.RowsAffected() != int64(len(digest.Recalls)) {
+			// A new baseline or completed digest superseded the rendered list.
+			// Roll back the whole reservation and rebuild on the next run.
+			return false, nil
 		}
 	}
 	return true, tx.Commit(ctx)

@@ -148,16 +148,38 @@ func TestRecallNotificationsPostgresIntegration(t *testing.T) {
 		t.Fatalf("relisted campaigns announced again: %v", got)
 	}
 
+	// A correction can make the same campaign part of a new baseline.
+	// It must no longer be retried even if the old digest was unconfirmed.
+	digest.ID = uuid.New()
+	digest.WeekStart = monday
+	digest.Recalls = loser.Recalls
+	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || !reserved {
+		t.Fatalf("reserve before model change=%v err=%v", reserved, err)
+	}
+	monday = monday.AddDate(0, 0, 7)
+	if got := unnotified(); len(got) != 1 || got[0] != "26V200000" {
+		t.Fatalf("expected one retry, got %v", got)
+	}
+
 	// A model change starts a new baseline.
 	outback.Model = "Forester"
 	if _, _, err := store.UpdateVehicle(ctx, outback, testToday); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := testdb.SaveRecallCheckAt(ctx, store, outback, []model.Recall{{CampaignNumber: "18V001000"}}, now.Add(35*24*time.Hour)); err != nil {
+	if _, err := testdb.SaveRecallCheckAt(ctx, store, outback, []model.Recall{{CampaignNumber: "18V001000"}, {CampaignNumber: "26V200000"}}, now.Add(35*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if got := unnotified(); len(got) != 0 {
 		t.Fatalf("new model's baseline listed as new: %v", got)
+	}
+	// A digest prepared before the correction cannot claim the new baseline.
+	digest.ID = uuid.New()
+	digest.WeekStart = monday
+	if reserved, err := store.ReserveReminderDigest(ctx, digest); err != nil || reserved {
+		t.Fatalf("stale digest reserved=%v err=%v", reserved, err)
+	}
+	if state, err := store.ReminderDigestState(ctx, monday); err != nil || state != repository.DigestUnclaimed {
+		t.Fatalf("stale digest blocked the week: state=%v err=%v", state, err)
 	}
 }
 

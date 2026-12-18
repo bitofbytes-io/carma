@@ -157,11 +157,13 @@ func (p *Postgres) ListRemindersAsOf(ctx context.Context, vehicleID *uuid.UUID, 
 // snoozing, verify ownership before validating even an invalid threshold.
 func (p *Postgres) withReminderMileage(ctx context.Context, vehicleID uuid.UUID, reminderID *uuid.UUID, today time.Time, save func(pgx.Tx, *int64) error) error {
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if err := lockVehicle(ctx, tx, vehicleID); err != nil {
+			return err
+		}
 		var latest *int64
 		err := tx.QueryRow(ctx, `SELECT `+mileageAsOfSQL("$2")+` FROM vehicles v
 			WHERE v.id=$1 AND ($3::uuid IS NULL OR EXISTS (
-				SELECT 1 FROM reminders WHERE vehicle_id=v.id AND id=$3))
-			FOR UPDATE OF v`, vehicleID, dateOnly(today), reminderID).Scan(&latest)
+				SELECT 1 FROM reminders WHERE vehicle_id=v.id AND id=$3))`, vehicleID, dateOnly(today), reminderID).Scan(&latest)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}

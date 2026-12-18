@@ -172,6 +172,9 @@ func (p *Postgres) CreateRecord(ctx context.Context, record model.Record, attach
 		return record, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err = lockVehicle(ctx, tx, record.VehicleID); err != nil {
+		return record, err
+	}
 	_, err = tx.Exec(
 		ctx, `INSERT INTO records(id,vehicle_id,service_type_id,occurred_on,odometer_miles,cost_cents,vendor,notes,
 			warranty_until_date,warranty_until_miles,created_by,created_at,updated_at)
@@ -207,7 +210,9 @@ func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record, today 
 
 	var vehicleID, previousType uuid.UUID
 	var previousOccurred time.Time
-	err = tx.QueryRow(ctx, `SELECT vehicle_id,service_type_id,occurred_on FROM records WHERE id=$1 FOR UPDATE`, record.ID).Scan(&vehicleID, &previousType, &previousOccurred)
+	err = tx.QueryRow(ctx, `SELECT r.vehicle_id,r.service_type_id,r.occurred_on
+		FROM records r JOIN vehicles v ON v.id=r.vehicle_id
+		WHERE r.id=$1 FOR UPDATE OF v,r`, record.ID).Scan(&vehicleID, &previousType, &previousOccurred)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -244,7 +249,8 @@ func (p *Postgres) DeleteRecord(ctx context.Context, id uuid.UUID, today time.Ti
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var vehicleID uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT vehicle_id FROM records WHERE id=$1 FOR UPDATE`, id).Scan(&vehicleID)
+	err = tx.QueryRow(ctx, `SELECT r.vehicle_id FROM records r
+		JOIN vehicles v ON v.id=r.vehicle_id WHERE r.id=$1 FOR UPDATE OF v,r`, id).Scan(&vehicleID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, nil, ErrNotFound
 	}
