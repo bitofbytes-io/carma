@@ -69,16 +69,14 @@ func (p *Postgres) SaveRecallCheck(ctx context.Context, vehicle model.Vehicle, r
 	if vehicle.Year == nil {
 		return 0, ErrNotFound
 	}
-	tx, err := p.pool.Begin(ctx)
+	tx, err := p.beginRecallWrite(ctx, vehicle.ID)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// Lock the vehicle so checks of one vehicle save one at a time, and refuse a
-	// result looked up for fields the vehicle no longer has: a newer check for
-	// the edited vehicle replaces it.
+	// Reject results looked up before a change to the vehicle.
 	var current model.Vehicle
-	err = tx.QueryRow(ctx, `SELECT year,make,model,trim,vin FROM vehicles WHERE id=$1 FOR UPDATE`, vehicle.ID).
+	err = tx.QueryRow(ctx, `SELECT year,make,model,trim,vin FROM vehicles WHERE id=$1`, vehicle.ID).
 		Scan(&current.Year, &current.Make, &current.Model, &current.Trim, &current.VIN)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
@@ -237,14 +235,11 @@ func collectDigestRecalls(rows pgx.Rows, err error) ([]model.Recall, error) {
 // SetRecallDismissed records the dismissal in recall_dismissals too, so it
 // outlives the vehicle_recalls row when NHTSA drops and relists the campaign.
 func (p *Postgres) SetRecallDismissed(ctx context.Context, vehicleID uuid.UUID, campaignNumber string, dismissedAt *time.Time) error {
-	tx, err := p.pool.Begin(ctx)
+	tx, err := p.beginRecallWrite(ctx, vehicleID)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err = lockVehicle(ctx, tx, vehicleID); err != nil {
-		return err
-	}
 	tag, err := tx.Exec(ctx, `UPDATE vehicle_recalls SET dismissed_at=$3 WHERE vehicle_id=$1 AND campaign_number=$2`, vehicleID, campaignNumber, dismissedAt)
 	if err != nil {
 		return err

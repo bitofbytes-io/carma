@@ -13,7 +13,6 @@ import (
 	"github.com/bitofbytes-io/carma/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestRecallNotificationsPostgresIntegration(t *testing.T) {
@@ -284,20 +283,34 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 	if err != nil || reservation == nil {
 		t.Fatalf("fresh reservation failed: %v", err)
 	}
-	// The week is visible on another connection while a correction is
-	// blocked. No pool slot is needed to release the row lock after SMTP.
+	// Corrections must wait for SMTP without tying up a pool slot or the
+	// vehicle row. A second acquisition proves the first attempt let go.
+	done := make(chan error, 1)
 	func() {
 		defer reservation.Unlock()
 		if state, err := store.ReminderDigestState(ctx, monday); err != nil || state != repository.DigestReserved {
 			t.Fatalf("reservation not durable during delivery: state=%v err=%v", state, err)
 		}
-		var lockErr *pgconn.PgError
-		_, err := conn.Exec(ctx, `SELECT id FROM vehicles WHERE id=$1 FOR UPDATE NOWAIT`, outback.ID)
-		if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
-			t.Fatalf("expected locked vehicle during delivery: %v", err)
+		before := store.PoolStat().AcquireCount()
+		go func() {
+			_, _, err := store.UpdateVehicle(ctx, outback, testToday)
+			done <- err
+		}()
+		deadline := time.After(3 * time.Second)
+		for store.PoolStat().AcquireCount() < before+2 {
+			select {
+			case err := <-done:
+				t.Fatalf("correction bypassed delivery lock: %v", err)
+			case <-deadline:
+				t.Fatal("correction held a pool slot while waiting for SMTP")
+			case <-time.After(5 * time.Millisecond):
+			}
 		}
+		execSQL(t, ctx, conn, `SELECT id FROM vehicles WHERE id=$1 FOR UPDATE`, outback.ID)
 	}()
-	execSQL(t, ctx, conn, `SELECT id FROM vehicles WHERE id=$1 FOR UPDATE`, outback.ID)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 	if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
 		t.Fatal(err)
 	}

@@ -69,7 +69,9 @@ sender prepares a message, it defers the entire digest to the next run and
 leaves the weekly slot available.
 
 Carma reserves the week before contacting the relay. For messages with
-recalls, edits to the affected vehicles wait through the SMTP handoff.
+recalls, corrections, archive requests, dismissals and refreshes on the
+affected vehicles wait through the SMTP handoff. Check-ins and service
+record updates can continue.
 A definite rejection releases the week for retry. If the final SMTP reply
 is lost, check the relay logs using the logged message ID. The CLI reports
 `unconfirmed=true` and exits with an error. After relay acceptance Carma
@@ -79,10 +81,9 @@ Losing the final reply or failing both database writes leaves the week
 reserved. Open recalls without a confirmed send can appear again in a later
 week, even if the first message arrived. Confirmed campaigns stay excluded.
 
-**Rolling back reminder email**. Stop the sender before switching versions.
-Check unconfirmed message IDs against the relay logs and leave the weekly
-reservations in place. Older releases wrote pending campaign notifications
-at reservation time. Find those rows before rolling back the sender.
+**Before a rollback**, check for legacy pending notifications. Older
+releases wrote these at reservation time. An unconfirmed retry leaves
+those rows intact, and an older sender would skip them indefinitely.
 
 ```sql
 SELECT n.vehicle_id, n.campaign_number, d.week_start
@@ -91,13 +92,15 @@ JOIN reminder_digests d ON d.id = n.digest_id
 WHERE d.sent_at IS NULL;
 ```
 
-An unconfirmed retry leaves these earlier rows intact. An older sender
-would skip them indefinitely. If the query returns rows, keep the sender
-on this release or newer. If the web app must roll back, disable its email
-jobs with `REMINDER_EMAIL_ENABLED=false` and run the compatible
-`carma-reminders` command separately with email enabled, daily for overdue
-reminders and hourly with `--digest`. The query excludes baseline and
-confirmed notifications. Do not delete them to force a retry.
+If the query returns rows, keep both the web app and sender on this
+release or newer. Check unconfirmed message IDs against the relay logs.
+Leave weekly reservations in place. The query excludes baseline and
+confirmed notifications. Do not delete notification history to force a retry.
+
+When the query is empty, drain all senders and stop writes before switching
+versions together. Recheck the query while writes are stopped. Older web
+handlers and background checks do not coordinate edits with this sender.
+Disabling email alone still allows recall checks and dismissals.
 
 `/app/carma-reminders --check-recalls` runs the recall check once for every vehicle
 due one, without sending email.
@@ -115,8 +118,9 @@ The vehicle page shows open recalls and the freshness of the last check. Only a
 current check can confirm "No open recalls". Open recalls also appear
 in "Needs attention", and can be dismissed once fixed or not applicable. A vehicle's
 first check (and the first after its year, make, or model changes) only sets a
-baseline; campaigns NHTSA adds after that are emailed in the weekly digest when
-reminder email is on. Both APIs are keyless; the containers only need outbound HTTPS
+baseline. A trim or VIN change requires a fresh lookup and preserves that
+baseline. Later campaigns are eligible for the weekly digest when reminder
+email is on. Both APIs are keyless; the containers only need outbound HTTPS
 to `vpic.nhtsa.dot.gov` and `api.nhtsa.gov`. No configuration is needed.
 
 Validation commands are `make test`, `make lint`, `make build`, and `make vuln`.
@@ -181,8 +185,11 @@ A replica that wins all four locks opens four extra connections. A digest
 with recall entries briefly uses one more to lock those vehicles during
 SMTP handoff. Budget for up to five connections outside the pool per
 replica. The `pgxpool_*` metrics exclude these connections. The pool needs
-no slots set aside for locks. Each scheduled run is cut off after 30 minutes,
-which logs `background job timed out` and releases its lock.
+no slots set aside for locks. After 30 minutes the scheduler cancels the
+job context and logs `background job timed out` once the job returns.
+Allow additional time for digest cleanup. Closing the recall lock session
+can take up to two seconds. Two confirmation attempts can take five seconds
+each, followed by up to five seconds to release the leader lock.
 
 A dropped dedicated connection releases its PostgreSQL lock immediately while
 its job may continue using the pool. Another replica can then start the same

@@ -183,14 +183,11 @@ func lockVehicle(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
 }
 
 func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, today time.Time) (model.Vehicle, string, error) {
-	tx, err := p.pool.Begin(ctx)
+	tx, err := p.beginRecallWrite(ctx, vehicle.ID)
 	if err != nil {
 		return vehicle, "", err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err = lockVehicle(ctx, tx, vehicle.ID); err != nil {
-		return vehicle, "", err
-	}
 	// The lock also protects the previous photo key during replacement.
 	// Mileage saved here corrects the vehicle's point rather than adding a
 	// reading, so the old point is replaced; check-ins keep history instead.
@@ -255,11 +252,15 @@ func sameMileage(a, b *int64) bool {
 }
 
 func (p *Postgres) ArchiveVehicle(ctx context.Context, id uuid.UUID) error {
-	tag, err := p.pool.Exec(ctx, `UPDATE vehicles SET archived_at=now(),updated_at=now() WHERE id=$1`, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return ErrNotFound
+	tx, err := p.beginRecallWrite(ctx, id)
+	if err != nil {
+		return err
 	}
-	return err
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE vehicles SET archived_at=now(),updated_at=now() WHERE id=$1`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (p *Postgres) RestoreVehicle(ctx context.Context, id uuid.UUID) error {

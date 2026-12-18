@@ -75,11 +75,14 @@ func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.Remin
 		return nil, err
 	}
 
-	// A separate session lets the week commit before SMTP while vehicle
-	// corrections, dismissals and refreshes wait until handoff to the relay.
-	// The pool connection is free for other requests during delivery.
-	unlock, err := p.holdRecallVehicles(ctx, digest.Recalls)
+	// The row locks end when the reservation commits. Only the per-vehicle
+	// advisory locks survive until SMTP returns.
+	ids, err := lockDigestVehicles(ctx, tx, digest.Recalls)
 	if err != nil {
+		return nil, err
+	}
+	unlock, err := p.holdRecallVehicles(ctx, ids)
+	if err != nil || unlock == nil {
 		return nil, err
 	}
 	// Read the full snapshot in a new statement after waiting for writers.
@@ -97,8 +100,41 @@ func (p *Postgres) ReserveReminderDigest(ctx context.Context, digest model.Remin
 	return &DigestReservation{ReminderDigest: digest, Unlock: unlock}, nil
 }
 
-func (p *Postgres) holdRecallVehicles(ctx context.Context, recalls []model.Recall) (func(), error) {
-	if len(recalls) == 0 {
+// Both queries derive the same advisory key from the vehicle UUID.
+const recallLockKey = `hashtextextended('carma.recall:' || id::text, 0)`
+
+// beginRecallWrite serializes changes to the data used by recall alerts.
+// During handoff to SMTP, release the row and the pool slot between attempts.
+// Mileage check-ins and service records need only the ordinary vehicle lock.
+func (p *Postgres) beginRecallWrite(ctx context.Context, vehicleID uuid.UUID) (pgx.Tx, error) {
+	for delay := 100 * time.Millisecond; ; delay = min(2*delay, time.Second) {
+		tx, err := p.pool.Begin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var ready bool
+		err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock_shared(`+recallLockKey+`)
+			FROM vehicles WHERE id=$1 FOR UPDATE`, vehicleID).Scan(&ready)
+		if err == nil && ready {
+			return tx, nil
+		}
+		_ = tx.Rollback(ctx)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
+func (p *Postgres) holdRecallVehicles(ctx context.Context, ids []uuid.UUID) (func(), error) {
+	if len(ids) == 0 {
 		return func() {}, nil
 	}
 	acquire, cancel := context.WithTimeout(ctx, advisoryLockAcquireTimeout)
@@ -107,19 +143,17 @@ func (p *Postgres) holdRecallVehicles(ctx context.Context, recalls []model.Recal
 	if err != nil {
 		return nil, err
 	}
-	tx, err := conn.Begin(ctx)
 	unlock := func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		if tx != nil {
-			_ = tx.Rollback(closeCtx)
-		}
 		_ = conn.Close(closeCtx)
 	}
-	if err == nil {
-		_, err = lockDigestVehicles(ctx, tx, recalls)
-	}
-	if err != nil {
+	// Never wait on a writer while holding its vehicle row. Closing the
+	// session releases even a partial set of locks before we rebuild.
+	var ready bool
+	err = conn.QueryRow(acquire, `SELECT bool_and(pg_try_advisory_lock(`+recallLockKey+`))
+		FROM (SELECT DISTINCT unnest($1::uuid[]) AS id) vehicles`, ids).Scan(&ready)
+	if err != nil || !ready {
 		unlock()
 		return nil, err
 	}

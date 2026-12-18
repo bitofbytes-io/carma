@@ -174,13 +174,14 @@ due soon, but only an actual reading makes it overdue, so email is unaffected.
   model, trim, VIN and matching version. Blank trim and VIN values match
   identical blanks. Maintenance can go out while a refresh is pending,
   leaving newly verified recalls eligible in a later week.
-  A durable `reminder_digests` reservation precedes SMTP. For messages
-  with recalls, a separate PostgreSQL session locks only the affected
-  vehicles before rechecking the rendered list. The pooled reservation
-  transaction commits before sending. The separate session holds the row
-  locks through SMTP and releases them before the delivery audit. Edits and
-  refreshes can wait during the relay exchange. Losing the lock connection
-  during SMTP can also release those locks early.
+  The reservation transaction locks the vehicle rows, rechecks the list
+  and commits the `reminder_digests` row before SMTP. A dedicated session
+  acquires per-vehicle advisory locks before that final check and releases
+  them when SMTP returns. Corrections, archiving, dismissals and refreshes
+  try the matching shared locks and release their transactions and pool
+  slots before waiting to retry. Check-ins and service records need only
+  the ordinary row locks. A dropped session can release advisory locks
+  early. Deploy web handlers and senders together so both use this protocol.
   A changed list rolls back the reservation and triggers one rebuild.
   A second change defers the entire digest to the next run, keeping the
   weekly slot available for maintenance and the changing recall entries.
