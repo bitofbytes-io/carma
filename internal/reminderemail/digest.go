@@ -15,6 +15,7 @@ import (
 	"github.com/bitofbytes-io/carma/internal/nhtsa"
 	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/bitofbytes-io/carma/internal/repository"
+	"github.com/bitofbytes-io/carma/internal/schedule"
 	"github.com/google/uuid"
 )
 
@@ -98,11 +99,7 @@ func (r *DigestRunner) Run(ctx context.Context, options DigestOptions) (report D
 			r.logger.Info("reminder digest run skipped", "reason", "lock_contended")
 			return report, nil
 		}
-		defer func() {
-			unlockContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			runErr = errors.Join(runErr, session.Unlock(unlockContext))
-		}()
+		defer schedule.Unlock(session.Unlock, &runErr)
 		if err := r.checkWeek(ctx, &report); err != nil || report.AlreadySent || report.Unconfirmed {
 			return report, err
 		}

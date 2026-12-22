@@ -15,6 +15,7 @@ import (
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/bitofbytes-io/carma/internal/repository"
+	"github.com/bitofbytes-io/carma/internal/schedule"
 	"github.com/google/uuid"
 )
 
@@ -64,20 +65,16 @@ func NewRunner(store repository.ReminderEmailStore, sender mailer.Sender, public
 
 func (r *Runner) Run(ctx context.Context, options Options) (report Report, runErr error) {
 	if !options.DryRun {
-		unlock, acquired, err := r.store.TryReminderEmailLock(ctx)
+		unlock, err := schedule.TryLock(ctx, r.store.TryReminderEmailLock)
 		if err != nil {
 			return report, err
 		}
-		if !acquired {
+		if unlock == nil {
 			report.LockContended = true
 			r.logger.Info("reminder email run skipped", "reason", "lock_contended")
 			return report, nil
 		}
-		defer func() {
-			unlockContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			runErr = errors.Join(runErr, unlock(unlockContext))
-		}()
+		defer unlock(&runErr)
 	}
 
 	runTime := r.now().UTC()

@@ -2,12 +2,12 @@ package assetcleanup
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/bitofbytes-io/carma/internal/assets"
+	"github.com/bitofbytes-io/carma/internal/schedule"
 	"github.com/google/uuid"
 )
 
@@ -46,19 +46,19 @@ func NewRunner(repository Repository, pruner AssetPruner, logger *slog.Logger) *
 	return &Runner{repository: repository, pruner: pruner, logger: logger, now: time.Now, newRunID: uuid.NewString}
 }
 
-func (r *Runner) Run(ctx context.Context, trigger string) (report assets.CleanupReport, runErr error) {
+func (r *Runner) Run(ctx context.Context, trigger string) (report assets.CleanupReport, err error) {
 	started := r.now().UTC()
 	runID := r.newRunID()
 	cutoff := started.Add(-GracePeriod)
 	r.logger.Info("asset cleanup started",
 		"run_id", runID, "trigger", trigger, "cutoff_time", cutoff, "grace_period", GracePeriod)
 
-	unlock, acquired, err := r.repository.TryAssetCleanupLock(ctx)
+	unlock, err := schedule.TryLock(ctx, r.repository.TryAssetCleanupLock)
 	if err != nil {
 		r.logFailed(runID, trigger, started, 0, report, err)
 		return report, err
 	}
-	if !acquired {
+	if unlock == nil {
 		r.logger.Info("asset cleanup skipped", "run_id", runID, "trigger", trigger,
 			"duration", r.now().UTC().Sub(started), "reason", "lock_contended")
 		return report, nil
@@ -82,13 +82,10 @@ func (r *Runner) Run(ctx context.Context, trigger string) (report assets.Cleanup
 			r.logger.Warn("asset cleanup deletion failed", attributes...)
 		}
 	}
-	unlockContext, cancelUnlock := context.WithTimeout(context.Background(), 5*time.Second)
-	unlockErr := unlock(unlockContext)
-	cancelUnlock()
-	runErr = errors.Join(err, unlockErr)
-	if runErr != nil {
-		r.logFailed(runID, trigger, started, len(referenced), report, runErr)
-		return report, runErr
+	unlock(&err)
+	if err != nil {
+		r.logFailed(runID, trigger, started, len(referenced), report, err)
+		return report, err
 	}
 	r.logger.Info("asset cleanup completed", r.terminalAttributes(runID, trigger, started, len(referenced), report)...)
 	return report, nil
