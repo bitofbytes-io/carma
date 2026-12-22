@@ -1,7 +1,7 @@
 {{define "records-section"}}
 <section class="card records-card" id="records-section">
   <div class="toolbar">
-    <form method="get" class="filters" hx-get="{{.RecordsURL}}" hx-trigger="submit, input changed delay:300ms, change"
+    <form method="get" class="filters" hx-get="{{.RecordsURL}}" hx-trigger="submit, input changed delay:300ms target:#records-search"
       hx-target="#records-section" hx-swap="outerHTML" hx-push-url="true">
       {{if .HasVehicle}}<input type="hidden" name="view" value="records">{{end}}
       <label class="search">{{template "icon" "search"}}<input id="records-search" name="q" aria-label="Search records" placeholder="Search records…" value="{{.Params.Get "q"}}"></label>

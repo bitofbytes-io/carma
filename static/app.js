@@ -71,6 +71,11 @@ function firstRecord() {
 }
 
 wide.addEventListener("change", firstRecord);
+document.addEventListener("htmx:historyRestore", () => {
+  const row = document.querySelector(".record-row[aria-current]");
+  if (row) showRecord(row);
+  else firstRecord();
+});
 document.addEventListener(
   "toggle",
   (event) => {

@@ -47,6 +47,8 @@ func (s *Server) renderHTML(response http.ResponseWriter, status int, page, name
 		return
 	}
 	response.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// Authenticated pages and their HTMX fragments share URLs.
+	response.Header().Set("Cache-Control", "no-store")
 	response.WriteHeader(status)
 	if _, err := body.WriteTo(response); err != nil {
 		slog.Error("write page", "page", page, "error", err)
@@ -59,7 +61,9 @@ func (s *Server) fail(response http.ResponseWriter, err error) {
 }
 
 func isHTMX(request *http.Request) bool {
-	return strings.EqualFold(request.Header.Get("HX-Request"), "true")
+	// HTMX restores a history cache miss by replacing the entire body.
+	return strings.EqualFold(request.Header.Get("HX-Request"), "true") &&
+		!strings.EqualFold(request.Header.Get("HX-History-Restore-Request"), "true")
 }
 
 // redirectAfterPost answers a completed POST with a 303 redirect, or with an

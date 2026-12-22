@@ -11,8 +11,9 @@ The four navigation links move below the image on phones.
   to vehicle details. The pencil opens the mileage form. The full garage
   retains its vehicle cards, quick updates, recall alerts, and forecast.
 - **Records** shows the filtered count and total, service details, and receipt
-  links. On phones, selecting a row opens the full record. Export keeps the
-  current search, sorting, and filters.
+  links. Search updates as you type. Use Apply to change several filters or
+  the sort order together. On phones, selecting a row opens the full record.
+  Export keeps the current search, sorting, and filters.
 - **Schedule** lists upcoming work in order of urgency. Select a reminder to
   see its intervals, log that service, or edit or snooze it. The Reminders
   tab contains the full controls, including paused and snoozed reminders.
