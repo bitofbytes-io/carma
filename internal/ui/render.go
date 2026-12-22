@@ -23,6 +23,7 @@ type Renderer struct{ pages map[string]*template.Template }
 
 // PageData supplies the base layout and the fields used by each page.
 type PageData struct {
+	SpotlightUnavailable                bool
 	PlanSummary                         model.PlanSummary
 	Page, View                          string
 	Today                               time.Time

@@ -12,6 +12,7 @@ import (
 
 var ErrNotFound = errors.New("not found")
 var ErrMileageChanged = errors.New("vehicle mileage changed while editing")
+var ErrPlanDates = errors.New("coverage ends before it starts")
 var ErrConflict = errors.New("already exists")
 
 // ErrStaleVehicle reports a recall check made for fields the vehicle has since

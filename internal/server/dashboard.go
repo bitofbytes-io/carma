@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -28,10 +29,7 @@ func (s *Server) dashboard(response http.ResponseWriter, request *http.Request) 
 	if len(vehicles) > 0 {
 		data.Vehicle = vehicles[0]
 		if data.View == "" {
-			if err = s.loadSpotlight(request.Context(), &data, today); err != nil {
-				s.fail(response, err)
-				return
-			}
+			s.trySpotlight(request.Context(), &data, today)
 		}
 	}
 	if err = s.loadAttention(request.Context(), &data, today); err != nil {
@@ -83,6 +81,14 @@ func (s *Server) loadAttention(ctx context.Context, data *ui.PageData, today tim
 	}
 	data.RecallAlerts = ui.GroupRecalls(recalls)
 	return nil
+}
+
+// The optional summary must not hide garage alerts or fail an already saved check-in.
+func (s *Server) trySpotlight(ctx context.Context, data *ui.PageData, today time.Time) {
+	if err := s.loadSpotlight(ctx, data, today); err != nil {
+		slog.Warn("vehicle summary unavailable", "error", err)
+		data.SpotlightUnavailable = true
+	}
 }
 
 // loadSpotlight only fetches the three most recent services on the garage.

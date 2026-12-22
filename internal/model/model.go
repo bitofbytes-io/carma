@@ -31,6 +31,9 @@ type Vehicle struct {
 	// LastRecord, set by ListVehicles, holds only the latest record's
 	// OccurredOn and ServiceTypeName.
 	LastRecord *Record
+	// On update, older forms omit these controls. Preserve the locked row
+	// rather than treating an omitted field as an explicit clear.
+	KeepCover, KeepPlanPrice, KeepPlanStart, KeepPlanEnd bool
 }
 type ServiceType struct {
 	ID        uuid.UUID
@@ -51,6 +54,7 @@ type Record struct {
 	WarrantyUntilMiles   *int64
 	CreatedAt, UpdatedAt time.Time
 	AttachmentCount      int
+	KeepPlanPaid         bool // update from an older form without a payout field
 }
 type Attachment struct {
 	ID, RecordID                              uuid.UUID

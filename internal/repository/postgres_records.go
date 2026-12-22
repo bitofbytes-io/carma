@@ -224,11 +224,12 @@ func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record, today 
 	}
 	if _, err = tx.Exec(
 		ctx, `UPDATE records SET service_type_id=$2,occurred_on=$3,odometer_miles=$4,cost_cents=$5,vendor=$6,notes=$7,
-			warranty_until_date=$8,warranty_until_miles=$9,updated_at=$10,plan_paid_cents=$11
+			warranty_until_date=$8,warranty_until_miles=$9,updated_at=$10,
+			plan_paid_cents=CASE WHEN $12 THEN plan_paid_cents ELSE $11 END
 		WHERE id=$1`, record.ID,
 		record.ServiceTypeID, record.OccurredOn, record.OdometerMiles,
 		record.CostCents, record.Vendor, record.Notes,
-		record.WarrantyUntilOn, record.WarrantyUntilMiles, record.UpdatedAt, record.PlanPaidCents,
+		record.WarrantyUntilOn, record.WarrantyUntilMiles, record.UpdatedAt, record.PlanPaidCents, record.KeepPlanPaid,
 	); err != nil {
 		return err
 	}

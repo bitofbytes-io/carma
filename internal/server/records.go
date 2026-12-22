@@ -66,18 +66,17 @@ func (s *Server) updateRecord(response http.ResponseWriter, request *http.Reques
 	record.ID = id
 	now, today := s.nowAndToday()
 	record.UpdatedAt = now
-	if msg != "" || !request.PostForm.Has("plan_paid") {
+	record.KeepPlanPaid = !request.PostForm.Has("plan_paid")
+	if msg != "" {
 		old, err := s.store.RecordByID(request.Context(), id)
 		if err != nil {
 			s.notFound(response, err)
 			return
 		}
-		if !request.PostForm.Has("plan_paid") {
+		if record.KeepPlanPaid {
 			record.PlanPaidCents = old.PlanPaidCents
 		}
 		record.VehicleID = old.VehicleID
-	}
-	if msg != "" {
 		vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID, today)
 		if err != nil {
 			s.notFound(response, err)

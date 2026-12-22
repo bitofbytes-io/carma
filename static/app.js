@@ -51,7 +51,8 @@ async function showRecord(row) {
       signal,
       headers: { "HX-Request": "true", "HX-Target": "record-preview" },
     });
-    if (!result.ok || result.redirected) throw new Error("No preview");
+    if (!result.ok || result.redirected || result.headers.has("HX-Redirect"))
+      throw new Error("No preview");
     const html = await result.text();
     if (!signal.aborted) panel.innerHTML = html;
   } catch {
@@ -140,7 +141,7 @@ document.addEventListener("change", async (event) => {
     image.close();
   } catch {
     // Some browsers cannot preview HEIC. The normal upload still works.
-    canvas.hidden = true;
+    if (file === input.files[0]) canvas.hidden = true;
   }
 });
 

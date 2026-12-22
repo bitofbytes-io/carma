@@ -1,5 +1,5 @@
 {{define "content"}}
-{{if .Home}}<div id="featured">{{template "summary" .}}</div>{{end}}
+{{if .Home}}<div id="featured">{{template "featured-summary" .}}</div>{{end}}
 <section class="card attention" id="attention">
   {{template "attention-body" .}}
 </section>
@@ -26,6 +26,12 @@
 <section class="card forecast" id="forecast">
   {{template "forecast-body" .}}
 </section>
+{{end}}
+
+{{define "featured-summary"}}
+{{if .SpotlightUnavailable}}
+  <p class="card" role="status">Summary unavailable. <a href="#attention">Garage alerts · <span id="alert-count">{{template "alert-count" .}}</span></a></p>
+{{else}}{{template "summary" .}}{{end}}
 {{end}}
 
 {{define "attention-body"}}
@@ -84,7 +90,7 @@
 {{template "vehicle-card" .OdometerForm}}
 <div hx-swap-oob="innerHTML:#alert-bell">{{template "alert-bell" .}}</div>
 {{if .HasVehicle}}
-  <div hx-swap-oob="innerHTML:#featured">{{template "summary" .}}</div>
+  <div hx-swap-oob="innerHTML:#featured">{{template "featured-summary" .}}</div>
   <div hx-swap-oob="innerHTML:#featured-mileage">{{template "mileage" .}}</div>
 {{else if eq .View "featured"}}
   <div hx-swap-oob="innerHTML:#alert-count">{{template "alert-count" .}}</div>

@@ -200,7 +200,11 @@ func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, tod
 	var previousPhotoKey string
 	err = tx.QueryRow(
 		ctx, `UPDATE vehicles v SET nickname=$2,year=$3,make=$4,model=$5,trim=$13,vin=$6,license_plate=$7,
-			photo_key=COALESCE(NULLIF($8,''),v.photo_key),cover=$17,plan_price_cents=$18,plan_start=$19,plan_end=$20,notes=$9,updated_at=$11,
+			photo_key=COALESCE(NULLIF($8,''),v.photo_key),notes=$9,updated_at=$11,
+			cover=CASE WHEN $21 THEN v.cover ELSE $17 END,
+			plan_price_cents=CASE WHEN $22 THEN v.plan_price_cents ELSE $18 END,
+			plan_start=CASE WHEN $23 THEN v.plan_start ELSE $19 END,
+			plan_end=CASE WHEN $24 THEN v.plan_end ELSE $20 END,
 			current_odometer_miles=CASE WHEN $15 THEN $10 ELSE previous.current_odometer_miles END,
 			current_odometer_on=CASE
 				WHEN NOT $15 THEN previous.current_odometer_on
@@ -224,7 +228,12 @@ func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, tod
 		vehicle.PhotoKey, vehicle.Notes, vehicle.CurrentOdometer,
 		vehicle.UpdatedAt, vehicle.CurrentOdometerOn, vehicle.Trim,
 		dateOnly(today), changeMileage, vehicle.LatestOdometer, vehicle.Cover, vehicle.Plan.Price, vehicle.Plan.Start, vehicle.Plan.End,
+		vehicle.KeepCover, vehicle.KeepPlanPrice, vehicle.KeepPlanStart, vehicle.KeepPlanEnd,
 	).Scan(&previousPhotoKey)
+	if violatesConstraint(err, "23514", "plan_dates") {
+		// A partial edit can retain a boundary that changed under the lock.
+		return vehicle, "", ErrPlanDates
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The locked row exists, so only the correction guard can fail.
 		return vehicle, "", ErrMileageChanged

@@ -105,10 +105,22 @@ func (s *Server) updateVehicle(response http.ResponseWriter, request *http.Reque
 	}
 	vehicle, validation := vehicleFromForm(request)
 	vehicle.ID = old.ID
-	if !request.PostForm.Has("plan_price") && !request.PostForm.Has("plan_start") && !request.PostForm.Has("plan_end") {
-		vehicle.Plan = old.Plan
+	// Copied values are for redisplaying validation errors only. The database
+	// keeps the latest values for omitted fields when applying the edit.
+	vehicle.KeepPlanPrice = !request.PostForm.Has("plan_price")
+	vehicle.KeepPlanStart = !request.PostForm.Has("plan_start")
+	vehicle.KeepPlanEnd = !request.PostForm.Has("plan_end")
+	vehicle.KeepCover = !request.PostForm.Has("cover")
+	if vehicle.KeepPlanPrice {
+		vehicle.Plan.Price = old.Plan.Price
 	}
-	if !request.PostForm.Has("cover") {
+	if vehicle.KeepPlanStart {
+		vehicle.Plan.Start = old.Plan.Start
+	}
+	if vehicle.KeepPlanEnd {
+		vehicle.Plan.End = old.Plan.End
+	}
+	if vehicle.KeepCover {
 		vehicle.Cover = old.Cover
 	}
 	vehicle.CreatedAt = old.CreatedAt
@@ -144,12 +156,16 @@ func (s *Server) updateVehicle(response http.ResponseWriter, request *http.Reque
 	// the one loaded above.
 	vehicle.PhotoKey = photoKey
 	updated, replacedKey, err := s.store.UpdateVehicle(request.Context(), vehicle, today)
-	if errors.Is(err, repository.ErrMileageChanged) {
+	if errors.Is(err, repository.ErrMileageChanged) || errors.Is(err, repository.ErrPlanDates) {
 		if photoKey != "" {
 			s.deleteAsset(request, photoKey)
 			s.metrics.Upload(uploadVehiclePhoto, metrics.ResultRejected)
 		}
-		http.Error(response, "The mileage has changed. Reload this vehicle before correcting it.", http.StatusConflict)
+		if errors.Is(err, repository.ErrPlanDates) {
+			http.Error(response, "Coverage cannot end before it starts. Reload the vehicle to check both dates.", http.StatusConflict)
+		} else {
+			http.Error(response, "The mileage has changed. Reload this vehicle before correcting it.", http.StatusConflict)
+		}
 		return
 	}
 	if err != nil {

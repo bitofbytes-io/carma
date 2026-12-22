@@ -410,13 +410,13 @@ button,
   background: var(--lime);
   color: #132511;
 }
-.hero .secondary {
+.hero-cta .secondary {
   color: white;
   background: #0c110c3d;
   border-color: #ffffff50;
   backdrop-filter: blur(10px);
 }
-.hero .secondary:hover {
+.hero-cta .secondary:hover {
   background: #ffffff24;
 }
 .menu {

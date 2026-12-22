@@ -81,10 +81,7 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 	// alongside the card only when the updated reading belongs to that car.
 	if featured := request.Header.Get("X-Carma-Featured"); featured == id.String() {
 		data.Vehicle = data.OdometerForm.Vehicle
-		if err = s.loadSpotlight(request.Context(), &data, today); err != nil {
-			s.fail(response, err)
-			return
-		}
+		s.trySpotlight(request.Context(), &data, today)
 	} else if featured != "" {
 		data.View = "featured"
 	}
