@@ -82,11 +82,11 @@ func TestCSVIncludesWarrantyColumns(t *testing.T) {
 	if err != nil || len(rows) != 4 {
 		t.Fatalf("rows=%v err=%v", rows, err)
 	}
-	if got := strings.Join(rows[0][9:], "|"); got != "warranty until date|warranty until miles" {
+	if got := strings.Join(rows[0][9:11], "|"); got != "warranty until date|warranty until miles" {
 		t.Fatalf("warranty headers=%q", got)
 	}
 	for i, want := range []string{"2028-03-03|36000", "|36000", "|"} {
-		if got := strings.Join(rows[i+1][9:], "|"); got != want {
+		if got := strings.Join(rows[i+1][9:11], "|"); got != want {
 			t.Fatalf("row %d warranty=%q want=%q", i+1, got, want)
 		}
 	}

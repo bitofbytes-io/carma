@@ -14,10 +14,12 @@
   </div>
 </div>
 <dl class="record-details">
+  <dt>Work type</dt><dd>{{.Record.WorkLabel}}</dd>
   <dt>Odometer</dt>
   <dd>{{num .Record.OdometerMiles}}{{if .Record.OdometerMiles}} mi{{end}}</dd>
   <dt>Cost</dt>
   <dd>{{money .Record.CostCents}}</dd>
+  {{with .Record.MaintenancePaidCents}}<dt>Maintenance package paid</dt><dd>{{cents .}}</dd>{{end}}
   {{with .Record.PlanPaidCents}}<dt>Extended warranty paid</dt><dd>{{cents .}}</dd>{{end}}
   <dt>Vendor</dt>
   <dd>{{.Record.Vendor}}</dd>

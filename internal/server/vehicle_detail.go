@@ -6,6 +6,7 @@ import (
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/reminder"
+	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/google/uuid"
 )
 
@@ -80,7 +81,19 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 	if data.View == "warranty" || data.View == "costs" {
-		data.PlanSummary = vehicle.Plan.ComparePlan(data.Records, today)
+		data.Plans = []ui.PlanReport{
+			{Name: "Extended warranty", Anchor: "plan", WorkType: model.WorkRepair, Payer: "Warranty", Plan: vehicle.Plan},
+			{Name: "Maintenance package", Anchor: "maintenance", WorkType: model.WorkMaintenance, Payer: "Package", Plan: vehicle.Maintenance},
+		}
+		for i := range data.Plans {
+			p := &data.Plans[i]
+			p.Summary = p.Plan.ComparePlan(p.WorkType, data.Records, today)
+		}
+		for _, r := range data.Records {
+			if r.WorkType == "" {
+				data.Unclassified++
+			}
+		}
 	}
 	if data.View == "forecast" {
 		averages, err := s.store.ServiceCostAverages(request.Context(), []uuid.UUID{vehicle.ID}, today)

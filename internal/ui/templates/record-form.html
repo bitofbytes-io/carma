@@ -1,8 +1,20 @@
 {{define "content"}}<section class="card form-card">
 <h2>{{.Vehicle.Nickname}}</h2>{{if .Error}}<div class="error">{{.Error}}</div>{{end}}
 <form method="post" {{if not .Editing}}enctype="multipart/form-data"{{end}}
-  action="/scenic{{if .Editing}}/records/{{.Record.ID}}{{else}}/vehicles/{{.Vehicle.ID}}/records{{if .LogAgainFrom}}?from={{.LogAgainFrom}}{{end}}{{end}}"
-  class="form-grid">
+  action="/coverage{{if .Editing}}/records/{{.Record.ID}}{{else}}/vehicles/{{.Vehicle.ID}}/records{{if .LogAgainFrom}}?from={{.LogAgainFrom}}{{end}}{{end}}"
+  class="form-grid service-form">
+  <fieldset class="full work-type">
+    <legend>Work type</legend>
+    <div class="preset-options">
+      <label class="preset-option"><input type="radio" name="work_type" value="maintenance" required {{checked (eq .Record.WorkType "maintenance")}}>
+        <span>Maintenance<small>Scheduled upkeep · Maintenance package</small></span>
+      </label>
+      <label class="preset-option"><input type="radio" name="work_type" value="repair" required {{checked (eq .Record.WorkType "repair")}}>
+        <span>Repair<small>Fixes · Extended warranty</small></span>
+      </label>
+    </div>
+    <small>For a mixed visit, split the bill into two records and enter each amount once.</small>
+  </fieldset>
   <label>Date <input type="date" name="occurred_on" required value="{{if not .Record.OccurredOn.IsZero}}{{iso .Record.OccurredOn}}{{end}}"></label>
   <label>
     Service type
@@ -16,19 +28,20 @@
     Odometer (mi)
     <input type="number" inputmode="numeric" min="0" name="odometer" value="{{if .Record.OdometerMiles}}{{.Record.OdometerMiles}}{{end}}">
   </label>
-  <label>Out-of-pocket cost <input inputmode="decimal" name="cost" placeholder="89.00" value="{{if .Record.CostCents}}{{money .Record.CostCents}}{{end}}"></label>
-  <label>Extended warranty paid
-    <input inputmode="decimal" name="plan_paid" placeholder="Optional" value="{{with .Record.PlanPaidCents}}{{cents .}}{{end}}">
-  </label>
-  <small>Enter your share, including any deductible, as the cost. Use $0 if fully covered. Enter the plan’s payment separately.</small>
-  <label>Repair warranty until (date) <input type="date" name="warranty_until" value="{{with .Record.WarrantyUntilOn}}{{iso .}}{{end}}"></label>
-  <label>
-    Repair warranty until (mi)
-    <input type="number" inputmode="numeric" min="0" name="warranty_miles" value="{{with .Record.WarrantyUntilMiles}}{{.}}{{end}}">
-  </label>
   <label>
     Vendor <input name="vendor" list="vendor-list" autocomplete="off" value="{{.Record.Vendor}}">
     <datalist id="vendor-list">{{range .Vendors}}<option value="{{.}}"></option>{{end}}</datalist>
+  </label>
+  <label>Out-of-pocket cost <input inputmode="decimal" name="cost" placeholder="89.00" value="{{if .Record.CostCents}}{{money .Record.CostCents}}{{end}}"></label>
+  <label>
+    <span class="payer-label"><span>Amount covered</span><span>Maintenance package paid</span><span>Extended warranty paid</span></span>
+    <input inputmode="decimal" name="plan_paid" placeholder="Optional" value="{{with .Record.CoveredAmount}}{{cents .}}{{else}}{{.InvalidPayment}}{{end}}">
+  </label>
+  <small class="full">Enter your share including any deductible, or $0 if fully covered. Enter the value covered by the selected plan separately. Leave it blank if neither plan paid.{{if and .Editing .Record.CoveredAmount}} Changing the work type moves this amount to the other plan.{{end}}</small>
+  <label>Shop warranty until (date) <input type="date" name="warranty_until" value="{{with .Record.WarrantyUntilOn}}{{iso .}}{{end}}"></label>
+  <label>
+    Shop warranty until (mi)
+    <input type="number" inputmode="numeric" min="0" name="warranty_miles" value="{{with .Record.WarrantyUntilMiles}}{{.}}{{end}}">
   </label>
   <label class="full">
     Notes

@@ -5,7 +5,7 @@
     <div class="error">{{.Error}}</div>
   {{end}}
   <form method="post" enctype="multipart/form-data"
-    action="/scenic{{if .Editing}}/vehicles/{{.Vehicle.ID}}{{else}}/vehicles{{end}}" class="form-grid">
+    action="/coverage{{if .Editing}}/vehicles/{{.Vehicle.ID}}{{else}}/vehicles{{end}}" class="form-grid">
     <label>Nickname <input name="nickname" required value="{{.Vehicle.Nickname}}"></label>
     {{template "vehicle-identity" .}}
     {{if and .Editing (not .LegacyVehicleEdit)}}<input type="hidden" name="original_odometer" value="{{with .Vehicle.LatestOdometer}}{{.}}{{end}}">{{end}}
@@ -57,13 +57,22 @@
     <fieldset class="full form-grid" id="plan">
       <legend>Extended warranty</legend>
       <label class="full">Plan price
-        <input name="plan_price" inputmode="decimal" value="{{with .Vehicle.Plan.Price}}{{cents .}}{{end}}" placeholder="Optional">
-        <small>Enter the full price once. Track payments on service records and compare savings in Costs.</small>
+        <input name="plan_price" inputmode="decimal" value="{{with .Vehicle.Plan.Price}}{{cents .}}{{else}}{{.InvalidPlanPrice}}{{end}}" placeholder="Optional">
+        <small>Enter the full price once. Log warranty payments on repair records.</small>
       </label>
       <label>Coverage starts<input type="date" name="plan_start" value="{{with .Vehicle.Plan.Start}}{{iso .}}{{end}}"></label>
       <label>Coverage ends<input type="date" name="plan_end" value="{{with .Vehicle.Plan.End}}{{iso .}}{{end}}"></label>
     </fieldset>
 
+    <fieldset class="full form-grid" id="maintenance">
+      <legend>Maintenance package</legend>
+      <label class="full">Package price
+        <input name="maintenance_price" inputmode="decimal" value="{{with .Vehicle.Maintenance.Price}}{{cents .}}{{else}}{{.InvalidMaintenancePrice}}{{end}}" placeholder="Optional">
+        <small>Enter the prepaid price once. Log the value of each covered service on a maintenance record.</small>
+      </label>
+      <label>Coverage starts<input type="date" name="maintenance_start" value="{{with .Vehicle.Maintenance.Start}}{{iso .}}{{end}}"></label>
+      <label>Coverage ends<input type="date" name="maintenance_end" value="{{with .Vehicle.Maintenance.End}}{{iso .}}{{end}}"></label>
+    </fieldset>
     <label class="full">
       Notes
       <textarea name="notes">{{.Vehicle.Notes}}</textarea>

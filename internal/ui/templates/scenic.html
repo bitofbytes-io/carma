@@ -95,14 +95,14 @@
     {{range .Recent}}
       <a class="entry" href="/records/{{.ID}}">
         <span class="symbol">{{template "icon" (serviceIcon .ServiceTypeName)}}</span>
-        <span class="grow"><strong>{{.ServiceTypeName}}</strong><small>{{date .OccurredOn}}</small></span>
+        <span class="grow"><strong>{{.ServiceTypeName}}</strong><small>{{date .OccurredOn}} · {{.WorkLabel}}</small></span>
         <b>{{money .CostCents}}</b>
       </a>
     {{else}}
       <div class="empty-row">No records yet. {{if not $v.ArchivedAt}}<a href="/vehicles/{{$v.ID}}/records/new">Log your first service</a>{{end}}</div>
     {{end}}
     <div class="section-head foot">
-      <a href="/vehicles/{{$v.ID}}?view=warranty">Warranty {{template "icon" "arrow"}}</a>
+      <a href="/vehicles/{{$v.ID}}?view=warranty">Plans {{template "icon" "arrow"}}</a>
       <a class="wide-recalls" href="/vehicles/{{$v.ID}}#recalls">Safety recalls {{template "icon" "arrow"}}</a>
       <a class="compact-details" href="/vehicles/{{$v.ID}}?view=details">Vehicle details {{template "icon" "arrow"}}</a>
     </div>

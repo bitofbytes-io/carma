@@ -110,6 +110,18 @@ func (s *Server) updateVehicle(response http.ResponseWriter, request *http.Reque
 	vehicle.KeepPlanPrice = !request.PostForm.Has("plan_price")
 	vehicle.KeepPlanStart = !request.PostForm.Has("plan_start")
 	vehicle.KeepPlanEnd = !request.PostForm.Has("plan_end")
+	vehicle.KeepMaintenancePrice = !request.PostForm.Has("maintenance_price")
+	vehicle.KeepMaintenanceStart = !request.PostForm.Has("maintenance_start")
+	vehicle.KeepMaintenanceEnd = !request.PostForm.Has("maintenance_end")
+	if vehicle.KeepMaintenancePrice {
+		vehicle.Maintenance.Price = old.Maintenance.Price
+	}
+	if vehicle.KeepMaintenanceStart {
+		vehicle.Maintenance.Start = old.Maintenance.Start
+	}
+	if vehicle.KeepMaintenanceEnd {
+		vehicle.Maintenance.End = old.Maintenance.End
+	}
 	vehicle.KeepCover = !request.PostForm.Has("cover")
 	if vehicle.KeepPlanPrice {
 		vehicle.Plan.Price = old.Plan.Price

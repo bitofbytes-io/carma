@@ -14,7 +14,7 @@
     <div class="switches">
       <a href="?view=costs" {{if eq .View "costs"}}aria-current="page"{{end}}>Spending</a>
       <a href="?view=forecast" {{if eq .View "forecast"}}aria-current="page"{{end}}>Forecast</a>
-      <a href="?view=warranty" {{if eq .View "warranty"}}aria-current="page"{{end}}>Warranty</a>
+      <a href="?view=warranty" {{if eq .View "warranty"}}aria-current="page"{{end}}>Plans</a>
     </div>
     {{if eq .View "warranty"}}
       {{template "plan" .}}
@@ -33,7 +33,13 @@
             {{end}}
           </div>
         </section>
-        <section class="panel">{{template "plan-totals" .}}<a href="?view=warranty">View warranty comparison {{template "icon" "arrow"}}</a></section>
+        <section class="panel">
+          <div class="section-head"><h2>Plan savings</h2><a href="?view=warranty">Compare plans {{template "icon" "arrow"}}</a></div>
+          <dl class="facts">{{range .Plans}}
+            <div><dt>{{.Name}}</dt><dd>{{if .Plan.Price}}{{money .Summary.RunningNet}}{{else}}<a href="/vehicles/{{$.Vehicle.ID}}/edit#{{.Anchor}}">Add price</a>{{end}}</dd></div>
+          {{end}}</dl>
+          <small>Each total subtracts the purchase price from the amount covered.</small>
+        </section>
       </div>
       {{if not .Spend.PricedRecords}}<p class="muted">Add costs to your service records to see spending by service type.</p>{{end}}
     {{end}}
@@ -52,7 +58,7 @@
       </dl>
       <div class="tools">
         <a href="/vehicles/{{.Vehicle.ID}}/history/print" class="secondary">{{template "icon" "print"}}Print history</a>
-        <a href="?view=warranty" class="secondary">{{template "icon" "shield"}}Extended warranty</a>
+        <a href="?view=warranty" class="secondary">{{template "icon" "shield"}}Warranty &amp; maintenance</a>
       </div>
     </div>
     <div class="panel">
@@ -68,7 +74,7 @@
     <div class="card tools">
       <a href="/vehicles/{{.Vehicle.ID}}/edit" class="secondary">{{template "icon" "pen"}}Edit vehicle</a>
       <a href="/vehicles/{{.Vehicle.ID}}/history/print" class="secondary">{{template "icon" "print"}}Print history</a>
-      <a href="?view=warranty" class="secondary">{{template "icon" "shield"}}Extended warranty</a>
+      <a href="?view=warranty" class="secondary">{{template "icon" "shield"}}Warranty &amp; maintenance</a>
       <a href="/vehicles/{{.Vehicle.ID}}/reminders" class="secondary">Manage reminders</a>
     </div>
     <details class="fold"><summary>Reminder intervals</summary>
@@ -93,48 +99,42 @@
 {{template "recalls-section" .}}
 {{end}}
 
-{{define "plan-totals"}}
-{{$p:=.Vehicle.Plan}}{{$s:=.PlanSummary}}
-<div class="section-head"><h2>Extended warranty</h2><a href="/vehicles/{{.Vehicle.ID}}/edit#plan">{{if $p.Configured}}Edit plan{{else}}Add plan{{end}} {{template "icon" "pen"}}</a></div>
-{{if or $p.Start $p.End}}<p class="muted">Coverage {{with $p.Start}}from {{date .}}{{end}} {{with $p.End}}through {{date .}}{{end}}</p>{{end}}
-<dl class="facts">
-  <div><dt>Plan price</dt><dd>{{money $p.Price}}</dd></div>
-  <div><dt>Warranty paid</dt><dd>{{cents $s.Paid}}</dd></div>
-  <div class="net"><dt>Net savings</dt><dd>{{money $s.RunningNet}}</dd></div>
-</dl>
-{{if not $p.Price}}<p class="muted">Enter the one-time plan price to see net savings.</p>{{end}}
-{{end}}
-
 {{define "plan"}}
-{{$s:=.PlanSummary}}
-<div class="split">
-  <section>{{template "plan-totals" .}}
-    <p class="muted">Net savings equal logged warranty payments minus the plan price, counted once. A negative amount is what’s left to break even.</p>
-  </section>
-  <section class="panel">
-    <h2>Out of pocket</h2>
-    <dl class="facts">
-      <div><dt>Service costs you paid</dt><dd>{{cents $s.Owner}}{{if $s.MissingCosts}} (partial){{end}}</dd></div>
-      <div><dt>With warranty, including plan</dt><dd>{{money $s.OwnerWithPlan}}</dd></div>
-      <div><dt>Without warranty, estimated</dt><dd>{{money $s.WithoutPlan}}</dd></div>
-    </dl>
-    <p class="muted">The estimate adds warranty payments back to what you paid for the same services.</p>
-    {{if $s.MissingCosts}}<p role="status">Missing costs on {{$s.MissingCosts}} service record(s). Enter $0 for fully covered work to complete the comparison.</p>{{end}}
-  </section>
+<div class="split equal">
+  {{range .Plans}}
+    {{$p := .Plan}}{{$s := .Summary}}
+    <section class="panel plan-report">
+      <div class="section-head"><h2>{{.Name}}</h2><a href="/vehicles/{{$.Vehicle.ID}}/edit#{{.Anchor}}">{{if $p.Configured}}Edit plan{{else}}Add plan{{end}} {{template "icon" "pen"}}</a></div>
+      <small>{{if eq .WorkType "repair"}}Repairs{{else}}Maintenance{{end}}{{with $p.Start}} from {{date .}}{{end}}{{with $p.End}} through {{date .}}{{end}}</small>
+      <dl class="facts">
+        <div class="net"><dt>Net savings</dt><dd>{{money $s.RunningNet}}</dd></div>
+        <div><dt>Plan price</dt><dd>{{money $p.Price}}</dd></div>
+        <div><dt>{{.Payer}} paid</dt><dd>{{cents $s.Paid}}</dd></div>
+        <div><dt>You paid for service</dt><dd>{{cents $s.Owner}}{{if $s.MissingCosts}} (partial){{end}}</dd></div>
+        <div><dt>With plan, including price</dt><dd>{{money $s.OwnerWithPlan}}</dd></div>
+        <div><dt>Without plan, estimated</dt><dd>{{money $s.WithoutPlan}}</dd></div>
+      </dl>
+      {{if not $p.Price}}<p class="muted">Enter the one-time price to see net savings.</p>{{end}}
+      {{if $s.MissingCosts}}<p role="status">Missing costs on {{$s.MissingCosts}} record(s). Enter $0 for fully covered work.</p>{{end}}
+      {{if $s.Years}}
+        <div class="spend-table-wrap">
+          <table class="spend-table plan-table" aria-label="{{.Name}} by year">
+            <thead><tr><th>Year</th><th class="number">You paid</th><th class="number">{{.Payer}} paid</th><th class="number">Cumulative net</th></tr></thead>
+            <tbody>{{range $s.Years}}
+              <tr><td>{{.Year}}</td><td class="number">{{cents .Owner}}{{if .MissingCosts}} (partial){{end}}</td><td class="number">{{cents .Paid}}</td><td class="number">{{money .RunningNet}}</td></tr>
+            {{end}}</tbody>
+          </table>
+        </div>
+      {{else}}<p class="empty-row">No matching services in this period yet.</p>{{end}}
+      <div class="section-head foot">
+        <a href="?view=records&amp;work={{.WorkType}}">All {{if eq .WorkType "repair"}}repairs{{else}}maintenance{{end}} {{template "icon" "arrow"}}</a>
+        <a class="secondary" href="/vehicles/{{$.Vehicle.ID}}/records/new?work={{.WorkType}}">{{template "icon" "plus"}}Log {{.WorkType}}</a>
+      </div>
+    </section>
+  {{end}}
 </div>
-<div class="section-head"><h2>By year</h2><a href="/vehicles/{{.Vehicle.ID}}/records/new" class="primary">{{template "icon" "plus"}}Log service</a></div>
-<p class="muted">Includes services through today within the dates you set. Blank dates leave that end open. Only payments entered under “Extended warranty paid” count toward savings.</p>
-{{if $s.Years}}
-  <div class="spend-table-wrap">
-    <table class="spend-table plan-table">
-      <thead><tr><th>Year</th><th class="number">You paid</th><th class="number">Warranty paid</th><th class="number">Cumulative net savings</th></tr></thead>
-      <tbody>{{range $s.Years}}
-        <tr><td>{{.Year}}</td><td class="number">{{cents .Owner}}{{if .MissingCosts}} (partial){{end}}</td><td class="number">{{cents .Paid}}</td><td class="number">{{money .RunningNet}}</td></tr>
-      {{end}}</tbody>
-    </table>
-  </div>
-{{else}}<p class="empty-row">No services in this period yet.</p>{{end}}
-<a href="?view=records">Review service records {{template "icon" "arrow"}}</a>
+{{if .Unclassified}}<p><a href="?view=records&amp;work=unclassified">Review unclassified records ({{.Unclassified}})</a>. Only those with a logged warranty payment count toward the warranty comparison until you choose a work type.</p>{{end}}
+<p class="muted">Each plan includes matching work through today within its coverage dates. Net savings subtract the plan price once from payments. A negative amount shows what’s left to break even. Without a plan, you’d pay your share plus the amount covered.</p>
 {{end}}
 
 {{define "spend-section"}}

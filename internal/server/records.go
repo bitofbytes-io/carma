@@ -52,6 +52,10 @@ func (s *Server) createRecord(response http.ResponseWriter, request *http.Reques
 	http.Redirect(response, request, "/records/"+record.ID.String(), http.StatusSeeOther)
 }
 
+func workPaymentConflict(response http.ResponseWriter) {
+	http.Error(response, "This payment does not match the current work type. Reload the record and review the amount.", http.StatusConflict)
+}
+
 func (s *Server) updateRecord(response http.ResponseWriter, request *http.Request) {
 	id, err := recordID(request)
 	if err != nil {
@@ -66,15 +70,30 @@ func (s *Server) updateRecord(response http.ResponseWriter, request *http.Reques
 	record.ID = id
 	now, today := s.nowAndToday()
 	record.UpdatedAt = now
+	record.KeepWorkType = !request.PostForm.Has("work_type")
 	record.KeepPlanPaid = !request.PostForm.Has("plan_paid")
+	if msg == "" && !record.KeepWorkType && record.KeepPlanPaid {
+		msg = "Review the plan payment before changing the work type."
+	}
 	if msg != "" {
 		old, err := s.store.RecordByID(request.Context(), id)
 		if err != nil {
 			s.notFound(response, err)
 			return
 		}
-		if record.KeepPlanPaid {
+		if record.KeepWorkType || record.KeepPlanPaid {
+			record.WorkType = old.WorkType
+		}
+		// Apply the same protection as the database when redisplaying a
+		// legacy form. Its warranty amount cannot prefill a package payment.
+		legacyMaintenance := record.KeepWorkType && old.WorkType == model.WorkMaintenance
+		if legacyMaintenance && strings.TrimSpace(request.PostFormValue("plan_paid")) != "" {
+			workPaymentConflict(response)
+			return
+		}
+		if record.KeepPlanPaid || legacyMaintenance {
 			record.PlanPaidCents = old.PlanPaidCents
+			record.MaintenancePaidCents = old.MaintenancePaidCents
 		}
 		record.VehicleID = old.VehicleID
 		vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID, today)
@@ -86,6 +105,10 @@ func (s *Server) updateRecord(response http.ResponseWriter, request *http.Reques
 		return
 	}
 	if err = s.store.UpdateRecord(request.Context(), record, today); err != nil {
+		if errors.Is(err, repository.ErrWorkPayment) {
+			workPaymentConflict(response)
+			return
+		}
 		s.notFound(response, err)
 		return
 	}

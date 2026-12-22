@@ -26,10 +26,13 @@ const (
 	colCost
 	colWarrantyDate
 	colWarrantyMiles
+	colWorkType
+	colPlanPaid
+	colMaintenancePaid
 )
 
 // XLSX writes one worksheet per vehicle. Columns are date, odometer, service,
-// vendor, cost, warranty end date, and warranty mileage limit. Dates and cost
+// vendor, cost, warranty limits, work type and plan payments. Dates and amounts
 // are Excel date and currency values, and each
 // sheet ends with the cost total from Summarize. Records stay in the order
 // given, which is oldest first when they come from Query.
@@ -105,7 +108,7 @@ func groupByVehicle(records []model.Record) []vehicleGroup {
 }
 
 func writeVehicleSheet(file *excelize.File, sheet string, records []model.Record, dateStyle, costStyle, totalCostStyle, headerStyle, odometerStyle int) error {
-	for i, header := range []string{"Date", "Odometer", "Service", "Vendor", "Cost", "Warranty until", "Warranty miles"} {
+	for i, header := range []string{"Date", "Odometer", "Service", "Vendor", "Cost", "Warranty until", "Warranty miles", "Work type", "Extended warranty paid", "Maintenance package paid"} {
 		cell, err := excelize.CoordinatesToCellName(i+1, 1)
 		if err != nil {
 			return err
@@ -114,7 +117,7 @@ func writeVehicleSheet(file *excelize.File, sheet string, records []model.Record
 			return err
 		}
 	}
-	if err := file.SetCellStyle(sheet, "A1", "G1", headerStyle); err != nil {
+	if err := file.SetCellStyle(sheet, "A1", "J1", headerStyle); err != nil {
 		return err
 	}
 	for i, record := range records {
@@ -153,7 +156,10 @@ func writeVehicleSheet(file *excelize.File, sheet string, records []model.Record
 	if err = file.SetColWidth(sheet, "C", "D", 24); err != nil {
 		return err
 	}
-	return file.SetColWidth(sheet, "E", "G", 14)
+	if err = file.SetColWidth(sheet, "E", "H", 16); err != nil {
+		return err
+	}
+	return file.SetColWidth(sheet, "I", "J", 28)
 }
 
 func writeRecordRow(file *excelize.File, sheet string, row int, record model.Record, dateStyle, costStyle, odometerStyle int) error {
@@ -205,12 +211,27 @@ func writeRecordRow(file *excelize.File, sheet string, row int, record model.Rec
 	if err = file.SetCellStr(sheet, vendorCell, record.Vendor); err != nil {
 		return err
 	}
-	if record.CostCents != nil {
-		cell, err := excelize.CoordinatesToCellName(colCost, row)
+	workCell, err := excelize.CoordinatesToCellName(colWorkType, row)
+	if err != nil {
+		return err
+	}
+	if err = file.SetCellStr(sheet, workCell, record.WorkLabel()); err != nil {
+		return err
+	}
+	for _, amount := range []struct {
+		column int
+		cents  *int64
+	}{
+		{colCost, record.CostCents}, {colPlanPaid, record.PlanPaidCents}, {colMaintenancePaid, record.MaintenancePaidCents},
+	} {
+		if amount.cents == nil {
+			continue
+		}
+		cell, err := excelize.CoordinatesToCellName(amount.column, row)
 		if err != nil {
 			return err
 		}
-		if err = writeCost(file, sheet, cell, *record.CostCents, costStyle); err != nil {
+		if err = writeCost(file, sheet, cell, *amount.cents, costStyle); err != nil {
 			return err
 		}
 	}
