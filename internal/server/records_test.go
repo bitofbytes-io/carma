@@ -105,7 +105,7 @@ func TestHTMXRecordPartialAndFilterAttributes(t *testing.T) {
 	full := f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "")
 	body := full.Body.String()
 	// Search is live. Let users combine filters in the menu before Apply swaps the section.
-	for _, want := range []string{`hx-trigger="submit, input changed delay:300ms target:#records-search"`, `hx-push-url="true"`, `hx-target="#records-section"`} {
+	for _, want := range []string{`"historyCacheSize":0`, `"refreshOnHistoryMiss":true`, `hx-trigger="submit, input changed delay:300ms target:#records-search"`, `hx-push-url="true"`, `hx-target="#records-section"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %s", want)
 		}
@@ -207,9 +207,9 @@ func TestRecordFormSuggestsPreviousVendors(t *testing.T) {
 		name, form, submit, vendor string
 		urlencoded                 bool
 	}{
-		{name: "new record", form: records + "/new", submit: records},
-		{name: "edit", form: "/records/" + latestJiffy.String() + "/edit", submit: "/records/" + latestJiffy.String(), vendor: "Jiffy Lube", urlencoded: true},
-		{name: "log again", form: records + "/new?from=" + latestJiffy.String(), submit: records + "?from=" + latestJiffy.String(), vendor: "Jiffy Lube"},
+		{name: "new record", form: records + "/new", submit: "/scenic" + records},
+		{name: "edit", form: "/records/" + latestJiffy.String() + "/edit", submit: "/scenic/records/" + latestJiffy.String(), vendor: "Jiffy Lube", urlencoded: true},
+		{name: "log again", form: records + "/new?from=" + latestJiffy.String(), submit: "/scenic" + records + "?from=" + latestJiffy.String(), vendor: "Jiffy Lube"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			form := f.getOK(t, tc.form)
@@ -294,7 +294,7 @@ func TestLogAgainPrefillsNewRecordAndLeavesSourceUnchanged(t *testing.T) {
 		`name="odometer" value="70100"`,
 		`value="$89.00"`,
 		`<textarea name="notes">` + notes + `</textarea>`,
-		`action="/vehicles/` + vehicle.ID.String() + `/records?from=` + source.ID.String() + `"`,
+		`action="/scenic/vehicles/` + vehicle.ID.String() + `/records?from=` + source.ID.String() + `"`,
 		`name="return_to" value="` + logAgain + `"`,
 	}
 	form := f.do(t, http.MethodGet, logAgain, nil, "")
@@ -316,7 +316,7 @@ func TestLogAgainPrefillsNewRecordAndLeavesSourceUnchanged(t *testing.T) {
 	if !vendorInputValue(page, "Jiffy Lube") {
 		t.Fatalf("vendor was not prefilled:\n%s", page)
 	}
-	for _, absent := range []string{"2026-06-12", "62410", "receipt.pdf", `action="/records/` + source.ID.String() + `"`} {
+	for _, absent := range []string{"2026-06-12", "62410", "receipt.pdf", `action="/scenic/records/` + source.ID.String() + `"`} {
 		if strings.Contains(page, absent) {
 			t.Fatalf("prefilled form copied %s\n%s", absent, page)
 		}

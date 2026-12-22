@@ -72,10 +72,17 @@ function firstRecord() {
 }
 
 wide.addEventListener("change", firstRecord);
-document.addEventListener("htmx:historyRestore", () => {
-  const row = document.querySelector(".record-row[aria-current]");
-  if (row) showRecord(row);
-  else firstRecord();
+// Live search uses the filters from the last response. Only Apply submits
+// edits made in the popover. Keep the native GET form for non-JS browsers.
+document.addEventListener("htmx:configRequest", (event) => {
+  const form = event.target;
+  if (!form.matches(".filters")) return;
+  const menu = form.querySelector("#filter-options");
+  if (event.detail.triggeringEvent?.type === "submit" && menu.open) return;
+  const applied = new URLSearchParams(location.search);
+  for (const field of menu.querySelectorAll("[name]")) {
+    event.detail.parameters[field.name] = applied.get(field.name) ?? "";
+  }
 });
 document.addEventListener(
   "toggle",

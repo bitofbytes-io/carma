@@ -1,7 +1,7 @@
 {{define "content"}}<section class="card form-card">
 <h2>{{.Vehicle.Nickname}}</h2>{{if .Error}}<div class="error">{{.Error}}</div>{{end}}
 <form method="post" {{if not .Editing}}enctype="multipart/form-data"{{end}}
-  action="{{if .Editing}}/records/{{.Record.ID}}{{else}}/vehicles/{{.Vehicle.ID}}/records{{if .LogAgainFrom}}?from={{.LogAgainFrom}}{{end}}{{end}}"
+  action="/scenic{{if .Editing}}/records/{{.Record.ID}}{{else}}/vehicles/{{.Vehicle.ID}}/records{{if .LogAgainFrom}}?from={{.LogAgainFrom}}{{end}}{{end}}"
   class="form-grid">
   <label>Date <input type="date" name="occurred_on" required value="{{if not .Record.OccurredOn.IsZero}}{{iso .Record.OccurredOn}}{{end}}"></label>
   <label>
