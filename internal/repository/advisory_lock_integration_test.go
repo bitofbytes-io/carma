@@ -60,12 +60,12 @@ func TestLeaderLocksLeavePoolForQueries(t *testing.T) {
 		}
 	}
 
-	// Each job's next query, the readiness ping, and a sign-in lookup all run
+	// Each job's next query, the readiness ping, and a session lookup all run
 	// at once, as they would on a replica that just won every lock.
 	queries := map[string]func(context.Context) error{
 		"readiness ping": store.Ping,
-		"sign-in lookup": func(ctx context.Context) error {
-			_, err := store.FindUserByEmail(ctx, "nobody@example.com")
+		"session lookup": func(ctx context.Context) error {
+			_, _, err := store.FindSession(ctx, "unknown-hash")
 			return err
 		},
 		"session cleanup": func(ctx context.Context) error {
