@@ -17,29 +17,6 @@ import (
 	"github.com/google/uuid"
 )
 
-type fakeStore struct {
-	reminders     []model.Reminder
-	emails        []string
-	notifications []model.ReminderNotification
-	lockAvailable bool
-	lockCalls     int
-	unlockCalls   int
-	auditErr      error
-	// remindersAsOf, when set, loads the reminders as of the requested date.
-	remindersAsOf func(time.Time) []model.Reminder
-	listedAsOf    []time.Time
-}
-
-func (f *fakeStore) ListRemindersAsOf(_ context.Context, _ *uuid.UUID, _ bool, asOf time.Time) ([]model.Reminder, error) {
-	f.listedAsOf = append(f.listedAsOf, asOf)
-	if f.remindersAsOf != nil {
-		return f.remindersAsOf(asOf), nil
-	}
-	return append([]model.Reminder(nil), f.reminders...), nil
-}
-func (f *fakeStore) ListReminderRecipientEmails(context.Context) ([]string, error) {
-	return append([]string(nil), f.emails...), nil
-}
 func (f *fakeStore) ReminderNotificationSince(_ context.Context, reminderID uuid.UUID, cutoff time.Time) (bool, error) {
 	for _, notification := range f.notifications {
 		if notification.ReminderID == reminderID && !notification.SentAt.Before(cutoff) {
