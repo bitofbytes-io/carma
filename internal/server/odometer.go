@@ -77,10 +77,22 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 		return
 	}
 	data.OdometerForm.Return = "dashboard"
+	// The garage also shows a summary of its featured vehicle. Refresh it
+	// alongside the card only when the updated reading belongs to that car.
+	if featured := request.Header.Get("X-Carma-Featured"); featured == id.String() {
+		data.Vehicle = data.OdometerForm.Vehicle
+		if err = s.loadSpotlight(request.Context(), &data, today); err != nil {
+			s.fail(response, err)
+			return
+		}
+	} else if featured != "" {
+		data.View = "featured"
+	}
 	if err = s.loadAttention(request.Context(), &data, today); err != nil {
 		s.fail(response, err)
 		return
 	}
+
 	s.renderNamed(response, "dashboard", "odometer-update", data)
 }
 

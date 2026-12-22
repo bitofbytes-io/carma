@@ -39,7 +39,7 @@ func (p *Postgres) CreateServiceType(ctx context.Context, serviceType model.Serv
 	return serviceType, err
 }
 
-const recordSelect = `SELECT r.id,r.vehicle_id,r.service_type_id,r.created_by,r.occurred_on,r.odometer_miles,r.cost_cents,r.vendor,
+const recordSelect = `SELECT r.id,r.vehicle_id,r.service_type_id,r.created_by,r.occurred_on,r.odometer_miles,r.cost_cents,r.plan_paid_cents,r.vendor,
 			r.notes,r.warranty_until_date,r.warranty_until_miles,r.created_at,r.updated_at,v.nickname,st.name,COALESCE(NULLIF(u.display_name,''),u.email),(SELECT count(*) FROM attachments a WHERE a.record_id=r.id)
 		FROM records r
 		JOIN vehicles v ON v.id=r.vehicle_id
@@ -58,7 +58,7 @@ func scanRecord(row pgx.Row) (model.Record, error) {
 	err := row.Scan(
 		&record.ID, &record.VehicleID, &record.ServiceTypeID,
 		&record.CreatedBy, &record.OccurredOn, &record.OdometerMiles,
-		&record.CostCents, &record.Vendor, &record.Notes,
+		&record.CostCents, &record.PlanPaidCents, &record.Vendor, &record.Notes,
 		&record.WarrantyUntilOn, &record.WarrantyUntilMiles,
 		&record.CreatedAt, &record.UpdatedAt, &record.VehicleName,
 		&record.ServiceTypeName, &record.CreatedByName, &record.AttachmentCount,
@@ -71,11 +71,11 @@ func scanRecord(row pgx.Row) (model.Record, error) {
 
 func (p *Postgres) ListRecords(ctx context.Context, query model.RecordQuery) ([]model.Record, error) {
 	order := recordOrder(query)
-	sql := recordSelect + recordFilter + ` ORDER BY ` + order
+	sql := recordSelect + recordFilter + ` ORDER BY ` + order + ` LIMIT NULLIF($6::bigint,0)`
 	rows, err := p.pool.Query(
 		ctx, sql, query.VehicleID,
 		query.ServiceTypeID, query.From, query.To,
-		escapeLikePattern(query.Search),
+		escapeLikePattern(query.Search), query.Limit,
 	)
 	if err != nil {
 		return nil, err
@@ -177,12 +177,12 @@ func (p *Postgres) CreateRecord(ctx context.Context, record model.Record, attach
 	}
 	_, err = tx.Exec(
 		ctx, `INSERT INTO records(id,vehicle_id,service_type_id,occurred_on,odometer_miles,cost_cents,vendor,notes,
-			warranty_until_date,warranty_until_miles,created_by,created_at,updated_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, record.ID,
+			warranty_until_date,warranty_until_miles,created_by,created_at,updated_at,plan_paid_cents)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, record.ID,
 		record.VehicleID, record.ServiceTypeID, record.OccurredOn,
 		record.OdometerMiles, record.CostCents, record.Vendor,
 		record.Notes, record.WarrantyUntilOn, record.WarrantyUntilMiles,
-		record.CreatedBy, record.CreatedAt, record.UpdatedAt,
+		record.CreatedBy, record.CreatedAt, record.UpdatedAt, record.PlanPaidCents,
 	)
 	if err != nil {
 		return record, err
@@ -224,11 +224,11 @@ func (p *Postgres) UpdateRecord(ctx context.Context, record model.Record, today 
 	}
 	if _, err = tx.Exec(
 		ctx, `UPDATE records SET service_type_id=$2,occurred_on=$3,odometer_miles=$4,cost_cents=$5,vendor=$6,notes=$7,
-			warranty_until_date=$8,warranty_until_miles=$9,updated_at=$10
+			warranty_until_date=$8,warranty_until_miles=$9,updated_at=$10,plan_paid_cents=$11
 		WHERE id=$1`, record.ID,
 		record.ServiceTypeID, record.OccurredOn, record.OdometerMiles,
 		record.CostCents, record.Vendor, record.Notes,
-		record.WarrantyUntilOn, record.WarrantyUntilMiles, record.UpdatedAt,
+		record.WarrantyUntilOn, record.WarrantyUntilMiles, record.UpdatedAt, record.PlanPaidCents,
 	); err != nil {
 		return err
 	}

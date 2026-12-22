@@ -32,14 +32,17 @@ func (s *Server) newRecord(response http.ResponseWriter, request *http.Request) 
 	s.render(response, http.StatusOK, "record-form", data)
 }
 
-// draftRecord is the unsaved new-record form. Without from, only the date is
-// filled. With from, service type, vendor, cost, and notes are copied from
+// draftRecord is the unsaved new-record form. A schedule link can select a service
+// type. With from, service type, vendor, cost, and notes are copied from
 // that vehicle's record; the date stays today and the odometer is the latest
 // mileage the vehicle page shows. Receipts are not copied, and the source row
 // is only read.
 func (s *Server) draftRecord(request *http.Request, vehicle model.Vehicle, today time.Time) (model.Record, string, error) {
 	draft := model.Record{OccurredOn: today}
 	if strings.TrimSpace(request.URL.Query().Get("from")) == "" {
+		if id, err := uuid.Parse(request.URL.Query().Get("type")); err == nil {
+			draft.ServiceTypeID = id
+		}
 		return draft, "", nil
 	}
 	source, err := s.repeatSource(request, vehicle.ID)
@@ -148,6 +151,14 @@ func recordFromForm(request *http.Request) (model.Record, string) {
 			invalid("Cost must be a non-negative amount with at most two decimals.")
 		} else {
 			record.CostCents = &cents
+		}
+	}
+	if raw := strings.TrimSpace(request.FormValue("plan_paid")); raw != "" {
+		cents, err := model.ParseCents(raw)
+		if err != nil {
+			invalid("Warranty payment must be a non-negative amount with at most two decimals.")
+		} else {
+			record.PlanPaidCents = &cents
 		}
 	}
 	if raw := strings.TrimSpace(request.FormValue("warranty_until")); raw != "" {

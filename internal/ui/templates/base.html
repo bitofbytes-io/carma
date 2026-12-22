@@ -13,26 +13,11 @@
     <script src="{{asset "app.js"}}" defer></script>
   </head>
   <body>
-    {{if .Authenticated}}
-      <header class="topbar" hx-boost="true">
-        <a class="wordmark" href="/">CARMA</a>
-        <select class="vehicle-switch" aria-label="Choose vehicle">
-          <option value="/">All vehicles</option>
-          {{range .NavVehicles}}
-            <option value="/vehicles/{{.ID}}">{{.Nickname}}</option>
-          {{end}}
-        </select>
-        <div class="account">
-          <span>{{.User.DisplayName}}</span>
-          <form method="post" action="/logout">
-            <button class="link" type="submit">Sign out</button>
-          </form>
-        </div>
-      </header>
-    {{end}}
-    <main class="shell">
-      {{template "content" .}}
-    </main>
+    {{template "symbols"}}
+    <div class="shell">
+      {{if .Authenticated}}{{template "masthead" .}}{{end}}
+      <main>{{template "content" .}}</main>
+    </div>
   </body>
 </html>
 {{end}}

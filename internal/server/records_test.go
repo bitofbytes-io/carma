@@ -277,7 +277,7 @@ func TestLogAgainPrefillsNewRecordAndLeavesSourceUnchanged(t *testing.T) {
 	}
 	page := form.Body.String()
 	for _, want := range append([]string{
-		`<h1>Add record · Outback</h1>`,
+		`<h1>Log service</h1>`, `<h2>Outback</h2>`,
 		`enctype="multipart/form-data"`,
 		`name="occurred_on" required value="2026-07-31"`,
 		`name="cost" placeholder="89.00" value="$89.00"`,

@@ -29,7 +29,7 @@ func mileageAsOfSQL(param string) string {
 	return strings.ReplaceAll(mileageAsOfExpr, "@asof", param)
 }
 
-const vehicleCols = `v.id,v.nickname,v.year,v.make,v.model,v.trim,v.vin,v.license_plate,v.photo_key,v.notes,v.archived_at,v.created_at,v.updated_at,v.current_odometer_miles`
+const vehicleCols = `v.id,v.nickname,v.year,v.make,v.model,v.trim,v.vin,v.license_plate,v.photo_key,v.cover,v.plan_price_cents,v.plan_start,v.plan_end,v.notes,v.archived_at,v.created_at,v.updated_at,v.current_odometer_miles`
 
 // selectVehicleSQL loads vehicle $1 with its effective mileage through the
 // household date $2.
@@ -42,7 +42,7 @@ func scanVehicle(row pgx.Row) (model.Vehicle, error) {
 	err := row.Scan(
 		&vehicle.ID, &vehicle.Nickname, &vehicle.Year,
 		&vehicle.Make, &vehicle.Model, &vehicle.Trim, &vehicle.VIN,
-		&vehicle.LicensePlate, &vehicle.PhotoKey, &vehicle.Notes,
+		&vehicle.LicensePlate, &vehicle.PhotoKey, &vehicle.Cover, &vehicle.Plan.Price, &vehicle.Plan.Start, &vehicle.Plan.End, &vehicle.Notes,
 		&vehicle.ArchivedAt, &vehicle.CreatedAt, &vehicle.UpdatedAt,
 		&vehicle.CurrentOdometer, &vehicle.LatestOdometer,
 	)
@@ -110,7 +110,7 @@ func (p *Postgres) vehicleCards(ctx context.Context, archived bool, asOf time.Ti
 		err = rows.Scan(
 			&vehicle.ID, &vehicle.Nickname, &vehicle.Year,
 			&vehicle.Make, &vehicle.Model, &vehicle.Trim, &vehicle.VIN,
-			&vehicle.LicensePlate, &vehicle.PhotoKey, &vehicle.Notes,
+			&vehicle.LicensePlate, &vehicle.PhotoKey, &vehicle.Cover, &vehicle.Plan.Price, &vehicle.Plan.Start, &vehicle.Plan.End, &vehicle.Notes,
 			&vehicle.ArchivedAt, &vehicle.CreatedAt, &vehicle.UpdatedAt,
 			&vehicle.CurrentOdometer, &vehicle.LatestOdometer,
 			&occurred, &typeName,
@@ -137,19 +137,19 @@ func (p *Postgres) CreateVehicle(ctx context.Context, vehicle model.Vehicle, rem
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	err = tx.QueryRow(
-		ctx, `INSERT INTO vehicles(id,nickname,year,make,model,trim,vin,license_plate,photo_key,notes,current_odometer_miles,
+		ctx, `INSERT INTO vehicles(id,nickname,year,make,model,trim,vin,license_plate,photo_key,cover,plan_price_cents,plan_start,plan_end,notes,current_odometer_miles,
 			created_at,updated_at,current_odometer_on)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $11::bigint IS NOT NULL THEN $14::date END)
-		RETURNING id,nickname,year,make,model,trim,vin,license_plate,photo_key,notes,archived_at,created_at,updated_at,
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$15,$16,$17,$18,$10,$11,$12,$13,CASE WHEN $11::bigint IS NOT NULL THEN $14::date END)
+		RETURNING id,nickname,year,make,model,trim,vin,license_plate,photo_key,cover,plan_price_cents,plan_start,plan_end,notes,archived_at,created_at,updated_at,
 			current_odometer_miles`, vehicle.ID,
 		vehicle.Nickname, vehicle.Year, vehicle.Make,
 		vehicle.Model, vehicle.Trim, vehicle.VIN, vehicle.LicensePlate,
 		vehicle.PhotoKey, vehicle.Notes, vehicle.CurrentOdometer,
-		vehicle.CreatedAt, vehicle.UpdatedAt, vehicle.CurrentOdometerOn,
+		vehicle.CreatedAt, vehicle.UpdatedAt, vehicle.CurrentOdometerOn, vehicle.Cover, vehicle.Plan.Price, vehicle.Plan.Start, vehicle.Plan.End,
 	).Scan(
 		&vehicle.ID, &vehicle.Nickname, &vehicle.Year,
 		&vehicle.Make, &vehicle.Model, &vehicle.Trim, &vehicle.VIN,
-		&vehicle.LicensePlate, &vehicle.PhotoKey, &vehicle.Notes,
+		&vehicle.LicensePlate, &vehicle.PhotoKey, &vehicle.Cover, &vehicle.Plan.Price, &vehicle.Plan.Start, &vehicle.Plan.End, &vehicle.Notes,
 		&vehicle.ArchivedAt, &vehicle.CreatedAt, &vehicle.UpdatedAt,
 		&vehicle.CurrentOdometer,
 	)
@@ -200,7 +200,7 @@ func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, tod
 	var previousPhotoKey string
 	err = tx.QueryRow(
 		ctx, `UPDATE vehicles v SET nickname=$2,year=$3,make=$4,model=$5,trim=$13,vin=$6,license_plate=$7,
-			photo_key=COALESCE(NULLIF($8,''),v.photo_key),notes=$9,updated_at=$11,
+			photo_key=COALESCE(NULLIF($8,''),v.photo_key),cover=$17,plan_price_cents=$18,plan_start=$19,plan_end=$20,notes=$9,updated_at=$11,
 			current_odometer_miles=CASE WHEN $15 THEN $10 ELSE previous.current_odometer_miles END,
 			current_odometer_on=CASE
 				WHEN NOT $15 THEN previous.current_odometer_on
@@ -223,7 +223,7 @@ func (p *Postgres) UpdateVehicle(ctx context.Context, vehicle model.Vehicle, tod
 		vehicle.Model, vehicle.VIN, vehicle.LicensePlate,
 		vehicle.PhotoKey, vehicle.Notes, vehicle.CurrentOdometer,
 		vehicle.UpdatedAt, vehicle.CurrentOdometerOn, vehicle.Trim,
-		dateOnly(today), changeMileage, vehicle.LatestOdometer,
+		dateOnly(today), changeMileage, vehicle.LatestOdometer, vehicle.Cover, vehicle.Plan.Price, vehicle.Plan.Start, vehicle.Plan.End,
 	).Scan(&previousPhotoKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The locked row exists, so only the correction guard can fail.

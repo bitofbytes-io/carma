@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	carmaexport "github.com/bitofbytes-io/carma/internal/export"
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/google/uuid"
@@ -37,11 +38,19 @@ func (s *Server) recordsPage(request *http.Request, title, path string, id *uuid
 	}
 	data.RecordsURL = path
 	query := recordQuery(request, id)
+	if id != nil {
+		switch data.View {
+		case "costs", "forecast", "warranty", "details":
+			// These pages always use the complete history, even with stale filter parameters.
+			query = model.RecordQuery{VehicleID: id, Desc: true}
+		}
+	}
 	data.Params = cleanParams(request.URL.Query(), query)
 	data.Records, err = s.store.ListRecords(request.Context(), query)
 	if err != nil {
 		return data, false, err
 	}
+	data.History = carmaexport.Summarize(data.Records)
 	data.Types, err = s.store.ListServiceTypes(request.Context())
 	return data, partial, err
 }

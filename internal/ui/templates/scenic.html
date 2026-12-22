@@ -1,0 +1,162 @@
+{{define "masthead"}}
+<header class="topbar">
+  <div class="hero{{if .Home}} expanded{{end}}">
+    <div class="landscape"><img fetchpriority="high" src="{{cover .Vehicle}}" alt=""></div>
+    <div class="hero-top">
+      <a class="brand" href="/">{{template "brand"}}</a>
+      {{template "navigation" .}}
+      <div class="tools">
+        <div id="alert-bell">{{template "alert-bell" .}}</div>
+        <details class="menu">
+          <summary class="avatar" aria-label="Account menu">{{with .User}}{{initial .DisplayName}}{{end}}</summary>
+          <div class="popover">
+            {{with .User}}<strong>{{.DisplayName}}</strong>{{end}}
+            <a href="/?view=garage">{{template "icon" "car"}}My garage</a>
+            <a href="/vehicles/new">{{template "icon" "plus"}}Add vehicle</a>
+            <a href="/vehicles/archived">{{template "icon" "archive"}}Archived vehicles</a>
+            <form method="post" action="/logout"><button class="link">{{template "icon" "logout"}}Sign out</button></form>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="intro">
+      <details class="menu">
+        <summary class="vehicle-trigger" aria-label="Choose vehicle">
+          {{if and .HasVehicle (ne .View "garage")}}
+            {{with .Vehicle}}
+              <span>{{if .Year}}{{.Year}} {{end}}{{.Make}}{{if not $.Home}} {{.Model}}{{end}}{{if not .Make}} {{.Nickname}}{{end}}</span>
+            {{end}}
+          {{else}}All vehicles{{end}}{{template "icon" "down"}}
+        </summary>
+        <div class="popover">
+          {{range .NavVehicles}}
+            <a href="/vehicles/{{.ID}}{{if eq $.Section "records"}}?view=records{{else if eq $.Section "schedule"}}/reminders{{else if eq $.Section "costs"}}?view={{$.View}}{{end}}">
+              {{template "icon" "car"}}{{.Nickname}}
+            </a>
+          {{end}}
+          <a href="/?view=garage">{{template "icon" "car"}}My garage</a>
+          <a href="/records">{{template "icon" "records"}}All records</a>
+          <a href="/vehicles/new">{{template "icon" "plus"}}Add vehicle</a>
+        </div>
+      </details>
+      <h1>{{.Heading}}</h1>
+      {{if .Home}}
+        {{if not .Vehicle.ArchivedAt}}
+          <div id="featured-mileage">{{template "mileage" .}}</div>
+        {{end}}
+        <div class="tools hero-cta">
+          {{if not .Vehicle.ArchivedAt}}<a class="primary" href="/vehicles/{{.Vehicle.ID}}/records/new">{{template "icon" "plus"}}Log service</a>{{end}}
+          <a class="secondary" href="/vehicles/{{.Vehicle.ID}}?view=details">{{template "icon" "car"}}Vehicle details</a>
+        </div>
+      {{end}}
+    </div>
+  </div>
+  {{template "navigation" .}}
+</header>
+{{end}}
+
+{{define "navigation"}}
+{{$v:=.Vehicle}}{{if and (not .HasVehicle) .NavVehicles}}{{$v = index .NavVehicles 0}}{{end}}
+<nav aria-label="Main navigation">
+  <a href="{{if .HasVehicle}}/vehicles/{{.Vehicle.ID}}{{else}}/{{end}}" {{if eq .Section "garage"}}aria-current="page"{{end}}>Garage</a>
+  <a href="{{if .HasVehicle}}/vehicles/{{.Vehicle.ID}}?view=records{{else}}/records{{end}}" {{if eq .Section "records"}}aria-current="page"{{end}}>Records</a>
+  {{if or .HasVehicle .NavVehicles}}
+    <a href="/vehicles/{{$v.ID}}/reminders" {{if eq .Section "schedule"}}aria-current="page"{{end}}>Schedule</a>
+    <a href="/vehicles/{{$v.ID}}?view=costs" {{if eq .Section "costs"}}aria-current="page"{{end}}>Costs</a>
+  {{else}}
+    <a href="/vehicles/new">Add vehicle</a>
+  {{end}}
+</nav>
+{{end}}
+
+{{define "summary"}}
+{{$v:=.Vehicle}}
+<div class="facts-band">
+  <a href="/vehicles/{{$v.ID}}?view=records"><small>Last service</small><strong>{{with .Recent}}{{date (index . 0).OccurredOn}}{{else}}No records{{end}}</strong></a>
+  <a href="/vehicles/{{$v.ID}}?view=costs"><small>Spent in {{.SpendYear}}</small><strong>{{if .Spend.PricedRecords}}{{cents .Spend.YearToDateCents}}{{else}}—{{end}}</strong></a>
+  <a href="/vehicles/{{$v.ID}}?view=costs"><small>Cost per mile</small><strong>{{with .CostPerMile.Lifetime}}{{perMile .}}{{else}}—{{end}}</strong></a>
+  <a href="{{if eq .Page "dashboard"}}#attention{{else if .Recalls}}#recalls{{else}}/vehicles/{{$v.ID}}/reminders{{end}}">
+    <small>{{if eq .Page "dashboard"}}Garage alerts{{else}}Vehicle alerts{{end}}</small><strong id="alert-count">{{template "alert-count" .}}</strong>
+  </a>
+</div>
+<div class="split equal pad">
+  <section>
+    <div class="section-head"><h2>Up next</h2><a href="/vehicles/{{$v.ID}}/reminders">Schedule {{template "icon" "arrow"}}</a></div>
+    {{range $i, $r := .Upcoming}}{{if lt $i 3}}
+      <a class="entry" href="/vehicles/{{$v.ID}}/reminders#task-{{.Reminder.ID}}">{{template "task" .}}</a>
+    {{end}}{{else}}
+      <div class="empty-row">Nothing due yet. <a href="/vehicles/{{$v.ID}}/reminders?view=rules#add-reminder">Add a reminder</a></div>
+    {{end}}
+  </section>
+  <section>
+    <div class="section-head"><h2>Recent service</h2><a href="/vehicles/{{$v.ID}}?view=records">All records {{template "icon" "arrow"}}</a></div>
+    {{range .Recent}}
+      <a class="entry" href="/records/{{.ID}}">
+        <span class="symbol">{{template "icon" (serviceIcon .ServiceTypeName)}}</span>
+        <span class="grow"><strong>{{.ServiceTypeName}}</strong><small>{{date .OccurredOn}}</small></span>
+        <b>{{money .CostCents}}</b>
+      </a>
+    {{else}}
+      <div class="empty-row">No records yet. {{if not $v.ArchivedAt}}<a href="/vehicles/{{$v.ID}}/records/new">Log your first service</a>{{end}}</div>
+    {{end}}
+    <div class="section-head foot"><a href="/?view=garage">My garage {{template "icon" "arrow"}}</a><a href="/vehicles/{{$v.ID}}?view=details">Vehicle details {{template "icon" "arrow"}}</a></div>
+  </section>
+</div>
+{{end}}
+
+{{define "task"}}
+<span class="symbol">{{template "icon" (serviceIcon .Reminder.ServiceTypeName)}}</span>
+<span class="grow"><strong>{{.Reminder.ServiceTypeName}}</strong>
+  <small>{{if .DueDate}}Due {{date .DueDate}}{{if .DueMileage}} or {{digits .DueMileage}} mi{{end}}{{else if .DueMileage}}Due at {{digits .DueMileage}} mi{{else}}{{.Detail}}{{end}}</small>
+</span>
+<span class="status {{.Status}}">{{if eq .Status "ok"}}{{if .MilesLeft}}{{digits .MilesLeft}} mi left{{else}}Scheduled{{end}}{{else if eq .Status "due-soon"}}Due soon{{else}}{{.Status}}{{end}}</span>
+{{end}}
+
+{{/* The next 12 months of reminders, by vehicle, with dates and costs estimated from mileage and past records. */}}
+{{define "forecast-body"}}
+<div class="section-head">
+  <h2>Next 12 months</h2>
+  {{if .Forecast.Items}}<p class="forecast-total">{{if .Forecast.Priced}}≈ {{cents .Forecast.TotalCents}}{{else}}No costs estimated{{end}}</p>{{end}}
+</div>
+{{if .Forecast.Items}}
+  {{range .Forecast.Vehicles}}
+    <div class="forecast-vehicle">
+      <div class="forecast-vehicle-head">
+        <h3><a href="/vehicles/{{.VehicleID}}">{{.VehicleName}}</a></h3>
+        {{if .Priced}}<span class="muted">≈ {{cents .TotalCents}}{{if .Unlisted}} · includes {{.Unlisted}} more not listed{{end}}</span>{{end}}
+      </div>
+      <ul class="forecast-list">
+        {{range .Items}}
+          <li class="forecast-row">
+            <span class="forecast-date">{{if .Overdue}}<strong class="status overdue">Overdue</strong>{{else}}{{date .On}}{{end}}</span>
+            <span class="forecast-service">{{.Reminder.ServiceTypeName}}</span>
+            <span class="forecast-cost">{{if .CostCents}}≈ {{money .CostCents}}{{else}}<span class="muted">No cost history</span>{{end}}</span>
+          </li>
+        {{end}}
+      </ul>
+    </div>
+  {{end}}
+{{else}}
+  <p class="muted">Nothing is expected in the next 12 months.</p>
+{{end}}
+{{if .Forecast.Unpriced}}
+  <p class="muted forecast-note">{{.Forecast.Unpriced}} {{if eq .Forecast.Unpriced 1}}service has{{else}}services have{{end}} no past cost to average, so {{if eq .Forecast.Unpriced 1}}it is{{else}}they are{{end}} left out of the totals.</p>
+{{end}}
+{{if .Forecast.Undated}}
+  <p class="muted forecast-note">{{.Forecast.Undated}} mileage {{if eq .Forecast.Undated 1}}reminder needs{{else}}reminders need{{end}} more mileage history before {{if eq .Forecast.Undated 1}}it{{else}}they{{end}} can be dated.</p>
+{{end}}
+{{if .Forecast.Unlisted}}
+  <p class="muted forecast-note">The totals also include {{.Forecast.Unlisted}} later {{if eq .Forecast.Unlisted 1}}repeat{{else}}repeats{{end}} of frequent services that {{if eq .Forecast.Unlisted 1}}isn't{{else}}aren't{{end}} listed.</p>
+{{end}}
+{{if .Forecast.Items}}<p class="muted forecast-note">Dates follow each vehicle's recent driving. Costs are the average of its past records of the same service type.</p>{{end}}
+{{end}}
+
+
+{{define "mileage"}}<details class="menu mileage">
+            <summary aria-label="Update mileage" {{with .Vehicle.LatestOdometer}}title="{{.}} mi"{{end}}>{{with .Vehicle.LatestOdometer}}{{digits .}} mi{{else}}Add mileage{{end}} {{template "icon" "pen"}}</summary>
+            <div class="popover">{{template "odometer-form" (odometerForm .Vehicle "vehicle")}}</div>
+          </details>{{end}}
+
+{{define "alert-bell"}}<a class="bell{{if .Alerts}} live{{end}}" href="/#attention" aria-label="Garage alerts">{{template "icon" "bell"}}</a>{{end}}
+
+{{define "alert-count"}}{{if .Alerts}}{{.Alerts}} to review{{else}}All clear{{end}}{{end}}

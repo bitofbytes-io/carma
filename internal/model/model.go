@@ -16,13 +16,14 @@ type Session struct {
 	UserAgent, IPAddress string
 }
 type Vehicle struct {
-	ID                                                    uuid.UUID
-	Nickname                                              string
-	Year                                                  *int
-	Make, Model, Trim, VIN, LicensePlate, PhotoKey, Notes string
-	ArchivedAt                                            *time.Time
-	CreatedAt, UpdatedAt                                  time.Time
-	CurrentOdometer                                       *int64
+	Plan                                                         ExtendedPlan
+	ID                                                           uuid.UUID
+	Nickname                                                     string
+	Year                                                         *int
+	Make, Model, Trim, VIN, LicensePlate, PhotoKey, Cover, Notes string
+	ArchivedAt                                                   *time.Time
+	CreatedAt, UpdatedAt                                         time.Time
+	CurrentOdometer                                              *int64
 	// CurrentOdometerOn is the calendar date CurrentOdometer was recorded,
 	// stored when the mileage is written so it can feed mileage projections.
 	CurrentOdometerOn *time.Time
@@ -38,6 +39,7 @@ type ServiceType struct {
 	CreatedAt time.Time
 }
 type Record struct {
+	PlanPaidCents                               *int64
 	ID, VehicleID, ServiceTypeID, CreatedBy     uuid.UUID
 	VehicleName, ServiceTypeName, CreatedByName string
 	OccurredOn                                  time.Time
@@ -84,6 +86,7 @@ type Reminder struct {
 }
 
 type RecordQuery struct {
+	Limit         int // Zero returns all matching records.
 	VehicleID     *uuid.UUID
 	Search        string
 	ServiceTypeID *uuid.UUID

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/reminder"
 	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/google/uuid"
@@ -21,6 +22,18 @@ func (s *Server) dashboard(response http.ResponseWriter, request *http.Request) 
 	// The garage lists the same active vehicles as the navigation.
 	data := s.pageData(request, "Garage", vehicles)
 	data.Vehicles = vehicles
+	if data.View != "garage" {
+		data.View = ""
+	}
+	if len(vehicles) > 0 {
+		data.Vehicle = vehicles[0]
+		if data.View == "" {
+			if err = s.loadSpotlight(request.Context(), &data, today); err != nil {
+				s.fail(response, err)
+				return
+			}
+		}
+	}
 	if err = s.loadAttention(request.Context(), &data, today); err != nil {
 		s.fail(response, err)
 		return
@@ -42,7 +55,11 @@ func (s *Server) loadAttention(ctx context.Context, data *ui.PageData, today tim
 		return err
 	}
 	data.Attention = nil
+	data.Reminders = nil
 	for _, result := range evaluated {
+		if result.Reminder.VehicleID == data.Vehicle.ID {
+			data.Reminders = append(data.Reminders, result)
+		}
 		if result.Status == reminder.Due || result.Status == reminder.Soon {
 			data.Attention = append(data.Attention, result)
 		}
@@ -65,5 +82,27 @@ func (s *Server) loadAttention(ctx context.Context, data *ui.PageData, today tim
 		return err
 	}
 	data.RecallAlerts = ui.GroupRecalls(recalls)
+	return nil
+}
+
+// loadSpotlight only fetches the three most recent services on the garage.
+func (s *Server) loadSpotlight(ctx context.Context, data *ui.PageData, today time.Time) error {
+	data.Today = today
+	data.SpendYear = today.Year()
+	id := data.Vehicle.ID
+	var err error
+	data.Records, err = s.store.ListRecords(ctx, model.RecordQuery{VehicleID: &id, To: &today, Desc: true, Limit: 3})
+	if err != nil {
+		return err
+	}
+	data.Spend, err = s.store.VehicleSpend(ctx, id, today)
+	if err != nil || data.Spend.PricedRecords == 0 {
+		return err
+	}
+	points, err := s.store.ListMileagePoints(ctx, []uuid.UUID{id}, time.Time{})
+	if err != nil {
+		return err
+	}
+	data.CostPerMile = model.ComputeCostPerMile(data.Spend, points, today)
 	return nil
 }

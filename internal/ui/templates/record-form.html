@@ -1,5 +1,5 @@
 {{define "content"}}<section class="card form-card">
-<h1>{{if .Editing}}Edit record{{else}}Add record{{end}} · {{.Vehicle.Nickname}}</h1>{{if .Error}}<div class="error">{{.Error}}</div>{{end}}
+<h2>{{.Vehicle.Nickname}}</h2>{{if .Error}}<div class="error">{{.Error}}</div>{{end}}
 <form method="post" {{if not .Editing}}enctype="multipart/form-data"{{end}}
   action="{{if .Editing}}/records/{{.Record.ID}}{{else}}/vehicles/{{.Vehicle.ID}}/records{{if .LogAgainFrom}}?from={{.LogAgainFrom}}{{end}}{{end}}"
   class="form-grid">
@@ -16,10 +16,14 @@
     Odometer (mi)
     <input type="number" inputmode="numeric" min="0" name="odometer" value="{{if .Record.OdometerMiles}}{{.Record.OdometerMiles}}{{end}}">
   </label>
-  <label>Cost <input inputmode="decimal" name="cost" placeholder="89.00" value="{{if .Record.CostCents}}{{money .Record.CostCents}}{{end}}"></label>
-  <label>Warranty until (date) <input type="date" name="warranty_until" value="{{with .Record.WarrantyUntilOn}}{{iso .}}{{end}}"></label>
+  <label>Out-of-pocket cost <input inputmode="decimal" name="cost" placeholder="89.00" value="{{if .Record.CostCents}}{{money .Record.CostCents}}{{end}}"></label>
+  <label>Extended warranty paid
+    <input inputmode="decimal" name="plan_paid" placeholder="Optional" value="{{with .Record.PlanPaidCents}}{{cents .}}{{end}}">
+  </label>
+  <small>Enter your share, including any deductible, as the cost. Use $0 if fully covered. Enter the plan’s payment separately.</small>
+  <label>Repair warranty until (date) <input type="date" name="warranty_until" value="{{with .Record.WarrantyUntilOn}}{{iso .}}{{end}}"></label>
   <label>
-    Warranty until (mi)
+    Repair warranty until (mi)
     <input type="number" inputmode="numeric" min="0" name="warranty_miles" value="{{with .Record.WarrantyUntilMiles}}{{.}}{{end}}">
   </label>
   <label>

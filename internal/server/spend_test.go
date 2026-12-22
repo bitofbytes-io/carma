@@ -66,7 +66,7 @@ func TestVehiclePageShowsCostPerMile(t *testing.T) {
 
 	// Spend without two mileage points has nothing to divide by.
 	log(map[string]string{"occurred_on": "2024-03-01", "cost": "3000.00", "odometer": "20000"})
-	if body := page(); !strings.Contains(body, `id="spending"`) || strings.Contains(body, "Cost per mile") {
+	if body := page(); !strings.Contains(body, `id="spending"`) || strings.Contains(body, `id="cost-per-mile"`) || !strings.Contains(body, "Cost per mile</small><strong>—</strong>") {
 		t.Fatalf("cost per mile shown with one odometer point: %s", body)
 	}
 

@@ -23,6 +23,7 @@ func (s *Server) base(request *http.Request, title string) (ui.PageData, error) 
 func (s *Server) pageData(request *http.Request, title string, vehicles []model.Vehicle) ui.PageData {
 	return ui.PageData{
 		Title:          title,
+		View:           request.URL.Query().Get("view"),
 		MaxUploadBytes: s.cfg.MaxUploadBytes,
 		Authenticated:  true,
 		User:           middleware.User(request),

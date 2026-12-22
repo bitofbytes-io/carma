@@ -105,6 +105,12 @@ func (s *Server) updateVehicle(response http.ResponseWriter, request *http.Reque
 	}
 	vehicle, validation := vehicleFromForm(request)
 	vehicle.ID = old.ID
+	if !request.PostForm.Has("plan_price") && !request.PostForm.Has("plan_start") && !request.PostForm.Has("plan_end") {
+		vehicle.Plan = old.Plan
+	}
+	if !request.PostForm.Has("cover") {
+		vehicle.Cover = old.Cover
+	}
 	vehicle.CreatedAt = old.CreatedAt
 	if request.PostForm.Has("original_odometer") {
 		vehicle.LatestOdometer, err = optionalMileage(request.FormValue("original_odometer"))

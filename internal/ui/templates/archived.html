@@ -1,13 +1,14 @@
 {{define "content"}}
 <section class="card">
   <div class="section-head">
-    <h1>Archived vehicles</h1>
+    <h2>Archive</h2>
     <a class="secondary" href="/">Back to garage</a>
   </div>
   <div class="vehicle-grid">
     {{range .Vehicles}}
       <div class="vehicle-card">
         <a class="vehicle-link" href="/vehicles/{{.ID}}">
+          <img src="{{cover .}}" alt="">
           <div class="vehicle-body">
             <h2>{{.Nickname}}</h2>
             <p>{{if .Year}}{{.Year}}{{end}} {{.Make}} {{.Model}}</p>
