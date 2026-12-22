@@ -3,40 +3,30 @@
 <section class="card attention" id="attention">
   {{template "attention-body" .}}
 </section>
-<section class="card">
-  <div class="section-head">
-    <h2>{{if eq .View "garage"}}Vehicles{{else}}My garage{{end}}</h2>
-    <div>
-      <a class="secondary" href="/records">All records</a> <a class="secondary" href="/vehicles/archived">Archived</a>
-      <a class="primary" href="/vehicles/new">{{template "icon" "plus"}}Add vehicle</a>
-    </div>
+{{if .HasVehicle}}
+  <details class="fold">
+    <summary>Maintenance forecast · All vehicles</summary>
+    <section class="card forecast" id="forecast">{{template "forecast-body" .}}</section>
+  </details>
+{{else}}
+  <div class="card empty">
+    <h2>No active vehicles</h2>
+    <p>Add a vehicle or restore one from the archive.</p>
+    <div class="tools"><a class="primary" href="/vehicles/new">{{template "icon" "plus"}}Add vehicle</a>
+      <a class="secondary" href="/vehicles/archived">Archived vehicles</a></div>
   </div>
-  {{if .Vehicles}}
-    <div class="vehicle-grid" {{if .Home}}hx-headers='{"X-Carma-Featured":"{{.Vehicle.ID}}"}'{{end}}>
-      {{range .Vehicles}}{{template "vehicle-card" (odometerForm . "dashboard")}}{{end}}
-    </div>
-  {{else}}
-    <div class="empty">
-      <h2>Your garage is empty</h2>
-      <p>Add the first vehicle to start tracking its history.</p>
-      <a class="primary" href="/vehicles/new">Add your first vehicle</a>
-    </div>
-  {{end}}
-</section>
-<section class="card forecast" id="forecast">
-  {{template "forecast-body" .}}
-</section>
+{{end}}
 {{end}}
 
 {{define "featured-summary"}}
 {{if .SpotlightUnavailable}}
-  <p class="card" role="status">Summary unavailable. <a href="#attention">Garage alerts · <span id="alert-count">{{template "alert-count" .}}</span></a></p>
+  <p class="card" role="status">Summary unavailable. <a href="#attention">All alerts · <span id="alert-count">{{template "alert-count" .}}</span></a></p>
 {{else}}{{template "summary" .}}{{end}}
 {{end}}
 
 {{define "attention-body"}}
 <div class="section-head">
-  <h2>Needs attention</h2>
+  <h2>Needs attention</h2><small>All vehicles</small>
 </div>
 {{if or .RecallAlerts .Attention}}
   {{range .RecallAlerts}}
@@ -60,45 +50,10 @@
 {{end}}
 {{end}}
 
-{{/* Takes a ui.OdometerForm. The mileage form sits outside the card link so it can be used without navigating. */}}
-{{define "vehicle-card"}}
-<div class="vehicle-card" id="vehicle-card-{{.Vehicle.ID}}">
-  {{with .Vehicle}}
-    <a class="vehicle-link" href="/vehicles/{{.ID}}">
-      <img src="{{cover .}}" loading="lazy" alt="">
-      <div class="vehicle-body">
-        <h2>{{.Nickname}}</h2>
-        <p class="muted">{{if .Year}}{{.Year}}{{end}} {{.Make}} {{.Model}}</p>
-        <p>{{template "icon" "gauge"}} {{num .LatestOdometer}} {{if .LatestOdometer}}mi{{end}}</p>
-        {{if .LastRecord}}
-          <p class="last">Last: {{.LastRecord.ServiceTypeName}} · {{date .LastRecord.OccurredOn}}</p>
-        {{else}}
-          <p class="last muted">No records yet</p>
-        {{end}}
-      </div>
-    </a>
-  {{end}}
-  <details class="quick-edit" {{if .Error}}open{{end}}>
-    <summary>{{template "icon" "pen"}} Update mileage</summary>
-    {{template "odometer-form" .}}
-  </details>
-</div>
-{{end}}
-
-{{/* htmx response to a dashboard mileage update: the new card, plus the attention list swapped out of band. */}}
 {{define "odometer-update"}}
-{{template "vehicle-card" .OdometerForm}}
+{{template "mileage" .OdometerForm}}
 <div hx-swap-oob="innerHTML:#alert-bell">{{template "alert-bell" .}}</div>
-{{if .HasVehicle}}
-  <div hx-swap-oob="innerHTML:#featured">{{template "featured-summary" .}}</div>
-  <div hx-swap-oob="innerHTML:#featured-mileage">{{template "mileage" .}}</div>
-{{else if eq .View "featured"}}
-  <div hx-swap-oob="innerHTML:#alert-count">{{template "alert-count" .}}</div>
-{{end}}
-<div hx-swap-oob="innerHTML:#attention">
-  {{template "attention-body" .}}
-</div>
-<div hx-swap-oob="innerHTML:#forecast">
-  {{template "forecast-body" .}}
-</div>
+<div hx-swap-oob="innerHTML:#featured">{{template "featured-summary" .}}</div>
+<div hx-swap-oob="innerHTML:#attention">{{template "attention-body" .}}</div>
+<div hx-swap-oob="innerHTML:#forecast">{{template "forecast-body" .}}</div>
 {{end}}

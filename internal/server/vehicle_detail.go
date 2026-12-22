@@ -10,6 +10,10 @@ import (
 )
 
 func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
+	if request.URL.Query().Get("view") == "home" {
+		s.dashboard(response, request)
+		return
+	}
 	today := s.today()
 	vehicle, err := s.getVehicle(request, today)
 	if err != nil {

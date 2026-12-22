@@ -54,7 +54,7 @@ func scanVehicle(row pgx.Row) (model.Vehicle, error) {
 
 // ListVehicleNames supplies the navigation, without service and mileage lookups.
 func (p *Postgres) ListVehicleNames(ctx context.Context) ([]model.Vehicle, error) {
-	rows, err := p.pool.Query(ctx, `SELECT id,nickname FROM vehicles WHERE archived_at IS NULL ORDER BY lower(nickname)`)
+	rows, err := p.pool.Query(ctx, `SELECT id,nickname FROM vehicles WHERE archived_at IS NULL ORDER BY lower(nickname),id`)
 	if err != nil {
 		return nil, err
 	}
@@ -65,25 +65,9 @@ func (p *Postgres) ListVehicleNames(ctx context.Context) ([]model.Vehicle, error
 	})
 }
 
-// DashboardVehicle loads just the card being refreshed.
-func (p *Postgres) DashboardVehicle(ctx context.Context, id uuid.UUID, asOf time.Time) (model.Vehicle, error) {
-	cards, err := p.vehicleCards(ctx, false, asOf, &id)
-	if err != nil {
-		return model.Vehicle{}, err
-	}
-	if len(cards) == 0 {
-		return model.Vehicle{}, ErrNotFound
-	}
-	return cards[0], nil
-}
-
 // ListVehicles loads the vehicles with their mileage through the household
 // date asOf, and the service type name and date of their last record by then.
 func (p *Postgres) ListVehicles(ctx context.Context, archived bool, asOf time.Time) ([]model.Vehicle, error) {
-	return p.vehicleCards(ctx, archived, asOf, nil)
-}
-
-func (p *Postgres) vehicleCards(ctx context.Context, archived bool, asOf time.Time, id *uuid.UUID) ([]model.Vehicle, error) {
 	rows, err := p.pool.Query(ctx, `SELECT `+vehicleCols+`,
 		`+mileageAsOfSQL("$2")+`,
 		lr.occurred_on,lr.service_type_name
@@ -96,8 +80,8 @@ func (p *Postgres) vehicleCards(ctx context.Context, archived bool, asOf time.Ti
 			ORDER BY r.occurred_on DESC,r.created_at DESC,r.id DESC
 			LIMIT 1
 		) lr ON true
-		WHERE (v.archived_at IS NOT NULL)=$1 AND ($3::uuid IS NULL OR v.id=$3)
-		ORDER BY lower(v.nickname)`, archived, dateOnly(asOf), id)
+		WHERE (v.archived_at IS NOT NULL)=$1
+		ORDER BY lower(v.nickname),v.id`, archived, dateOnly(asOf))
 	if err != nil {
 		return nil, err
 	}

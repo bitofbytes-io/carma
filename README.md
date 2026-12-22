@@ -266,9 +266,9 @@ Prometheus scrapes it over the private overlay network. The listener exports:
   [Scenic and warranty details](docs/UI.md#scenic) cover missing costs and
   the yearly breakdown.
 
-- **Vehicles** - manage the whole household garage; every allowlisted user sees
-  and edits the same vehicles. A one-field mileage update on each dashboard card
-  and vehicle page keeps mileage reminders current and records every reading.
+- **Home** opens the last vehicle you chose in the vehicle menu. Migration 017
+  adds this preference to each account. Everyone still shares the vehicles,
+  reminders and records. Use the pencil beside the mileage to log a reading.
   Editing other fields preserves newer check-ins. If someone changes the mileage
   before you save a correction, reload the vehicle and review the new reading.
 - **Records** - log service/repairs with date, type, odometer, cost, vendor,

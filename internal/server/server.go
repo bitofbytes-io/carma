@@ -117,6 +117,8 @@ func (s *Server) Router() http.Handler {
 		router.Get("/vehicles/{vehicleID}", s.vehicle)
 		router.Get("/vehicles/{vehicleID}/edit", s.editVehicle)
 		router.Post("/vehicles/{vehicleID}", s.updateVehicle)
+		router.Post("/vehicles/{vehicleID}/select", s.selectVehicle)
+		router.Get("/costs", s.householdCosts)
 		router.Post("/vehicles/{vehicleID}/archive", s.archiveVehicle)
 		router.Post("/vehicles/{vehicleID}/restore", s.restoreVehicle)
 		router.Post("/vehicles/{vehicleID}/odometer", s.addOdometerReading)

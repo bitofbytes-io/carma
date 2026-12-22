@@ -76,6 +76,22 @@ func serviceIcon(name string) string {
 
 func (d PageData) HasVehicle() bool { return d.Vehicle.ID != uuid.Nil }
 
+// SelectedVehicle only considers active vehicles. A missing or archived
+// preference falls back to the first nickname in the navigation.
+func (d PageData) SelectedVehicle() model.Vehicle {
+	if d.User != nil && d.User.LastVehicleID != nil {
+		for _, v := range d.NavVehicles {
+			if v.ID == *d.User.LastVehicleID {
+				return v
+			}
+		}
+	}
+	if len(d.NavVehicles) > 0 {
+		return d.NavVehicles[0]
+	}
+	return model.Vehicle{}
+}
+
 func (d PageData) Home() bool {
 	return d.HasVehicle() && (d.Page == "dashboard" || d.Page == "vehicle") && d.View == ""
 }
@@ -84,6 +100,8 @@ func (d PageData) Section() string {
 	switch d.Page {
 	case "record", "records", "record-form", "history", "history-print":
 		return "records"
+	case "costs":
+		return "costs"
 	case "reminders":
 		return "schedule"
 	case "vehicle":
@@ -94,7 +112,7 @@ func (d PageData) Section() string {
 			return "costs"
 		}
 	}
-	return "garage"
+	return "home"
 }
 
 func (d PageData) Heading() string {
@@ -120,10 +138,6 @@ func (d PageData) Heading() string {
 		return "Log service"
 	case "reminders":
 		return "Schedule"
-	case "dashboard":
-		if d.View == "garage" {
-			return "My garage"
-		}
 	}
 	if d.Home() {
 		return d.Vehicle.Nickname

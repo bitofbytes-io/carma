@@ -46,7 +46,7 @@ func TestRestoreVehicleReturnsArchivedVehicleToGarageWithHistory(t *testing.T) {
 	if archived, err := f.store.ListVehicles(t.Context(), true, f.s.today()); err != nil || len(archived) != 0 {
 		t.Fatalf("still archived: %+v err=%v", archived, err)
 	}
-	if body := f.getOK(t, "/"); !strings.Contains(body, `href="/vehicles/`+v.ID.String()+`"`) {
+	if body := f.getOK(t, "/"); !strings.Contains(body, `action="/vehicles/`+v.ID.String()+`/select?section=home"`) {
 		t.Fatalf("garage does not list the restored vehicle: %s", body)
 	}
 	restored := f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "")

@@ -6,6 +6,7 @@ import (
 )
 
 type User struct {
+	LastVehicleID                                              *uuid.UUID
 	ID                                                         uuid.UUID
 	OAuthProvider, OAuthSubject, Email, DisplayName, AvatarURL string
 	CreatedAt, UpdatedAt, LastLoginAt                          time.Time

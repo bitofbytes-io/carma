@@ -11,7 +11,6 @@
           <summary class="avatar" aria-label="Account menu">{{with .User}}{{initial .DisplayName}}{{end}}</summary>
           <div class="popover">
             {{with .User}}<strong>{{.DisplayName}}</strong>{{end}}
-            <a href="/?view=garage">{{template "icon" "car"}}My garage</a>
             <a href="/vehicles/new">{{template "icon" "plus"}}Add vehicle</a>
             <a href="/vehicles/archived">{{template "icon" "archive"}}Archived vehicles</a>
             <form method="post" action="/logout"><button class="link">{{template "icon" "logout"}}Sign out</button></form>
@@ -22,27 +21,30 @@
     <div class="intro">
       <details class="menu">
         <summary class="vehicle-trigger" aria-label="Choose vehicle">
-          {{if and .HasVehicle (ne .View "garage")}}
+          {{if .HasVehicle}}
             {{with .Vehicle}}
               <span>{{if .Year}}{{.Year}} {{end}}{{.Make}}{{if not $.Home}} {{.Model}}{{end}}{{if not .Make}} {{.Nickname}}{{end}}</span>
             {{end}}
           {{else}}All vehicles{{end}}{{template "icon" "down"}}
         </summary>
         <div class="popover">
+          {{$section:=.Section}}
+          {{if and (eq $section "costs") (or (eq .View "forecast") (eq .View "warranty"))}}{{$section = .View}}{{end}}
           {{range .NavVehicles}}
-            <a href="/vehicles/{{.ID}}{{if eq $.Section "records"}}?view=records{{else if eq $.Section "schedule"}}/reminders{{else if eq $.Section "costs"}}?view={{$.View}}{{end}}">
-              {{template "icon" "car"}}{{.Nickname}}
-            </a>
+            <form method="post" action="/vehicles/{{.ID}}/select?section={{$section}}">
+              <button class="link vehicle-choice" {{if eq $.Vehicle.ID .ID}}aria-current="true"{{end}}>{{template "icon" "car"}}{{.Nickname}}</button>
+            </form>
           {{end}}
-          <a href="/?view=garage">{{template "icon" "car"}}My garage</a>
-          <a href="/records">{{template "icon" "records"}}All records</a>
+          <a href="/records">{{template "icon" "records"}}{{if eq .Section "records"}}All vehicles{{else}}All records{{end}}</a>
+          <a href="/costs">{{template "icon" "receipt"}}{{if eq .Section "costs"}}All vehicles{{else}}All vehicle costs{{end}}</a>
+          <a href="/vehicles/archived">{{template "icon" "archive"}}Archived vehicles</a>
           <a href="/vehicles/new">{{template "icon" "plus"}}Add vehicle</a>
         </div>
       </details>
       <h1>{{.Heading}}</h1>
       {{if .Home}}
         {{if not .Vehicle.ArchivedAt}}
-          <div id="featured-mileage">{{template "mileage" .}}</div>
+          {{if eq .Page "dashboard"}}{{template "mileage" (odometerForm .Vehicle "dashboard")}}{{else}}{{template "mileage" (odometerForm .Vehicle "vehicle")}}{{end}}
         {{end}}
         <div class="tools hero-cta">
           {{if not .Vehicle.ArchivedAt}}<a class="primary" href="/vehicles/{{.Vehicle.ID}}/records/new">{{template "icon" "plus"}}Log service</a>{{end}}
@@ -56,16 +58,16 @@
 {{end}}
 
 {{define "navigation"}}
-{{$v:=.Vehicle}}{{if and (not .HasVehicle) .NavVehicles}}{{$v = index .NavVehicles 0}}{{end}}
+{{$v:=.Vehicle}}{{if not .HasVehicle}}{{$v = .SelectedVehicle}}{{end}}
 <nav aria-label="Main navigation">
-  <a href="{{if .HasVehicle}}/vehicles/{{.Vehicle.ID}}{{else}}/{{end}}" {{if eq .Section "garage"}}aria-current="page"{{end}}>Garage</a>
+  <a href="/" {{if eq .Section "home"}}aria-current="page"{{end}}>Home</a>
   <a href="{{if .HasVehicle}}/vehicles/{{.Vehicle.ID}}?view=records{{else}}/records{{end}}" {{if eq .Section "records"}}aria-current="page"{{end}}>Records</a>
   {{if or .HasVehicle .NavVehicles}}
     <a href="/vehicles/{{$v.ID}}/reminders" {{if eq .Section "schedule"}}aria-current="page"{{end}}>Schedule</a>
-    <a href="/vehicles/{{$v.ID}}?view=costs" {{if eq .Section "costs"}}aria-current="page"{{end}}>Costs</a>
   {{else}}
     <a href="/vehicles/new">Add vehicle</a>
   {{end}}
+  <a href="{{if .HasVehicle}}/vehicles/{{.Vehicle.ID}}?view=costs{{else}}/costs{{end}}" {{if eq .Section "costs"}}aria-current="page"{{end}}>Costs</a>
 </nav>
 {{end}}
 
@@ -76,7 +78,7 @@
   <a href="/vehicles/{{$v.ID}}?view=costs"><small>Spent in {{.SpendYear}}</small><strong>{{if .Spend.PricedRecords}}{{cents .Spend.YearToDateCents}}{{else}}—{{end}}</strong></a>
   <a href="/vehicles/{{$v.ID}}?view=costs"><small>Cost per mile</small><strong>{{with .CostPerMile.Lifetime}}{{perMile .}}{{else}}—{{end}}</strong></a>
   <a href="{{if eq .Page "dashboard"}}#attention{{else if .Recalls}}#recalls{{else}}/vehicles/{{$v.ID}}/reminders{{end}}">
-    <small>{{if eq .Page "dashboard"}}Garage alerts{{else}}Vehicle alerts{{end}}</small><strong id="alert-count">{{template "alert-count" .}}</strong>
+    <small>{{if eq .Page "dashboard"}}All alerts{{else}}Vehicle alerts{{end}}</small><strong id="alert-count">{{template "alert-count" .}}</strong>
   </a>
 </div>
 <div class="split equal pad">
@@ -99,7 +101,11 @@
     {{else}}
       <div class="empty-row">No records yet. {{if not $v.ArchivedAt}}<a href="/vehicles/{{$v.ID}}/records/new">Log your first service</a>{{end}}</div>
     {{end}}
-    <div class="section-head foot"><a href="/?view=garage">My garage {{template "icon" "arrow"}}</a><a href="/vehicles/{{$v.ID}}?view=details">Vehicle details {{template "icon" "arrow"}}</a></div>
+    <div class="section-head foot">
+      <a href="/vehicles/{{$v.ID}}?view=warranty">Warranty {{template "icon" "arrow"}}</a>
+      <a class="wide-recalls" href="/vehicles/{{$v.ID}}#recalls">Safety recalls {{template "icon" "arrow"}}</a>
+      <a class="compact-details" href="/vehicles/{{$v.ID}}?view=details">Vehicle details {{template "icon" "arrow"}}</a>
+    </div>
   </section>
 </div>
 {{end}}
@@ -152,11 +158,13 @@
 {{end}}
 
 
-{{define "mileage"}}<details class="menu mileage">
-            <summary aria-label="Update mileage" {{with .Vehicle.LatestOdometer}}title="{{.}} mi"{{end}}>{{with .Vehicle.LatestOdometer}}{{digits .}} mi{{else}}Add mileage{{end}} {{template "icon" "pen"}}</summary>
-            <div class="popover">{{template "odometer-form" (odometerForm .Vehicle "vehicle")}}</div>
-          </details>{{end}}
+{{define "mileage"}}
+<details class="menu mileage" {{if eq .Return "dashboard"}}id="home-mileage"{{end}}>
+  <summary aria-label="Update mileage" {{with .Vehicle.LatestOdometer}}title="{{.}} mi"{{end}}>{{with .Vehicle.LatestOdometer}}{{digits .}} mi{{else}}Add mileage{{end}} {{template "icon" "pen"}}</summary>
+  <div class="popover">{{template "odometer-form" .}}</div>
+</details>
+{{end}}
 
-{{define "alert-bell"}}<a class="bell{{if .Alerts}} live{{end}}" href="/#attention" aria-label="Garage alerts">{{template "icon" "bell"}}</a>{{end}}
+{{define "alert-bell"}}<a class="bell{{if .Alerts}} live{{end}}" href="/#attention" aria-label="Alerts for all vehicles">{{template "icon" "bell"}}</a>{{end}}
 
 {{define "alert-count"}}{{if .Alerts}}{{.Alerts}} to review{{else}}All clear{{end}}{{end}}
