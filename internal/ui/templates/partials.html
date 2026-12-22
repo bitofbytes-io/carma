@@ -6,8 +6,14 @@
       {{if .HasVehicle}}<input type="hidden" name="view" value="records">{{end}}
       <label class="search">{{template "icon" "search"}}<input id="records-search" name="q" aria-label="Search records" placeholder="Search records…" value="{{.Params.Get "q"}}"></label>
       <details class="menu" id="filter-options">
-        <summary class="secondary">{{template "icon" "tune"}}Filters{{if or (.Params.Get "type") (.Params.Get "from") (.Params.Get "to") (.Params.Get "sort") (.Params.Get "direction")}} •{{end}}</summary>
+        <summary class="secondary">{{template "icon" "tune"}}Filters{{if or (.Params.Get "work") (.Params.Get "type") (.Params.Get "from") (.Params.Get "to") (.Params.Get "sort") (.Params.Get "direction")}} •{{end}}</summary>
         <div class="popover">
+          <select name="work" aria-label="Filter by work type">
+            <option value="">All work</option>
+            <option value="maintenance" {{selected "maintenance" (.Params.Get "work")}}>Maintenance</option>
+            <option value="repair" {{selected "repair" (.Params.Get "work")}}>Repair</option>
+            <option value="unclassified" {{selected "unclassified" (.Params.Get "work")}}>Unclassified</option>
+          </select>
           <select id="filter-type" name="type" aria-label="Filter by service type">
             <option value="">All types</option>
             {{range .Types}}<option value="{{.ID}}" {{selected .ID.String ($.Params.Get "type")}}>{{.Name}}</option>{{end}}
@@ -53,7 +59,7 @@
           <span class="symbol">{{template "icon" (serviceIcon .ServiceTypeName)}}</span>
           <span class="grow">
             <strong>{{.ServiceTypeName}}</strong>
-            <small>{{if not $.HasVehicle}}{{.VehicleName}} · {{end}}{{date .OccurredOn}}{{with .Vendor}} · {{.}}{{end}}{{with .OdometerMiles}} · {{digits .}} mi{{end}}</small>
+            <small>{{if not $.HasVehicle}}{{.VehicleName}} · {{end}}{{date .OccurredOn}} · {{.WorkLabel}}{{with .Vendor}} · {{.}}{{end}}{{with .OdometerMiles}} · {{digits .}} mi{{end}}</small>
             {{if index $.WarrantyActive .ID}}<small class="warranty-badge">Under warranty until {{.WarrantyLimits}}</small>{{end}}
           </span>
           {{if .AttachmentCount}}<span class="muted" aria-label="Receipts attached">{{template "icon" "clip"}}</span>{{end}}
@@ -75,6 +81,8 @@
 <dl class="record-facts">
   <div><dt>Odometer</dt><dd>{{with .Record.OdometerMiles}}{{digits .}} mi{{else}}—{{end}}</dd></div>
   <div><dt>Vendor</dt><dd>{{or .Record.Vendor "—"}}</dd></div>
+  <div><dt>Work type</dt><dd>{{.Record.WorkLabel}}</dd></div>
+  {{with .Record.MaintenancePaidCents}}<div><dt>Maintenance package paid</dt><dd>{{cents .}}</dd></div>{{end}}
   {{with .Record.PlanPaidCents}}<div><dt>Extended warranty paid</dt><dd>{{cents .}}</dd></div>{{end}}
   {{with .Record.Notes}}<div><dt>Notes</dt><dd>{{.}}</dd></div>{{end}}
 </dl>
@@ -137,7 +145,7 @@
     </tr></thead>
     <tbody>{{range .Records}}<tr>
       <td data-label="Date">{{date .OccurredOn}}</td>
-      <td data-label="Service">{{.ServiceTypeName}}</td>
+      <td data-label="Service">{{.ServiceTypeName}}<br><span class="muted">{{.WorkLabel}}</span></td>
       <td class="number" data-label="Mileage">{{num .OdometerMiles}}</td>
       {{if not $.HideCosts}}<td class="number history-cost" data-label="Cost">{{money .CostCents}}</td>{{end}}
       <td data-label="Shop">{{.Vendor}}</td>

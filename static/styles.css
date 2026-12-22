@@ -2398,3 +2398,32 @@ input[type="date"]::-webkit-datetime-edit {
 .record-facts div:nth-child(n + 3) {
   grid-column: 1/-1;
 }
+
+.work-type .preset-option {
+  padding: 12px;
+  border: var(--rule);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.work-type .preset-option:has(:checked) {
+  border-color: var(--link);
+  background: var(--card-bg);
+}
+.work-type > small {
+  display: block;
+  margin-top: 12px;
+}
+.payer-label span:not(:first-child),
+.service-form:has([name="work_type"]:checked) .payer-label span:first-child {
+  display: none;
+}
+.service-form:has([value="maintenance"]:checked) .payer-label span:nth-child(2),
+.service-form:has([value="repair"]:checked) .payer-label span:nth-child(3) {
+  display: inline;
+}
+.plan-report {
+  min-width: 0;
+}
+.plan-report .facts dd {
+  overflow-wrap: anywhere;
+}

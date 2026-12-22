@@ -42,6 +42,10 @@ func (s *Server) draftRecord(request *http.Request, vehicle model.Vehicle, today
 	if strings.TrimSpace(request.URL.Query().Get("from")) == "" {
 		if id, err := uuid.Parse(request.URL.Query().Get("type")); err == nil {
 			draft.ServiceTypeID = id
+			draft.WorkType = model.WorkMaintenance
+		}
+		if work := request.URL.Query().Get("work"); work == model.WorkRepair || work == model.WorkMaintenance {
+			draft.WorkType = work
 		}
 		return draft, "", nil
 	}
@@ -50,6 +54,7 @@ func (s *Server) draftRecord(request *http.Request, vehicle model.Vehicle, today
 		return model.Record{}, "", err
 	}
 	draft.ServiceTypeID = source.ServiceTypeID
+	draft.WorkType = source.WorkType
 	draft.Vendor = source.Vendor
 	draft.Notes = source.Notes
 	draft.CostCents = copyInt64(source.CostCents)
@@ -153,10 +158,22 @@ func recordFromForm(request *http.Request) (model.Record, string) {
 			record.CostCents = &cents
 		}
 	}
-	if raw := strings.TrimSpace(request.FormValue("plan_paid")); raw != "" {
+	record.WorkType = request.PostFormValue("work_type")
+	switch record.WorkType {
+	case model.WorkMaintenance, model.WorkRepair:
+	case "":
+		if strings.HasPrefix(request.URL.Path, "/coverage/") || request.PostForm.Has("work_type") {
+			invalid("Choose Maintenance or Repair.")
+		}
+	default:
+		invalid("Choose Maintenance or Repair.")
+	}
+	if raw := strings.TrimSpace(request.PostFormValue("plan_paid")); raw != "" {
 		cents, err := model.ParseCents(raw)
 		if err != nil {
-			invalid("Warranty payment must be a non-negative amount with at most two decimals.")
+			invalid("Plan payment must be a non-negative amount with at most two decimals.")
+		} else if record.WorkType == model.WorkMaintenance {
+			record.MaintenancePaidCents = &cents
 		} else {
 			record.PlanPaidCents = &cents
 		}
@@ -188,6 +205,9 @@ func (s *Server) recordFormError(response http.ResponseWriter, request *http.Req
 		if source, err := s.repeatSource(request, vehicle.ID); err == nil {
 			data.LogAgainFrom = source.ID.String()
 		}
+	}
+	if record.CoveredAmount() == nil {
+		data.InvalidPayment = request.PostFormValue("plan_paid")
 	}
 	data.Error = msg
 	s.render(response, 400, "record-form", data)

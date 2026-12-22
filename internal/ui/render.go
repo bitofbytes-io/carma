@@ -21,11 +21,18 @@ var files embed.FS
 
 type Renderer struct{ pages map[string]*template.Template }
 
+type PlanReport struct {
+	Name, Anchor, WorkType, Payer string
+	Plan                          model.ExtendedPlan
+	Summary                       model.PlanSummary
+}
+
 // PageData supplies the base layout and the fields used by each page.
 type PageData struct {
 	VehicleSpending                     []model.VehicleSpend
 	SpotlightUnavailable                bool
-	PlanSummary                         model.PlanSummary
+	Plans                               []PlanReport
+	Unclassified                        int
 	Page, View                          string
 	Today                               time.Time
 	Title, Error, Redirect, RecordsURL  string
@@ -44,13 +51,14 @@ type PageData struct {
 	Reminders, Attention []reminder.Result
 	// SnoozeReminderID is the reminder whose snooze form failed, so that panel
 	// stays open beside Error.
-	SnoozeReminderID      uuid.UUID
-	ReminderInput         url.Values
-	InvalidVehicleMileage string
-	LegacyVehicleEdit     bool
-	Params                url.Values
-	OdometerForm          OdometerForm
-	ReminderPresets       []ReminderPreset
+	SnoozeReminderID                                          uuid.UUID
+	ReminderInput                                             url.Values
+	InvalidVehicleMileage                                     string
+	InvalidPlanPrice, InvalidMaintenancePrice, InvalidPayment string
+	LegacyVehicleEdit                                         bool
+	Params                                                    url.Values
+	OdometerForm                                              OdometerForm
+	ReminderPresets                                           []ReminderPreset
 	// Forecast is the dashboard's expected services over the next 12 months.
 	Forecast reminder.Forecast
 	// Recalls are the vehicle page's NHTSA campaigns, open and dismissed.

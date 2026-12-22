@@ -22,6 +22,13 @@ func (s *Server) vehicleFormError(response http.ResponseWriter, request *http.Re
 	data.Editing = editing
 	data.Vehicle = vehicle
 	data.Error = validation
+	// Redisplay invalid prices so a retry cannot silently clear them.
+	if vehicle.Plan.Price == nil {
+		data.InvalidPlanPrice = request.PostFormValue("plan_price")
+	}
+	if vehicle.Maintenance.Price == nil {
+		data.InvalidMaintenancePrice = request.PostFormValue("maintenance_price")
+	}
 	data.LegacyVehicleEdit = editing && !request.PostForm.Has("original_odometer")
 	if vehicle.CurrentOdometer == nil {
 		// An invalid optional reading must not silently become a request to
@@ -108,26 +115,34 @@ func vehicleFromForm(request *http.Request) (model.Vehicle, string) {
 	if vehicle.CurrentOdometer, err = optionalMileage(request.FormValue("current_odometer")); err != nil && msg == "" {
 		msg = "Current odometer must be a nonnegative whole number."
 	}
-	if raw := strings.TrimSpace(request.FormValue("plan_price")); raw != "" {
-		cents, err := model.ParseCents(raw)
-		if err == nil {
-			vehicle.Plan.Price = &cents
-		} else if msg == "" {
-			msg = "Plan price must be a non-negative amount with at most two decimals."
-		}
-	}
-	for field, target := range map[string]**time.Time{"plan_start": &vehicle.Plan.Start, "plan_end": &vehicle.Plan.End} {
-		if raw := request.FormValue(field); raw != "" {
-			d, err := time.Parse(time.DateOnly, raw)
-			if err == nil && d.Year() > 0 {
-				*target = &d
+	for _, item := range []struct {
+		prefix, label string
+		plan          *model.ExtendedPlan
+	}{
+		{"plan", "Extended warranty", &vehicle.Plan},
+		{"maintenance", "Maintenance package", &vehicle.Maintenance},
+	} {
+		if raw := strings.TrimSpace(request.PostFormValue(item.prefix + "_price")); raw != "" {
+			cents, err := model.ParseCents(raw)
+			if err == nil {
+				item.plan.Price = &cents
 			} else if msg == "" {
-				msg = "Enter valid coverage dates."
+				msg = item.label + " price must be a non-negative amount with at most two decimals."
 			}
 		}
-	}
-	if msg == "" && vehicle.Plan.Start != nil && vehicle.Plan.End != nil && vehicle.Plan.End.Before(*vehicle.Plan.Start) {
-		msg = "Coverage cannot end before it starts."
+		for field, target := range map[string]**time.Time{"_start": &item.plan.Start, "_end": &item.plan.End} {
+			if raw := request.PostFormValue(item.prefix + field); raw != "" {
+				d, err := time.Parse(time.DateOnly, raw)
+				if err == nil && d.Year() > 0 {
+					*target = &d
+				} else if msg == "" {
+					msg = "Enter valid coverage dates for the " + strings.ToLower(item.label) + "."
+				}
+			}
+		}
+		if msg == "" && item.plan.Start != nil && item.plan.End != nil && item.plan.End.Before(*item.plan.Start) {
+			msg = item.label + " coverage cannot end before it starts."
+		}
 	}
 	return vehicle, msg
 }

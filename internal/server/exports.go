@@ -83,6 +83,7 @@ func historyExportQuery(request *http.Request, vehicleID *uuid.UUID) model.Recor
 	query := carmaexport.Query(vehicleID)
 	view := recordQuery(request, vehicleID)
 	query.Search = view.Search
+	query.WorkType = view.WorkType
 	query.ServiceTypeID = view.ServiceTypeID
 	query.From = view.From
 	query.To = view.To

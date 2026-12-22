@@ -22,7 +22,7 @@ you add a vehicle or restore one from the archive.
   see its intervals, log that service, or edit or snooze it. The Reminders
   tab contains the full controls, including paused and snoozed reminders.
 - **Costs** separates spending, the next twelve months of expected service,
-  and a comparison of extended warranty payments with owner expenses.
+  and separate comparisons for the extended warranty and maintenance package.
 
 ### Covers
 
@@ -36,16 +36,26 @@ then copy the image prompt into an image generator. Only appearance fields
 are used in the prompt. Upload the resulting wide photo and save the vehicle.
 A 3:1 image with the car on the right leaves space for the title.
 
-### Extended warranty
+### Plan comparisons
 
-The vehicle holds one plan price and optional inclusive start and end dates.
-An omitted boundary leaves that end open. Each record keeps the owner's cost
-separate from any plan payment and any repair warranty limits. Logging a repeat
-service leaves the new reimbursement blank. Ordinary spending, cost per mile,
-forecasts, and service history exports continue to use only the owner's cost.
+In **Edit vehicle**, enter the purchase price and optional start and end dates
+for each plan. A blank date leaves that boundary open. The extended warranty
+covers repair records. The maintenance package covers maintenance records.
+Choose the work type separately from the service type. For a mixed visit,
+log two records and divide the bill between them. The owner cost includes
+any deductible. Use $0 for a fully covered visit and enter the value of the
+work the plan covered. Log again keeps the work type and leaves the payment
+blank. Changing the type of a saved record moves its payment to that plan.
 
-The Warranty tab uses all services inside the coverage window through the
-household date, independent of record filters. Each year with activity shows
+Existing records remain **Unclassified** until edited. Existing warranty
+payments still count in the warranty comparison. Other unclassified records
+remain in ordinary spending. Use **Records → Filters** to find either type or
+unclassified work. CSV and XLSX include work type and both payment columns.
+Spending, forecasts, cost per mile and export totals use only the owner's cost.
+Shop warranty expiration dates and mileage limits stay separate.
+
+**Costs → Plans** includes matching work inside each coverage window through
+the household date, independent of record filters. Each year with activity shows
 owner costs, logged payments, and cumulative payments minus the one-time price.
 For example, a $1,500 plan that pays $1,280 in one year and $365 the next
 moves from $220 below break-even to $145 in net savings.

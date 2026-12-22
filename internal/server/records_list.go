@@ -73,6 +73,10 @@ func recordQuery(request *http.Request, vehicleID *uuid.UUID) model.RecordQuery 
 		query.Sort = "date"
 		query.Desc = true
 	}
+	switch work := params.Get("work"); work {
+	case model.WorkRepair, model.WorkMaintenance, model.WorkUnclassified:
+		query.WorkType = work
+	}
 	if id, err := uuid.Parse(params.Get("type")); err == nil {
 		query.ServiceTypeID = &id
 	}
@@ -87,6 +91,9 @@ func recordQuery(request *http.Request, vehicleID *uuid.UUID) model.RecordQuery 
 
 func cleanParams(in url.Values, q model.RecordQuery) url.Values {
 	params := url.Values{}
+	if q.WorkType != "" {
+		params.Set("work", q.WorkType)
+	}
 	for _, key := range []string{"q", "type", "from", "to"} {
 		if value := in.Get(key); value != "" {
 			params.Set(key, value)

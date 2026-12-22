@@ -215,7 +215,7 @@ func TestWarrantyAppearsInExportsAndPrintableHistory(t *testing.T) {
 	if err != nil || len(rows) != 2 || len(rows[1]) < 11 {
 		t.Fatalf("csv rows=%v err=%v", rows, err)
 	}
-	if got := strings.Join(rows[1][9:], "|"); got != "2028-03-03|36000" {
+	if got := strings.Join(rows[1][9:11], "|"); got != "2028-03-03|36000" {
 		t.Fatalf("csv warranty values=%q", got)
 	}
 

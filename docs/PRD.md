@@ -54,6 +54,8 @@ filters, inspections) doesn't get forgotten.
 
 - A record belongs to one vehicle and captures:
   - date performed (required)
+  - work type (maintenance or repair, required for new records)
+  - maintenance package or extended warranty payment (optional, in cents)
   - service type (required; picked from a list, see below)
   - odometer reading in miles (optional but encouraged - drives mileage reminders)
   - cost (optional, stored in cents)
@@ -67,7 +69,7 @@ filters, inspections) doesn't get forgotten.
 - Vehicle detail page lists records newest-first with:
   - text search across service type, vendor, and notes
   - sort by date, mileage, or cost
-  - filter by service type and date range
+  - filter by work type, service type and date range
 - **Service types** are a seeded shared list (oil change, tire rotation, engine air
   filter, cabin air filter, brake pads, brake fluid, coolant, transmission fluid,
   battery, wipers, registration/inspection, repair, other). Users can add custom
@@ -121,9 +123,10 @@ filters, inspections) doesn't get forgotten.
 - Export records to **CSV** from any records view; the export respects the current
   search/filter, so "2019 Outback, oil changes only, 2023-2025" is one click.
 - Columns: vehicle, date, service type, odometer, cost, vendor, notes, receipt count,
-  logged by, warranty until date, warranty until miles.
+  logged by, warranty until date, warranty until miles, work type, extended
+  warranty paid, maintenance package paid.
 - **XLSX** export (via `excelize`) of the same filtered view: one sheet per vehicle,
-  with typed dates and costs, warranty end date and mileage columns, and a totals row.
+  with typed dates and costs, warranty limits, work type, plan payments, and a total for owner costs.
 - **Printable history** at `/vehicles/{id}/history` for handing a car to a buyer: the
   vehicle's year/make/model, VIN, and odometer, its record count and date range, total
   spent, receipts on file, and every record oldest first (date, service, mileage, cost,

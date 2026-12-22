@@ -107,8 +107,12 @@ func (s *Server) Router() http.Handler {
 		router.Get("/vehicles/archived", s.archivedVehicles)
 		router.Get("/vehicles/new", s.newVehicle)
 		router.Post("/vehicles/vin-decode", s.decodeVIN)
-		// New forms must fail visibly on pre-Scenic replicas during a rolling
-		// deploy or rollback. Keep the original routes for already-open forms.
+		// Older replicas must reject new forms instead of silently discarding
+		// coverage fields. Keep earlier routes for already-open forms.
+		router.Post("/coverage/vehicles", s.createVehicle)
+		router.Post("/coverage/vehicles/{vehicleID}", s.updateVehicle)
+		router.Post("/coverage/vehicles/{vehicleID}/records", s.createRecord)
+		router.Post("/coverage/records/{recordID}", s.updateRecord)
 		router.Post("/scenic/vehicles", s.createVehicle)
 		router.Post("/scenic/vehicles/{vehicleID}", s.updateVehicle)
 		router.Post("/scenic/vehicles/{vehicleID}/records", s.createRecord)

@@ -257,14 +257,14 @@ Prometheus scrapes it over the private overlay network. The listener exports:
   the original file. Uploading a replacement photo replaces that file.
   **Make a custom scenic cover** prepares a prompt locally for use in an
   external image generator. Carma needs no image service or API key.
-- **Costs → Warranty** compares one extended plan per vehicle. Enter its
-  one-time price and optional coverage dates in **Edit vehicle**. On a service
-  record, enter only your share in **Out-of-pocket cost**, including the
-  deductible. Enter zero for fully covered work. Record the provider’s share in
-  **Extended warranty paid**. The comparison counts payments on services in
-  the coverage window through today and subtracts the plan price once.
-  [Scenic and warranty details](docs/UI.md#scenic) cover missing costs and
-  the yearly breakdown.
+- **Costs → Plans** compares the extended warranty and maintenance package
+  separately. Set each price and coverage period in **Edit vehicle**. Log
+  **Maintenance** for scheduled upkeep or **Repair** for a fix. Enter your
+  share in **Out-of-pocket cost** ($0 if fully covered) and the covered amount
+  in the plan field. Split mixed bills into two records. Each comparison
+  subtracts the plan price once from payments through today within its dates.
+  See [plan comparisons](docs/UI.md#plan-comparisons) for yearly totals and
+  how older records are handled.
 
 - **Home** opens the last vehicle you chose in the vehicle menu. Migration 017
   adds this preference to each account. Everyone still shares the vehicles,
@@ -293,8 +293,8 @@ Prometheus scrapes it over the private overlay network. The listener exports:
   counted from there; only a snooze past the year leaves it out. Services with
   insufficient mileage history or no priced records are noted rather than
   guessed. No configuration needed.
-- **Export** - filtered CSV and XLSX of any records view, including warranty
-  limits; the printable history shows them too.
+- **Export** - filtered CSV and XLSX of any records view, including work type,
+  plan payments, and shop warranty limits.
 
 ## How it will be built
 

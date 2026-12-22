@@ -17,7 +17,7 @@ type Session struct {
 	UserAgent, IPAddress string
 }
 type Vehicle struct {
-	Plan                                                         ExtendedPlan
+	Plan, Maintenance                                            ExtendedPlan
 	ID                                                           uuid.UUID
 	Nickname                                                     string
 	Year                                                         *int
@@ -34,7 +34,8 @@ type Vehicle struct {
 	LastRecord *Record
 	// On update, older forms omit these controls. Preserve the locked row
 	// rather than treating an omitted field as an explicit clear.
-	KeepCover, KeepPlanPrice, KeepPlanStart, KeepPlanEnd bool
+	KeepCover, KeepPlanPrice, KeepPlanStart, KeepPlanEnd           bool
+	KeepMaintenancePrice, KeepMaintenanceStart, KeepMaintenanceEnd bool
 }
 type ServiceType struct {
 	ID        uuid.UUID
@@ -43,6 +44,9 @@ type ServiceType struct {
 	CreatedAt time.Time
 }
 type Record struct {
+	WorkType                                    string
+	MaintenancePaidCents                        *int64
+	KeepWorkType                                bool
 	PlanPaidCents                               *int64
 	ID, VehicleID, ServiceTypeID, CreatedBy     uuid.UUID
 	VehicleName, ServiceTypeName, CreatedByName string
@@ -91,6 +95,7 @@ type Reminder struct {
 }
 
 type RecordQuery struct {
+	WorkType      string
 	Limit         int // Zero returns all matching records.
 	VehicleID     *uuid.UUID
 	Search        string
