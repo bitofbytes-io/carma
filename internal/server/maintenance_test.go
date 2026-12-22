@@ -78,6 +78,26 @@ func TestMaintenancePackageRoundTrip(t *testing.T) {
 	check(path+"?view=warranty", "-$500.00", "-$400.00")
 }
 
+func TestLegacyPaymentCannotBecomeMaintenanceOnValidationRetry(t *testing.T) {
+	f := setup(t)
+	v := createVehicle(t, f)
+	oil := serviceTypeNamed(t, f, "Oil change").ID.String()
+	body, ct := formBody(t, map[string]string{
+		"work_type": "maintenance", "service_type_id": oil, "occurred_on": "2025-02-11",
+	}, "", nil)
+	created := f.do(t, http.MethodPost, "/coverage/vehicles/"+v.ID.String()+"/records", body, ct)
+	if created.Code != http.StatusSeeOther {
+		t.Fatalf("create: %d", created.Code)
+	}
+	// The old form only accepts warranty amounts. A second validation error
+	// must not turn that payment into a package payment on the retry form.
+	edit := url.Values{"service_type_id": {oil}, "occurred_on": {"invalid"}, "plan_paid": {"255.15"}}
+	res := f.postForm(t, "/scenic"+created.Header().Get("Location"), edit, false)
+	if res.Code != http.StatusConflict || strings.Contains(res.Body.String(), "255.15") {
+		t.Fatalf("stale payment: status %d, displayed on retry: %t", res.Code, strings.Contains(res.Body.String(), "255.15"))
+	}
+}
+
 func TestMaintenanceVehicleEdits(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)

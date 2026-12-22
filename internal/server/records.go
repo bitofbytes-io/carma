@@ -52,6 +52,10 @@ func (s *Server) createRecord(response http.ResponseWriter, request *http.Reques
 	http.Redirect(response, request, "/records/"+record.ID.String(), http.StatusSeeOther)
 }
 
+func workPaymentConflict(response http.ResponseWriter) {
+	http.Error(response, "This payment does not match the current work type. Reload the record and review the amount.", http.StatusConflict)
+}
+
 func (s *Server) updateRecord(response http.ResponseWriter, request *http.Request) {
 	id, err := recordID(request)
 	if err != nil {
@@ -80,7 +84,14 @@ func (s *Server) updateRecord(response http.ResponseWriter, request *http.Reques
 		if record.KeepWorkType || record.KeepPlanPaid {
 			record.WorkType = old.WorkType
 		}
-		if record.KeepPlanPaid || (record.KeepWorkType && old.WorkType == model.WorkMaintenance) {
+		// Apply the same protection as the database when redisplaying a
+		// legacy form. Its warranty amount cannot prefill a package payment.
+		legacyMaintenance := record.KeepWorkType && old.WorkType == model.WorkMaintenance
+		if legacyMaintenance && strings.TrimSpace(request.PostFormValue("plan_paid")) != "" {
+			workPaymentConflict(response)
+			return
+		}
+		if record.KeepPlanPaid || legacyMaintenance {
 			record.PlanPaidCents = old.PlanPaidCents
 			record.MaintenancePaidCents = old.MaintenancePaidCents
 		}
@@ -95,7 +106,7 @@ func (s *Server) updateRecord(response http.ResponseWriter, request *http.Reques
 	}
 	if err = s.store.UpdateRecord(request.Context(), record, today); err != nil {
 		if errors.Is(err, repository.ErrWorkPayment) {
-			http.Error(response, "This payment does not match the current work type. Reload the record and review the amount.", http.StatusConflict)
+			workPaymentConflict(response)
 			return
 		}
 		s.notFound(response, err)
