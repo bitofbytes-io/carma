@@ -12,6 +12,7 @@ import (
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/nhtsa"
 	"github.com/bitofbytes-io/carma/internal/repository"
+	"github.com/bitofbytes-io/carma/internal/schedule"
 )
 
 const (
@@ -50,19 +51,15 @@ func NewRunner(store repository.RecallCheckStore, source Source, logger *slog.Lo
 // fetched for a different year, make, or model. A failed vehicle is logged and
 // retried on the next run; the others are still saved.
 func (r *Runner) Run(ctx context.Context) (report Report, runErr error) {
-	unlock, acquired, err := r.store.TryRecallCheckLock(ctx)
+	unlock, err := schedule.TryLock(ctx, r.store.TryRecallCheckLock)
 	if err != nil {
 		return report, err
 	}
-	if !acquired {
+	if unlock == nil {
 		report.LockContended = true
 		return report, nil
 	}
-	defer func() {
-		unlockContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		runErr = errors.Join(runErr, unlock(unlockContext))
-	}()
+	defer unlock(&runErr)
 	vehicles, err := r.store.ListRecallCheckDue(ctx, r.now().Add(-CheckAge))
 	if err != nil {
 		return report, fmt.Errorf("list vehicles due a recall check: %w", err)

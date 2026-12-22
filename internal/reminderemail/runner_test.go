@@ -1,6 +1,7 @@
 package reminderemail
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -83,6 +84,19 @@ func TestNormalizeRecipients(t *testing.T) {
 	want := []string{"daniel@example.com", "a@b.co"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("recipients = %#v, want %#v", got, want)
+	}
+}
+
+func TestRunnerLogsAndSkipsWhenLockContended(t *testing.T) {
+	var output bytes.Buffer
+	store := &fakeStore{}
+	runner := NewRunner(store, &fakeSender{}, "", nil, nil, slog.New(slog.NewTextHandler(&output, nil)))
+	report, err := runner.Run(t.Context(), Options{})
+	if err != nil || !report.LockContended || len(store.listedAsOf) != 0 || store.unlockCalls != 0 {
+		t.Fatalf("report=%+v err=%v listed=%v unlocks=%d", report, err, store.listedAsOf, store.unlockCalls)
+	}
+	if !strings.Contains(output.String(), `msg="reminder email run skipped" reason=lock_contended`) {
+		t.Fatalf("log=%q", output.String())
 	}
 }
 
