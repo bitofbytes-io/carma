@@ -9,6 +9,7 @@ import (
 	"github.com/bitofbytes-io/carma/internal/middleware"
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/repository"
+	"github.com/bitofbytes-io/carma/internal/ui"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
@@ -65,11 +66,15 @@ func (s *Server) updateRecord(response http.ResponseWriter, request *http.Reques
 	record.ID = id
 	now, today := s.nowAndToday()
 	record.UpdatedAt = now
+	record.KeepPlanPaid = !request.PostForm.Has("plan_paid")
 	if msg != "" {
 		old, err := s.store.RecordByID(request.Context(), id)
 		if err != nil {
 			s.notFound(response, err)
 			return
+		}
+		if record.KeepPlanPaid {
+			record.PlanPaidCents = old.PlanPaidCents
 		}
 		record.VehicleID = old.VehicleID
 		vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID, today)
@@ -98,6 +103,10 @@ func (s *Server) record(response http.ResponseWriter, request *http.Request) {
 		s.notFound(response, err)
 		return
 	}
+	if isHTMX(request) && request.Header.Get("HX-Target") == "record-preview" {
+		s.renderNamed(response, "record", "preview", ui.PageData{Record: record, Attachments: attachments})
+		return
+	}
 	today := s.today()
 	vehicle, err := s.store.GetVehicle(request.Context(), record.VehicleID, today)
 	if err != nil {
@@ -110,6 +119,7 @@ func (s *Server) record(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 	data.WarrantyActive = warrantyActive([]model.Record{record}, vehicle, today)
+	data.Vehicle = vehicle
 	data.Record = record
 	data.Attachments = attachments
 	s.render(response, 200, "record", data)

@@ -104,7 +104,8 @@ func TestHTMXRecordPartialAndFilterAttributes(t *testing.T) {
 	}
 	full := f.do(t, "GET", "/vehicles/"+v.ID.String(), nil, "")
 	body := full.Body.String()
-	for _, want := range []string{`hx-trigger="submit, input changed delay:300ms, change"`, `hx-push-url="true"`, `hx-target="#records-section"`} {
+	// Search is live. Let users combine filters in the menu before Apply swaps the section.
+	for _, want := range []string{`"historyCacheSize":0`, `"refreshOnHistoryMiss":true`, `hx-trigger="submit, input changed delay:300ms target:#records-search"`, `hx-push-url="true"`, `hx-target="#records-section"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %s", want)
 		}
@@ -132,6 +133,31 @@ func TestHTMXRecordPartialAndFilterAttributes(t *testing.T) {
 	first, second := strings.Index(body, "Jan 1, 2026"), strings.Index(body, "Jan 2, 2026")
 	if w.Code != http.StatusOK || strings.Contains(body, "<html") || !strings.Contains(body, `value="asc" selected`) || first < 0 || second <= first {
 		t.Fatalf("expected oldest first in global partial: %d %s", w.Code, body)
+	}
+}
+
+func TestRecordPreviewAndHistoryRestore(t *testing.T) {
+	f := setup(t)
+	record, _ := createAttachment(t, f)
+	recordURL := "/records/" + record.ID.String()
+	for _, path := range []string{"/records", "/vehicles/" + record.VehicleID.String() + "?view=records", recordURL} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("HX-Request", "true")
+		req.Header.Set("HX-History-Restore-Request", "true")
+		w := f.serve(req)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<html") {
+			t.Errorf("history restore for %s needs a full page, got status %d", path, w.Code)
+		}
+	}
+	req := httptest.NewRequest(http.MethodGet, recordURL, nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Target", "record-preview")
+	w := f.serve(req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Record details") || strings.Contains(w.Body.String(), "<html") {
+		t.Errorf("expected a standalone record preview, got status %d", w.Code)
+	}
+	if w.Header().Get("Cache-Control") != "no-store" {
+		t.Error("preview must not be cached as a full record")
 	}
 }
 
@@ -181,9 +207,9 @@ func TestRecordFormSuggestsPreviousVendors(t *testing.T) {
 		name, form, submit, vendor string
 		urlencoded                 bool
 	}{
-		{name: "new record", form: records + "/new", submit: records},
-		{name: "edit", form: "/records/" + latestJiffy.String() + "/edit", submit: "/records/" + latestJiffy.String(), vendor: "Jiffy Lube", urlencoded: true},
-		{name: "log again", form: records + "/new?from=" + latestJiffy.String(), submit: records + "?from=" + latestJiffy.String(), vendor: "Jiffy Lube"},
+		{name: "new record", form: records + "/new", submit: "/scenic" + records},
+		{name: "edit", form: "/records/" + latestJiffy.String() + "/edit", submit: "/scenic/records/" + latestJiffy.String(), vendor: "Jiffy Lube", urlencoded: true},
+		{name: "log again", form: records + "/new?from=" + latestJiffy.String(), submit: "/scenic" + records + "?from=" + latestJiffy.String(), vendor: "Jiffy Lube"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			form := f.getOK(t, tc.form)
@@ -268,7 +294,7 @@ func TestLogAgainPrefillsNewRecordAndLeavesSourceUnchanged(t *testing.T) {
 		`name="odometer" value="70100"`,
 		`value="$89.00"`,
 		`<textarea name="notes">` + notes + `</textarea>`,
-		`action="/vehicles/` + vehicle.ID.String() + `/records?from=` + source.ID.String() + `"`,
+		`action="/scenic/vehicles/` + vehicle.ID.String() + `/records?from=` + source.ID.String() + `"`,
 		`name="return_to" value="` + logAgain + `"`,
 	}
 	form := f.do(t, http.MethodGet, logAgain, nil, "")
@@ -277,7 +303,7 @@ func TestLogAgainPrefillsNewRecordAndLeavesSourceUnchanged(t *testing.T) {
 	}
 	page := form.Body.String()
 	for _, want := range append([]string{
-		`<h1>Add record · Outback</h1>`,
+		`<h1>Log service</h1>`, `<h2>Outback</h2>`,
 		`enctype="multipart/form-data"`,
 		`name="occurred_on" required value="2026-07-31"`,
 		`name="cost" placeholder="89.00" value="$89.00"`,
@@ -290,7 +316,7 @@ func TestLogAgainPrefillsNewRecordAndLeavesSourceUnchanged(t *testing.T) {
 	if !vendorInputValue(page, "Jiffy Lube") {
 		t.Fatalf("vendor was not prefilled:\n%s", page)
 	}
-	for _, absent := range []string{"2026-06-12", "62410", "receipt.pdf", `action="/records/` + source.ID.String() + `"`} {
+	for _, absent := range []string{"2026-06-12", "62410", "receipt.pdf", `action="/scenic/records/` + source.ID.String() + `"`} {
 		if strings.Contains(page, absent) {
 			t.Fatalf("prefilled form copied %s\n%s", absent, page)
 		}

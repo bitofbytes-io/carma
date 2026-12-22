@@ -1,16 +1,68 @@
-# Carma - UI, User Flows, and Wireframes
+# Carma interface
 
-Server-rendered HTML + HTMX, styled like dined (clean, utility-class CSS, works on
-phone widths). Visual mockups of these screens live in [mockups/](mockups/):
+## Scenic
+
+The garage opens on the first active vehicle in nickname order. Use the year
+and make above the title to change vehicles. The account menu includes the
+garage, archived vehicles, and sign out. The bell opens household alerts.
+The four navigation links move below the image on phones.
+
+- **Garage** shows current mileage, recent service, upcoming work, and links
+  to vehicle details. The pencil opens the mileage form. The full garage
+  retains its vehicle cards, quick updates, recall alerts, and forecast.
+- **Records** shows the filtered count and total, service details, and receipt
+  links. Search uses the last applied filters. Use Apply to change several
+  filters or the sort order together. On phones, selecting a row opens the full record.
+  Export keeps the current search, sorting, and filters.
+- **Schedule** lists upcoming work in order of urgency. Select a reminder to
+  see its intervals, log that service, or edit or snooze it. The Reminders
+  tab contains the full controls, including paused and snoozed reminders.
+- **Costs** separates spending, the next twelve months of expected service,
+  and a comparison of extended warranty payments with owner expenses.
+
+### Covers
+
+Add or edit a vehicle to preview a cover. Automatic matches the normalized
+year, make, and model to the local catalog in `internal/ui/scenic.go`.
+The catalog also recognizes the E-Class with an E450 trim. The saved original
+remains available in Vehicle details when an illustration is displayed.
+
+For a custom illustration, enter the vehicle details, paint color, and setting,
+then copy the image prompt into an image generator. Only appearance fields
+are used in the prompt. Upload the resulting wide photo and save the vehicle.
+A 3:1 image with the car on the right leaves space for the title.
+
+### Extended warranty
+
+The vehicle holds one plan price and optional inclusive start and end dates.
+An omitted boundary leaves that end open. Each record keeps the owner's cost
+separate from any plan payment and any repair warranty limits. Logging a repeat
+service leaves the new reimbursement blank. Ordinary spending, cost per mile,
+forecasts, and service history exports continue to use only the owner's cost.
+
+The Warranty tab uses all services inside the coverage window through the
+household date, independent of record filters. Each year with activity shows
+owner costs, logged payments, and cumulative payments minus the one-time price.
+For example, a $1,500 plan that pays $1,280 in one year and $365 the next
+moves from $220 below break-even to $145 in net savings.
+
+The estimated cost without coverage is the sum of both shares of the same
+bills. A missing service cost marks the owner total partial and leaves the
+comparison totals blank. A missing plan price leaves net savings unknown.
+Coverage dates restrict the comparison only. The user enters actual payments
+from the invoice, and a blank payment adds nothing.
+
+## Original wireframes
+
+These early design concepts predate Scenic. The following notes describe the
+original layout and its interaction patterns.
 
 - [01-garage-dashboard.png](mockups/01-garage-dashboard.png)
 - [02-vehicle-detail.png](mockups/02-vehicle-detail.png)
 - [03-add-record.png](mockups/03-add-record.png)
 - [04-reminders-settings.png](mockups/04-reminders-settings.png)
 
-The mockups are directional, not pixel-specs. (Note: the reminders mockup shows
-"Fuel" and "Reports" nav items that are out of scope - see non-goals in
-[PRD.md](PRD.md); the real nav is Garage / vehicle switcher / account only.)
+The reminders mockup includes Fuel and Reports, both outside the [original scope](PRD.md).
 
 ## Navigation model
 

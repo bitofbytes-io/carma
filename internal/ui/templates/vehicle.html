@@ -1,61 +1,140 @@
 {{define "content"}}
-<section class="vehicle-hero">
-  {{if .Vehicle.PhotoKey}}<img src="/vehicles/{{.Vehicle.ID}}/photo" alt="">{{end}}
-  <div>
-    <h1>{{.Vehicle.Nickname}}{{if .Vehicle.Year}} · {{.Vehicle.Year}}{{end}} {{.Vehicle.Make}} {{.Vehicle.Model}}</h1>
-    <p class="muted">
-      {{num .Vehicle.LatestOdometer}} {{if .Vehicle.LatestOdometer}}mi{{end -}}
-      {{if .Vehicle.VIN}} · VIN {{.Vehicle.VIN}}{{end -}}
-      {{if .Vehicle.LicensePlate}} · {{.Vehicle.LicensePlate}}{{end}}
-    </p>
-    {{if not .Vehicle.ArchivedAt}}{{template "odometer-form" (odometerForm .Vehicle "vehicle")}}{{end}}
-  </div>
-  <div class="hero-actions">
-    <a class="secondary" href="/vehicles/{{.Vehicle.ID}}/edit">Edit</a>
-    <a class="secondary" href="/vehicles/{{.Vehicle.ID}}/history/print">Print history</a>
-    <a class="secondary accent" href="/vehicles/{{.Vehicle.ID}}/reminders">Reminders</a>
-    {{if .Vehicle.ArchivedAt}}
-      <form method="post" action="/vehicles/{{.Vehicle.ID}}/restore" hx-post="/vehicles/{{.Vehicle.ID}}/restore">
-        <button class="primary">Restore vehicle</button>
-      </form>
-    {{end}}
-  </div>
-</section>
 {{if .Vehicle.ArchivedAt}}
-  <div class="alert">This vehicle is archived. Its history remains available.</div>
+  <div class="alert section-head">This vehicle is archived. Its history remains available.
+    <form method="post" action="/vehicles/{{.Vehicle.ID}}/restore" hx-post="/vehicles/{{.Vehicle.ID}}/restore">
+      <button class="primary">Restore vehicle</button>
+    </form>
+  </div>
 {{end}}
 {{if .Recalls}}
   <a class="alert recall-alert" href="#recalls">{{len .Recalls}} open safety recall{{if ne (len .Recalls) 1}}s{{end}} for this model year ›</a>
 {{end}}
-<div class="detail-grid">
-  {{template "records-section" .}}
-  <aside class="card reminder-panel">
-    <div class="section-head">
-      <h2>Reminders</h2>
+{{if eq .Section "costs"}}
+  <div class="card">
+    <div class="switches">
+      <a href="?view=costs" {{if eq .View "costs"}}aria-current="page"{{end}}>Spending</a>
+      <a href="?view=forecast" {{if eq .View "forecast"}}aria-current="page"{{end}}>Forecast</a>
+      <a href="?view=warranty" {{if eq .View "warranty"}}aria-current="page"{{end}}>Warranty</a>
     </div>
-    {{if .Reminders}}
+    {{if eq .View "warranty"}}
+      {{template "plan" .}}
+    {{else if eq .View "forecast"}}
+      {{template "forecast-body" .}}
+    {{else}}
+      <div class="split">
+        <section class="panel">
+          <div class="section-head"><h2>{{.SpendYear}} spending</h2><b>{{cents .Spend.YearToDateCents}}</b></div>
+          <div class="chart">
+            {{range .Monthly}}
+              <div tabindex="0" aria-label="{{.Name}} {{cents .Cents}}">
+                <small>{{cents .Cents}}</small>
+                <progress max="{{.Peak}}" value="{{.Cents}}" aria-label="{{.Name}}"></progress>{{.Name}}
+              </div>
+            {{end}}
+          </div>
+        </section>
+        <section class="panel">{{template "plan-totals" .}}<a href="?view=warranty">View warranty comparison {{template "icon" "arrow"}}</a></section>
+      </div>
+      {{if not .Spend.PricedRecords}}<p class="muted">Add costs to your service records to see spending by service type.</p>{{end}}
+    {{end}}
+  </div>
+  {{if eq .View "costs"}}{{template "spend-section" .}}{{end}}
+{{else if eq .View "details"}}
+  <section class="card split">
+    <div>
+      <div class="section-head"><h2>{{.Vehicle.Nickname}}</h2><a href="/vehicles/{{.Vehicle.ID}}/edit">{{template "icon" "pen"}} Edit</a></div>
+      <dl class="facts">
+        <div><dt>Vehicle</dt><dd>{{with .Vehicle.Year}}{{.}} {{end}}{{.Vehicle.Make}} {{.Vehicle.Model}} {{.Vehicle.Trim}}</dd></div>
+        <div><dt>Mileage</dt><dd>{{with .Vehicle.LatestOdometer}}{{digits .}} mi{{else}}—{{end}}</dd></div>
+        {{with .Vehicle.VIN}}<div><dt>VIN</dt><dd>{{.}}</dd></div>{{end}}
+        {{with .Vehicle.LicensePlate}}<div><dt>License plate</dt><dd>{{.}}</dd></div>{{end}}
+        {{with .Vehicle.Notes}}<div><dt>Notes</dt><dd>{{.}}</dd></div>{{end}}
+      </dl>
+      <div class="tools">
+        <a href="/vehicles/{{.Vehicle.ID}}/history/print" class="secondary">{{template "icon" "print"}}Print history</a>
+        <a href="?view=warranty" class="secondary">{{template "icon" "shield"}}Extended warranty</a>
+      </div>
+    </div>
+    <div class="panel">
+      {{if .Vehicle.PhotoKey}}
+        <a href="/vehicles/{{.Vehicle.ID}}/photo"><img class="original" src="/vehicles/{{.Vehicle.ID}}/photo" alt="Original photo of {{.Vehicle.Nickname}}"></a>
+      {{else}}<img class="original" src="{{cover .Vehicle}}" alt="Scenic cover">{{end}}
+      <a href="/vehicles/{{.Vehicle.ID}}/edit#cover">Edit cover and photo {{template "icon" "arrow"}}</a>
+    </div>
+  </section>
+{{else}}
+  {{if .Home}}
+    {{template "summary" .}}
+    <div class="card tools">
+      <a href="/vehicles/{{.Vehicle.ID}}/edit" class="secondary">{{template "icon" "pen"}}Edit vehicle</a>
+      <a href="/vehicles/{{.Vehicle.ID}}/history/print" class="secondary">{{template "icon" "print"}}Print history</a>
+      <a href="?view=warranty" class="secondary">{{template "icon" "shield"}}Extended warranty</a>
+      <a href="/vehicles/{{.Vehicle.ID}}/reminders" class="secondary">Manage reminders</a>
+    </div>
+    <details class="fold"><summary>Reminder intervals</summary>
       {{range .Reminders}}
         <div class="reminder-summary">
-          <span class="dot {{.Status}}"></span>
-          <div>
-            <strong>{{.Reminder.ServiceTypeName}}</strong> <span class="status {{.Status}}">{{.Status}}</span>
-            <small>
-              {{- if .Reminder.IntervalMonths}}{{.Reminder.IntervalMonths}} mo{{end -}}
-              {{if and .Reminder.IntervalMonths .Reminder.IntervalMiles}} / {{end -}}
-              {{if .Reminder.IntervalMiles}}{{.Reminder.IntervalMiles}} mi{{end -}}
-            </small>
-            {{if or (eq .Status "snoozed") .NeedsStartingMileage}}<small>{{.Detail}}</small>{{end}}
-          </div>
+          <strong>{{.Reminder.ServiceTypeName}}</strong> <span class="status {{.Status}}">{{.Status}}</span>
+          <small>
+            {{- if .Reminder.IntervalMonths}}{{.Reminder.IntervalMonths}} mo{{end -}}
+            {{if and .Reminder.IntervalMonths .Reminder.IntervalMiles}} / {{end -}}
+            {{if .Reminder.IntervalMiles}}{{.Reminder.IntervalMiles}} mi{{end -}}
+          </small>
+          {{if or (eq .Status "snoozed") .NeedsStartingMileage}}<small>{{.Detail}}</small>{{end}}
         </div>
-      {{end}}
-    {{else}}
-      <p class="muted">No reminders configured.</p>
-    {{end}}
-    <a href="/vehicles/{{.Vehicle.ID}}/reminders">Manage reminders ›</a>
-  </aside>
-</div>
-{{template "spend-section" .}}
+      {{else}}<p class="muted">No reminders configured.</p>{{end}}
+    </details>
+    <details class="fold"><summary>Service history</summary>{{template "records-section" .}}</details>
+  {{else}}
+    {{template "records-section" .}}
+  {{end}}
+  {{if .Spend.PricedRecords}}<details class="fold"><summary>Spending</summary>{{template "spend-section" .}}</details>{{end}}
+{{end}}
 {{template "recalls-section" .}}
+{{end}}
+
+{{define "plan-totals"}}
+{{$p:=.Vehicle.Plan}}{{$s:=.PlanSummary}}
+<div class="section-head"><h2>Extended warranty</h2><a href="/vehicles/{{.Vehicle.ID}}/edit#plan">{{if $p.Configured}}Edit plan{{else}}Add plan{{end}} {{template "icon" "pen"}}</a></div>
+{{if or $p.Start $p.End}}<p class="muted">Coverage {{with $p.Start}}from {{date .}}{{end}} {{with $p.End}}through {{date .}}{{end}}</p>{{end}}
+<dl class="facts">
+  <div><dt>Plan price</dt><dd>{{money $p.Price}}</dd></div>
+  <div><dt>Warranty paid</dt><dd>{{cents $s.Paid}}</dd></div>
+  <div class="net"><dt>Net savings</dt><dd>{{money $s.RunningNet}}</dd></div>
+</dl>
+{{if not $p.Price}}<p class="muted">Enter the one-time plan price to see net savings.</p>{{end}}
+{{end}}
+
+{{define "plan"}}
+{{$s:=.PlanSummary}}
+<div class="split">
+  <section>{{template "plan-totals" .}}
+    <p class="muted">Net savings equal logged warranty payments minus the plan price, counted once. A negative amount is what’s left to break even.</p>
+  </section>
+  <section class="panel">
+    <h2>Out of pocket</h2>
+    <dl class="facts">
+      <div><dt>Service costs you paid</dt><dd>{{cents $s.Owner}}{{if $s.MissingCosts}} (partial){{end}}</dd></div>
+      <div><dt>With warranty, including plan</dt><dd>{{money $s.OwnerWithPlan}}</dd></div>
+      <div><dt>Without warranty, estimated</dt><dd>{{money $s.WithoutPlan}}</dd></div>
+    </dl>
+    <p class="muted">The estimate adds warranty payments back to what you paid for the same services.</p>
+    {{if $s.MissingCosts}}<p role="status">Missing costs on {{$s.MissingCosts}} service record(s). Enter $0 for fully covered work to complete the comparison.</p>{{end}}
+  </section>
+</div>
+<div class="section-head"><h2>By year</h2><a href="/vehicles/{{.Vehicle.ID}}/records/new" class="primary">{{template "icon" "plus"}}Log service</a></div>
+<p class="muted">Includes services through today within the dates you set. Blank dates leave that end open. Only payments entered under “Extended warranty paid” count toward savings.</p>
+{{if $s.Years}}
+  <div class="spend-table-wrap">
+    <table class="spend-table plan-table">
+      <thead><tr><th>Year</th><th class="number">You paid</th><th class="number">Warranty paid</th><th class="number">Cumulative net savings</th></tr></thead>
+      <tbody>{{range $s.Years}}
+        <tr><td>{{.Year}}</td><td class="number">{{cents .Owner}}{{if .MissingCosts}} (partial){{end}}</td><td class="number">{{cents .Paid}}</td><td class="number">{{money .RunningNet}}</td></tr>
+      {{end}}</tbody>
+    </table>
+  </div>
+{{else}}<p class="empty-row">No services in this period yet.</p>{{end}}
+<a href="?view=records">Review service records {{template "icon" "arrow"}}</a>
 {{end}}
 
 {{define "spend-section"}}
@@ -100,15 +179,6 @@
     <p class="muted spend-note">Totals include every record with a cost, regardless of the record filters.</p>
   </section>
 {{end}}
-{{end}}
-
-{{define "records-heading"}}
-<h2>Records</h2>
-<a class="primary" href="/vehicles/{{.Vehicle.ID}}/records/new">＋ Add record</a>
-{{end}}
-
-{{define "records-filter-actions"}}
-{{template "records-export" .}}
 {{end}}
 
 {{define "recalls-section"}}

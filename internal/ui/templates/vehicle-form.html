@@ -1,11 +1,11 @@
 {{define "content"}}
 <section class="card form-card">
-  <h1>{{if .Editing}}Edit vehicle{{else}}Add vehicle{{end}}</h1>
+  <h2>Vehicle information</h2>
   {{if .Error}}
     <div class="error">{{.Error}}</div>
   {{end}}
   <form method="post" enctype="multipart/form-data"
-    action="{{if .Editing}}/vehicles/{{.Vehicle.ID}}{{else}}/vehicles{{end}}" class="form-grid">
+    action="/scenic{{if .Editing}}/vehicles/{{.Vehicle.ID}}{{else}}/vehicles{{end}}" class="form-grid">
     <label>Nickname <input name="nickname" required value="{{.Vehicle.Nickname}}"></label>
     {{template "vehicle-identity" .}}
     {{if and .Editing (not .LegacyVehicleEdit)}}<input type="hidden" name="original_odometer" value="{{with .Vehicle.LatestOdometer}}{{.}}{{end}}">{{end}}
@@ -15,6 +15,19 @@
         value="{{if .Vehicle.CurrentOdometer}}{{.Vehicle.CurrentOdometer}}{{else}}{{.InvalidVehicleMileage}}{{end}}">
       <small>Optional. Used as the starting mileage for new reminders; service records can raise the vehicle's latest known mileage.</small>
     </label>
+    <fieldset class="full cover-options" id="cover">
+      <legend>Scenic cover</legend>
+      <div class="scenes">
+        <template id="cover-catalog">
+          {{range $key,$url := coverCatalog}}<span data-model="{{$key}}" data-url="{{$url}}"></span>{{end}}
+        </template>
+        <label><input type="radio" name="cover" value="" {{checked (eq .Vehicle.Cover "")}}><img id="automatic" src="{{autoCover .Vehicle .Editing}}" alt="">Automatic</label>
+        <label><input type="radio" name="cover" value="forest" {{checked (eq .Vehicle.Cover "forest")}}><img src="{{asset "scenic/forest.webp"}}" alt="">Forest</label>
+        <label><input type="radio" name="cover" value="desert" {{checked (eq .Vehicle.Cover "desert")}}><img src="{{asset "scenic/desert.webp"}}" alt="">Desert</label>
+        <label><input type="radio" name="cover" value="coast" {{checked (eq .Vehicle.Cover "coast")}}><img src="{{asset "scenic/coast.webp"}}" alt="">Coast</label>
+      </div>
+      <small>Automatic uses a matching illustration when available, then your saved photo or the forest scene.</small>
+      <label class="photo-choice"><input type="radio" name="cover" value="photo" {{checked (eq .Vehicle.Cover "photo")}}>Use my photo as the cover</label>
     <div class="photo-field full">
       <label for="vehicle-photo">Photo</label>
       {{if and .Editing .Vehicle.PhotoKey}}
@@ -26,8 +39,31 @@
         <small id="vehicle-photo-help">Optional. Add a photo of your vehicle.</small>
       {{end}}
       <input id="vehicle-photo" type="file" name="photo" accept="image/jpeg,image/png,image/webp,image/heic"
-        capture="environment" aria-describedby="vehicle-photo-help">
+        aria-describedby="vehicle-photo-help">
+      <canvas class="upload-preview" hidden aria-label="Selected cover preview"></canvas>
     </div>
+    <details class="custom-prompt">
+      <summary>Make a custom scenic cover</summary>
+      <p>Use this prompt in your preferred image generator, then upload the result above. Carma only prepares the text. Nothing is sent to an image service.</p>
+      <div class="form-grid">
+        <label>Paint color<input id="paint" placeholder="e.g. metallic blue"></label>
+        <label>Setting<input id="setting" placeholder="e.g. San Francisco at sunset"></label>
+      </div>
+      <textarea readonly aria-label="Image prompt" id="image-prompt"></textarea>
+      <button class="secondary" type="button" id="copy-prompt">Copy image prompt</button>
+      <small role="status" id="copy-status"></small>
+    </details>
+    </fieldset>
+    <fieldset class="full form-grid" id="plan">
+      <legend>Extended warranty</legend>
+      <label class="full">Plan price
+        <input name="plan_price" inputmode="decimal" value="{{with .Vehicle.Plan.Price}}{{cents .}}{{end}}" placeholder="Optional">
+        <small>Enter the full price once. Track payments on service records and compare savings in Costs.</small>
+      </label>
+      <label>Coverage starts<input type="date" name="plan_start" value="{{with .Vehicle.Plan.Start}}{{iso .}}{{end}}"></label>
+      <label>Coverage ends<input type="date" name="plan_end" value="{{with .Vehicle.Plan.End}}{{iso .}}{{end}}"></label>
+    </fieldset>
+
     <label class="full">
       Notes
       <textarea name="notes">{{.Vehicle.Notes}}</textarea>

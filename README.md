@@ -104,6 +104,12 @@ alone still allows recall checks and dismissals. Migration 014 guards
 archive operations during rolling updates and is compatible with older
 binaries. Leave it in place while any current sender is running.
 
+Run migrations 015 and 016 before serving Scenic. Keep these additive columns
+during an application rollback. Scenic vehicle and record forms post under
+`/scenic/` so an older replica cannot silently discard new fields. A request
+that reaches an older replica can return 404 during rollout. Reload the form
+after rollout completes and retry. Existing forms still work on newer replicas.
+
 `/app/carma-reminders --check-recalls` runs the recall check once for every vehicle
 due one, without sending email.
 
@@ -245,6 +251,21 @@ Prometheus scrapes it over the private overlay network. The listener exports:
 
 ## Features
 
+- **Scenic covers** use bundled artwork for matching vehicles. The automatic
+  choice falls back to the saved photo, then to a forest road. Choose another
+  scene or use the original photo in **Edit vehicle**. Switching scenes keeps
+  the original file. Uploading a replacement photo replaces that file.
+  **Make a custom scenic cover** prepares a prompt locally for use in an
+  external image generator. Carma needs no image service or API key.
+- **Costs → Warranty** compares one extended plan per vehicle. Enter its
+  one-time price and optional coverage dates in **Edit vehicle**. On a service
+  record, enter only your share in **Out-of-pocket cost**, including the
+  deductible. Enter zero for fully covered work. Record the provider’s share in
+  **Extended warranty paid**. The comparison counts payments on services in
+  the coverage window through today and subtracts the plan price once.
+  [Scenic and warranty details](docs/UI.md#scenic) cover missing costs and
+  the yearly breakdown.
+
 - **Vehicles** - manage the whole household garage; every allowlisted user sees
   and edits the same vehicles. A one-field mileage update on each dashboard card
   and vehicle page keeps mileage reminders current and records every reading.
@@ -292,7 +313,9 @@ Traefik route, and deploy hook will live in `home_swarm` as usual.
 | [docs/UI.md](docs/UI.md) | User flows, screen wireframes, HTMX interaction notes |
 | [docs/mockups/](docs/mockups/) | Visual mockups of the key screens |
 
-## Design preview
+## Original design concepts
+
+The original wireframes below predate the [Scenic interface](docs/UI.md#scenic).
 
 ![Garage dashboard](docs/mockups/01-garage-dashboard.png)
 

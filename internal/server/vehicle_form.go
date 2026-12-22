@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bitofbytes-io/carma/internal/model"
 	"github.com/bitofbytes-io/carma/internal/reminder"
@@ -84,6 +85,12 @@ func vehicleFromForm(request *http.Request) (model.Vehicle, string) {
 		Notes:        strings.TrimSpace(request.FormValue("notes")),
 	}
 	msg := ""
+	switch cover := request.FormValue("cover"); cover {
+	case "", "forest", "desert", "coast", "photo":
+		vehicle.Cover = cover
+	default:
+		msg = "Choose a cover from the list."
+	}
 	if vehicle.Nickname == "" {
 		msg = "Nickname is required."
 	}
@@ -100,6 +107,27 @@ func vehicleFromForm(request *http.Request) (model.Vehicle, string) {
 	var err error
 	if vehicle.CurrentOdometer, err = optionalMileage(request.FormValue("current_odometer")); err != nil && msg == "" {
 		msg = "Current odometer must be a nonnegative whole number."
+	}
+	if raw := strings.TrimSpace(request.FormValue("plan_price")); raw != "" {
+		cents, err := model.ParseCents(raw)
+		if err == nil {
+			vehicle.Plan.Price = &cents
+		} else if msg == "" {
+			msg = "Plan price must be a non-negative amount with at most two decimals."
+		}
+	}
+	for field, target := range map[string]**time.Time{"plan_start": &vehicle.Plan.Start, "plan_end": &vehicle.Plan.End} {
+		if raw := request.FormValue(field); raw != "" {
+			d, err := time.Parse(time.DateOnly, raw)
+			if err == nil && d.Year() > 0 {
+				*target = &d
+			} else if msg == "" {
+				msg = "Enter valid coverage dates."
+			}
+		}
+	}
+	if msg == "" && vehicle.Plan.Start != nil && vehicle.Plan.End != nil && vehicle.Plan.End.Before(*vehicle.Plan.Start) {
+		msg = "Coverage cannot end before it starts."
 	}
 	return vehicle, msg
 }

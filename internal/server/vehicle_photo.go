@@ -28,6 +28,10 @@ func (s *Server) invalidVehicle(w http.ResponseWriter, r *http.Request, v model.
 func (s *Server) savePhoto(w http.ResponseWriter, r *http.Request, v model.Vehicle, editing bool) (string, bool) {
 	file, _, err := r.FormFile("photo")
 	if errors.Is(err, http.ErrMissingFile) {
+		if v.Cover == "photo" && v.PhotoKey == "" {
+			s.vehicleFormError(w, r, v, editing, "Upload a photo or select a scenic cover.")
+			return "", false
+		}
 		return "", true
 	}
 	if err != nil {

@@ -1,17 +1,18 @@
 {{define "content"}}
+{{if .Home}}<div id="featured">{{template "featured-summary" .}}</div>{{end}}
 <section class="card attention" id="attention">
   {{template "attention-body" .}}
 </section>
 <section class="card">
   <div class="section-head">
-    <h1>Garage</h1>
+    <h2>{{if eq .View "garage"}}Vehicles{{else}}My garage{{end}}</h2>
     <div>
       <a class="secondary" href="/records">All records</a> <a class="secondary" href="/vehicles/archived">Archived</a>
-      <a class="primary" href="/vehicles/new">＋ Add vehicle</a>
+      <a class="primary" href="/vehicles/new">{{template "icon" "plus"}}Add vehicle</a>
     </div>
   </div>
   {{if .Vehicles}}
-    <div class="vehicle-grid">
+    <div class="vehicle-grid" {{if .Home}}hx-headers='{"X-Carma-Featured":"{{.Vehicle.ID}}"}'{{end}}>
       {{range .Vehicles}}{{template "vehicle-card" (odometerForm . "dashboard")}}{{end}}
     </div>
   {{else}}
@@ -27,9 +28,15 @@
 </section>
 {{end}}
 
+{{define "featured-summary"}}
+{{if .SpotlightUnavailable}}
+  <p class="card" role="status">Summary unavailable. <a href="#attention">Garage alerts · <span id="alert-count">{{template "alert-count" .}}</span></a></p>
+{{else}}{{template "summary" .}}{{end}}
+{{end}}
+
 {{define "attention-body"}}
 <div class="section-head">
-  <h1>Needs attention</h1>
+  <h2>Needs attention</h2>
 </div>
 {{if or .RecallAlerts .Attention}}
   {{range .RecallAlerts}}
@@ -41,10 +48,10 @@
     </a>
   {{end}}
   {{range .Attention}}
-    <a class="attention-row" href="/vehicles/{{.Reminder.VehicleID}}">
+    <a class="attention-row" href="/vehicles/{{.Reminder.VehicleID}}/reminders#task-{{.Reminder.ID}}">
       <span class="dot {{.Status}}"></span>
       <strong class="status {{.Status}}">{{if eq .Status "overdue"}}OVERDUE{{else}}DUE SOON{{end}}</strong>
-      <span>· {{.Reminder.VehicleName}} · {{.Reminder.ServiceTypeName}}{{if .Detail}} · {{.Detail}}{{end}}</span>
+      <span>· {{.Reminder.VehicleName}} · {{.Reminder.ServiceTypeName}}{{if .DueDate}} · Due {{date .DueDate}}{{end}}{{if and .Detail (or (not .DueDate) (not .MilesLeft))}} · {{.Detail}}{{end}}</span>
       <span class="chevron">›</span>
     </a>
   {{end}}
@@ -53,59 +60,16 @@
 {{end}}
 {{end}}
 
-{{/* The next 12 months of reminders, by vehicle, with dates and costs estimated from mileage and past records. */}}
-{{define "forecast-body"}}
-<div class="section-head">
-  <h2>Next 12 months</h2>
-  {{if .Forecast.Items}}<p class="forecast-total">{{if .Forecast.Priced}}≈ {{cents .Forecast.TotalCents}}{{else}}No costs estimated{{end}}</p>{{end}}
-</div>
-{{if .Forecast.Items}}
-  {{range .Forecast.Vehicles}}
-    <div class="forecast-vehicle">
-      <div class="forecast-vehicle-head">
-        <h3><a href="/vehicles/{{.VehicleID}}">{{.VehicleName}}</a></h3>
-        {{if .Priced}}<span class="muted">≈ {{cents .TotalCents}}{{if .Unlisted}} · includes {{.Unlisted}} more not listed{{end}}</span>{{end}}
-      </div>
-      <ul class="forecast-list">
-        {{range .Items}}
-          <li class="forecast-row">
-            <span class="forecast-date">{{if .Overdue}}<strong class="status overdue">Overdue</strong>{{else}}{{date .On}}{{end}}</span>
-            <span class="forecast-service">{{.Reminder.ServiceTypeName}}</span>
-            <span class="forecast-cost">{{if .CostCents}}≈ {{money .CostCents}}{{else}}<span class="muted">No cost history</span>{{end}}</span>
-          </li>
-        {{end}}
-      </ul>
-    </div>
-  {{end}}
-{{else}}
-  <p class="muted">Nothing is expected in the next 12 months.</p>
-{{end}}
-{{if .Forecast.Unpriced}}
-  <p class="muted forecast-note">{{.Forecast.Unpriced}} {{if eq .Forecast.Unpriced 1}}service has{{else}}services have{{end}} no past cost to average, so {{if eq .Forecast.Unpriced 1}}it is{{else}}they are{{end}} left out of the totals.</p>
-{{end}}
-{{if .Forecast.Undated}}
-  <p class="muted forecast-note">{{.Forecast.Undated}} mileage {{if eq .Forecast.Undated 1}}reminder needs{{else}}reminders need{{end}} more mileage history before {{if eq .Forecast.Undated 1}}it{{else}}they{{end}} can be dated.</p>
-{{end}}
-{{if .Forecast.Unlisted}}
-  <p class="muted forecast-note">The totals also include {{.Forecast.Unlisted}} later {{if eq .Forecast.Unlisted 1}}repeat{{else}}repeats{{end}} of frequent services that {{if eq .Forecast.Unlisted 1}}isn't{{else}}aren't{{end}} listed.</p>
-{{end}}
-{{if .Forecast.Items}}<p class="muted forecast-note">Dates follow each vehicle's recent driving. Costs are the average of its past records of the same service type.</p>{{end}}
-{{end}}
-
 {{/* Takes a ui.OdometerForm. The mileage form sits outside the card link so it can be used without navigating. */}}
 {{define "vehicle-card"}}
 <div class="vehicle-card" id="vehicle-card-{{.Vehicle.ID}}">
   {{with .Vehicle}}
     <a class="vehicle-link" href="/vehicles/{{.ID}}">
-      {{if .PhotoKey}}
-        <img src="/vehicles/{{.ID}}/photo" alt="{{.Nickname}}">
-      {{else}}
-        <div class="photo-placeholder">🚙</div>
-      {{end}}
+      <img src="{{cover .}}" loading="lazy" alt="">
       <div class="vehicle-body">
         <h2>{{.Nickname}}</h2>
         <p class="muted">{{if .Year}}{{.Year}}{{end}} {{.Make}} {{.Model}}</p>
-        <p>◴ {{num .LatestOdometer}} {{if .LatestOdometer}}mi{{end}}</p>
+        <p>{{template "icon" "gauge"}} {{num .LatestOdometer}} {{if .LatestOdometer}}mi{{end}}</p>
         {{if .LastRecord}}
           <p class="last">Last: {{.LastRecord.ServiceTypeName}} · {{date .LastRecord.OccurredOn}}</p>
         {{else}}
@@ -114,13 +78,23 @@
       </div>
     </a>
   {{end}}
-  {{template "odometer-form" .}}
+  <details class="quick-edit" {{if .Error}}open{{end}}>
+    <summary>{{template "icon" "pen"}} Update mileage</summary>
+    {{template "odometer-form" .}}
+  </details>
 </div>
 {{end}}
 
 {{/* htmx response to a dashboard mileage update: the new card, plus the attention list swapped out of band. */}}
 {{define "odometer-update"}}
 {{template "vehicle-card" .OdometerForm}}
+<div hx-swap-oob="innerHTML:#alert-bell">{{template "alert-bell" .}}</div>
+{{if .HasVehicle}}
+  <div hx-swap-oob="innerHTML:#featured">{{template "featured-summary" .}}</div>
+  <div hx-swap-oob="innerHTML:#featured-mileage">{{template "mileage" .}}</div>
+{{else if eq .View "featured"}}
+  <div hx-swap-oob="innerHTML:#alert-count">{{template "alert-count" .}}</div>
+{{end}}
 <div hx-swap-oob="innerHTML:#attention">
   {{template "attention-body" .}}
 </div>

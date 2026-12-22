@@ -1,6 +1,44 @@
 {{define "content"}}
 <section class="card reminders-card">
-  <div class="section-head"><h1>Reminders · {{.Vehicle.Nickname}}</h1><a class="secondary" href="/vehicles/{{.Vehicle.ID}}">Back to vehicle</a></div>
+  {{$rules:=or .Error (eq .View "rules")}}
+  <div class="section-head">
+    <div class="switches">
+      <a href="?" {{if not $rules}}aria-current="page"{{end}}>Upcoming</a>
+      <a href="?view=rules" {{if $rules}}aria-current="page"{{end}}>Reminders</a>
+    </div>
+    <a class="primary" href="?view=rules#add-reminder">{{template "icon" "plus"}}Add reminder</a>
+  </div>
+  {{if not $rules}}
+    <div class="split schedule">
+      <div>
+        {{range .Upcoming}}
+          <a class="entry" href="#task-{{.Reminder.ID}}">{{template "task" .}}{{template "icon" "next"}}</a>
+        {{else}}
+          <p class="empty-row">Nothing due yet. <a href="?view=rules">Manage reminders</a></p>
+        {{end}}
+      </div>
+      <div>
+        {{range .Upcoming}}
+          <section class="panel task" id="task-{{.Reminder.ID}}">
+            <div class="section-head"><span class="symbol">{{template "icon" (serviceIcon .Reminder.ServiceTypeName)}}</span><span class="status {{.Status}}">{{if eq .Status "ok"}}Scheduled{{else}}{{.Status}}{{end}}</span></div>
+            <h2>{{.Reminder.ServiceTypeName}}</h2>
+            {{if .Detail}}<p>{{if .DueDate}}Mileage estimate · {{end}}{{.Detail}}</p>{{end}}
+            <dl class="facts">
+              {{with .DueDate}}<div><dt>Due date</dt><dd>{{date .}}</dd></div>{{end}}
+              {{with .DueMileage}}<div><dt>Due at</dt><dd>{{digits .}} mi</dd></div>{{end}}
+              {{with .Reminder.IntervalMonths}}<div><dt>Time interval</dt><dd>{{.}} months</dd></div>{{end}}
+              {{with .Reminder.IntervalMiles}}<div><dt>Mileage interval</dt><dd>{{digits .}} mi</dd></div>{{end}}
+            </dl>
+            <div class="tools">
+              <a class="primary" href="/vehicles/{{$.Vehicle.ID}}/records/new?type={{.Reminder.ServiceTypeID}}">{{template "icon" "plus"}}Log service</a>
+              <a class="secondary" href="?view=rules#reminder-{{.Reminder.ID}}">Edit or snooze</a>
+            </div>
+          </section>
+        {{end}}
+      </div>
+    </div>
+  {{end}}
+  <div {{if not $rules}}hidden{{end}}>
   {{template "reminder-list" .}}
   <p class="muted reminder-help">
     A new reminder starts from the date you add it and the vehicle's mileage as of today. Records dated later don't
@@ -8,6 +46,7 @@
     Snooze hides a reminder until a date or mileage. Logging that service clears the snooze, on the service date if it
     is dated ahead. The 12-month forecast still counts a snoozed service, from when the snooze ends.
   </p>
+  </div>
 </section>
 {{end}}
 
@@ -57,7 +96,7 @@
             {{if $editing}}{{checked ($.ReminderInput.Has "enabled")}}{{else}}{{checked .Reminder.Enabled}}{{end}} hx-post="/vehicles/{{$.Vehicle.ID}}/reminders" hx-include="closest form"
             hx-target="#reminder-list" hx-swap="outerHTML">
         </label>
-        {{if .Detail}}<p class="reminder-detail muted">{{.Detail}}</p>{{end}}
+        {{if .Detail}}<p class="reminder-detail muted">{{if .DueDate}}Due {{date .DueDate}} · {{end}}{{.Detail}}</p>{{end}}
       </form>
       <div class="reminder-actions">
         <button class="secondary" type="submit" form="reminder-{{.Reminder.ID}}">Save</button>
@@ -99,7 +138,7 @@
     <p class="empty-row muted">No reminders configured yet.</p>
     {{end}}
   </div>
-  <div class="add-reminder-section">
+  <div class="add-reminder-section" id="add-reminder">
     <h2>Add reminder</h2>
     {{$adding := and .ReminderInput (not (.ReminderInput.Has "edit"))}}
     <form method="post" action="/vehicles/{{.Vehicle.ID}}/reminders" class="add-reminder-form"

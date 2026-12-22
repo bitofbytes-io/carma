@@ -16,13 +16,14 @@ type Session struct {
 	UserAgent, IPAddress string
 }
 type Vehicle struct {
-	ID                                                    uuid.UUID
-	Nickname                                              string
-	Year                                                  *int
-	Make, Model, Trim, VIN, LicensePlate, PhotoKey, Notes string
-	ArchivedAt                                            *time.Time
-	CreatedAt, UpdatedAt                                  time.Time
-	CurrentOdometer                                       *int64
+	Plan                                                         ExtendedPlan
+	ID                                                           uuid.UUID
+	Nickname                                                     string
+	Year                                                         *int
+	Make, Model, Trim, VIN, LicensePlate, PhotoKey, Cover, Notes string
+	ArchivedAt                                                   *time.Time
+	CreatedAt, UpdatedAt                                         time.Time
+	CurrentOdometer                                              *int64
 	// CurrentOdometerOn is the calendar date CurrentOdometer was recorded,
 	// stored when the mileage is written so it can feed mileage projections.
 	CurrentOdometerOn *time.Time
@@ -30,6 +31,9 @@ type Vehicle struct {
 	// LastRecord, set by ListVehicles, holds only the latest record's
 	// OccurredOn and ServiceTypeName.
 	LastRecord *Record
+	// On update, older forms omit these controls. Preserve the locked row
+	// rather than treating an omitted field as an explicit clear.
+	KeepCover, KeepPlanPrice, KeepPlanStart, KeepPlanEnd bool
 }
 type ServiceType struct {
 	ID        uuid.UUID
@@ -38,6 +42,7 @@ type ServiceType struct {
 	CreatedAt time.Time
 }
 type Record struct {
+	PlanPaidCents                               *int64
 	ID, VehicleID, ServiceTypeID, CreatedBy     uuid.UUID
 	VehicleName, ServiceTypeName, CreatedByName string
 	OccurredOn                                  time.Time
@@ -49,6 +54,7 @@ type Record struct {
 	WarrantyUntilMiles   *int64
 	CreatedAt, UpdatedAt time.Time
 	AttachmentCount      int
+	KeepPlanPaid         bool // update from an older form without a payout field
 }
 type Attachment struct {
 	ID, RecordID                              uuid.UUID
@@ -84,6 +90,7 @@ type Reminder struct {
 }
 
 type RecordQuery struct {
+	Limit         int // Zero returns all matching records.
 	VehicleID     *uuid.UUID
 	Search        string
 	ServiceTypeID *uuid.UUID

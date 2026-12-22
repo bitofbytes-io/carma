@@ -1,34 +1,92 @@
-{{/* Shared by every page. Pages that render "records-section" set .RecordsURL and define "records-heading" and "records-filter-actions". */}}
 {{define "records-section"}}
 <section class="card records-card" id="records-section">
-  <div class="section-head">
-    {{template "records-heading" .}}
+  <div class="toolbar">
+    <form method="get" class="filters" hx-get="{{.RecordsURL}}" hx-trigger="submit, input changed delay:300ms target:#records-search"
+      hx-target="#records-section" hx-swap="outerHTML" hx-push-url="true">
+      {{if .HasVehicle}}<input type="hidden" name="view" value="records">{{end}}
+      <label class="search">{{template "icon" "search"}}<input id="records-search" name="q" aria-label="Search records" placeholder="Search records…" value="{{.Params.Get "q"}}"></label>
+      <details class="menu" id="filter-options">
+        <summary class="secondary">{{template "icon" "tune"}}Filters{{if or (.Params.Get "type") (.Params.Get "from") (.Params.Get "to") (.Params.Get "sort") (.Params.Get "direction")}} •{{end}}</summary>
+        <div class="popover">
+          <select id="filter-type" name="type" aria-label="Filter by service type">
+            <option value="">All types</option>
+            {{range .Types}}<option value="{{.ID}}" {{selected .ID.String ($.Params.Get "type")}}>{{.Name}}</option>{{end}}
+          </select>
+          <label>From<input id="filter-from" type="date" name="from" value="{{.Params.Get "from"}}" aria-label="From date"></label>
+          <label>To<input id="filter-to" type="date" name="to" value="{{.Params.Get "to"}}" aria-label="To date"></label>
+          <select id="filter-sort" name="sort" aria-label="Sort records by">
+            <option value="date">Date</option>
+            <option value="mileage" {{selected "mileage" (.Params.Get "sort")}}>Mileage</option>
+            <option value="cost" {{selected "cost" (.Params.Get "sort")}}>Cost</option>
+          </select>
+          <select id="filter-direction" name="direction" aria-label="Sort direction">
+            <option value="desc">Newest/highest</option>
+            <option value="asc" {{selected "asc" (.Params.Get "direction")}}>Oldest/lowest</option>
+          </select>
+          <div class="tools"><button class="primary">Apply</button><a href="{{.RecordsURL}}{{if .HasVehicle}}?view=records{{end}}">Reset</a></div>
+        </div>
+      </details>
+    </form>
+    <details class="menu">
+      <summary class="secondary">{{template "icon" "download"}}Export</summary>
+      <div class="popover">
+        <a href="{{.RecordsURL}}/export.csv?{{query .Params}}">Export CSV</a>
+        <a href="{{.RecordsURL}}/export.xlsx?{{query .Params}}">Export XLSX</a>
+        {{if .HasVehicle}}<a href="/vehicles/{{.Vehicle.ID}}/history/print">Print history</a>{{end}}
+      </div>
+    </details>
+    {{if .HasVehicle}}<a class="primary" href="/vehicles/{{.Vehicle.ID}}/records/new">{{template "icon" "plus"}}Log service</a>{{end}}
   </div>
-  <form method="get" class="filters" hx-get="{{.RecordsURL}}" hx-trigger="submit, input changed delay:300ms, change"
-    hx-target="#records-section" hx-swap="outerHTML" hx-push-url="true">
-    <input name="q" aria-label="Search records" placeholder="Search records…" value="{{.Params.Get "q"}}">
-    <select name="type" aria-label="Filter by service type">
-      <option value="">All types</option>
-      {{range .Types}}
-        <option value="{{.ID}}" {{selected .ID.String ($.Params.Get "type")}}>{{.Name}}</option>
+  <div class="split">
+    <div class="record-list" id="records-list">
+      {{if .Records}}
+        <div class="list-caption">
+          <small>{{.History.Records}} record{{if ne .History.Records 1}}s{{end}}{{with .History.TotalCents}} · {{cents .}} total{{end}}</small>
+          <button class="link" type="button" data-sort aria-label="Change sort order">
+            {{if eq (.Params.Get "sort") "cost"}}Cost{{else if eq (.Params.Get "sort") "mileage"}}Mileage{{else if eq (.Params.Get "direction") "asc"}}Oldest{{else}}Newest{{end}}
+            {{template "icon" "down"}}
+          </button>
+        </div>
       {{end}}
-    </select>
-    <input type="date" name="from" value="{{.Params.Get "from"}}" aria-label="From date">
-    <input type="date" name="to" value="{{.Params.Get "to"}}" aria-label="To date">
-    <select name="sort" aria-label="Sort records by">
-      <option value="date">Date</option>
-      <option value="mileage" {{selected "mileage" (.Params.Get "sort")}}>Mileage</option>
-      <option value="cost" {{selected "cost" (.Params.Get "sort")}}>Cost</option>
-    </select>
-    <select name="direction" aria-label="Sort direction">
-      <option value="desc">Newest/highest</option>
-      <option value="asc" {{selected "asc" (.Params.Get "direction")}}>Oldest/lowest</option>
-    </select>
-    <button class="secondary">Apply</button>
-    {{template "records-filter-actions" .}}
-  </form>
-  {{template "record-list" .}}
+      {{range .Records}}
+        <a class="record-row" href="/records/{{.ID}}">
+          <span class="symbol">{{template "icon" (serviceIcon .ServiceTypeName)}}</span>
+          <span class="grow">
+            <strong>{{.ServiceTypeName}}</strong>
+            <small>{{if not $.HasVehicle}}{{.VehicleName}} · {{end}}{{date .OccurredOn}}{{with .Vendor}} · {{.}}{{end}}{{with .OdometerMiles}} · {{digits .}} mi{{end}}</small>
+            {{if index $.WarrantyActive .ID}}<small class="warranty-badge">Under warranty until {{.WarrantyLimits}}</small>{{end}}
+          </span>
+          {{if .AttachmentCount}}<span class="muted" aria-label="Receipts attached">{{template "icon" "clip"}}</span>{{end}}
+          <b>{{money .CostCents}}</b>{{template "icon" "next"}}
+        </a>
+      {{else}}
+        <p class="empty-row">No records match this view.</p>
+      {{end}}
+    </div>
+    {{if .Records}}<aside class="panel record-preview" id="record-preview" aria-live="polite"></aside>{{end}}
+  </div>
 </section>
+{{end}}
+
+{{define "preview"}}
+<div class="section-head"><small>Record details</small><a href="/records/{{.Record.ID}}/edit">{{template "icon" "pen"}} Edit</a></div>
+<div class="section-head"><h2>{{.Record.ServiceTypeName}}</h2><h2>{{money .Record.CostCents}}</h2></div>
+<p class="muted">{{date .Record.OccurredOn}} · {{.Record.VehicleName}}</p>
+<dl class="record-facts">
+  <div><dt>Odometer</dt><dd>{{with .Record.OdometerMiles}}{{digits .}} mi{{else}}—{{end}}</dd></div>
+  <div><dt>Vendor</dt><dd>{{or .Record.Vendor "—"}}</dd></div>
+  {{with .Record.PlanPaidCents}}<div><dt>Extended warranty paid</dt><dd>{{cents .}}</dd></div>{{end}}
+  {{with .Record.Notes}}<div><dt>Notes</dt><dd>{{.}}</dd></div>{{end}}
+</dl>
+{{with .Attachments}}{{with index . 0}}
+  <a class="proof" href="/attachments/{{.ID}}">
+    {{if eq .ContentType "application/pdf"}}{{template "icon" "receipt"}} View PDF{{else}}<img src="/attachments/{{.ID}}" alt="{{.OriginalFilename}}">{{end}}
+  </a>
+{{end}}{{end}}
+<div class="tools">
+  <a href="/records/{{.Record.ID}}" class="secondary">Full record &amp; receipts</a>
+  <a href="/vehicles/{{.Record.VehicleID}}/records/new?from={{.Record.ID}}">{{template "icon" "redo"}} Log again</a>
+</div>
 {{end}}
 
 {{/* Quick mileage update. On the dashboard htmx swaps the whole vehicle card; on the vehicle page it swaps the form. */}}
@@ -44,39 +102,6 @@
     <p class="odometer-error" role="alert">{{.Error}}</p>
   {{end}}
 </form>
-{{end}}
-
-{{define "records-export"}}
-<span class="export-links">
-  <a class="secondary" href="{{.RecordsURL}}/export.csv?{{query .Params}}">⇩ Export CSV</a>
-  <a class="secondary" href="{{.RecordsURL}}/export.xlsx?{{query .Params}}">⇩ Export XLSX</a>
-</span>
-{{end}}
-
-{{define "record-list"}}
-<div class="record-list" id="records-list">
-  <div class="record-row header">
-    <span>Date</span>
-    <span>Service type</span>
-    <span>Mileage</span>
-    <span>Cost</span>
-    <span></span>
-  </div>
-  {{range .Records}}
-    <a class="record-row" href="/records/{{.ID}}">
-      <span data-label="Date">{{date .OccurredOn}}</span>
-      <strong data-label="Service">
-        {{- .ServiceTypeName -}}
-        {{if index $.WarrantyActive .ID}} <small class="warranty-badge">Under warranty until {{.WarrantyLimits}}</small>{{end -}}
-      </strong>
-      <span data-label="Mileage">{{num .OdometerMiles}}</span>
-      <span data-label="Cost">{{money .CostCents}}</span>
-      <span>{{if .AttachmentCount}}📎 {{.AttachmentCount}}{{end}}</span>
-    </a>
-  {{else}}
-    <p class="empty-row">No records match this view.</p>
-  {{end}}
-</div>
 {{end}}
 
 {{/* Each history page defines "history-vehicle-facts" for its VIN and odometer display. */}}

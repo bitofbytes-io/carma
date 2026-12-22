@@ -22,6 +22,15 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 	data.Vehicle = vehicle
+	data.Today = today
+	switch data.View {
+	case "records", "costs", "forecast", "details", "warranty":
+	default:
+		data.View = ""
+		if len(data.Params) > 0 {
+			data.View = "records"
+		}
+	}
 	data.WarrantyActive = warrantyActive(data.Records, vehicle, today)
 	if partial {
 		s.renderNamed(response, "vehicle", "records-section", data)
@@ -65,6 +74,17 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 	} else if data.Reminders, err = s.evaluateReminders(request.Context(), reminders, today); err != nil {
 		s.fail(response, err)
 		return
+	}
+	if data.View == "warranty" || data.View == "costs" {
+		data.PlanSummary = vehicle.Plan.ComparePlan(data.Records, today)
+	}
+	if data.View == "forecast" {
+		averages, err := s.store.ServiceCostAverages(request.Context(), []uuid.UUID{vehicle.ID}, today)
+		if err != nil {
+			s.fail(response, err)
+			return
+		}
+		data.Forecast = reminder.BuildForecast(data.Reminders, averages, today)
 	}
 	s.render(response, 200, "vehicle", data)
 }

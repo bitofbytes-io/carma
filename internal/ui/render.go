@@ -23,6 +23,10 @@ type Renderer struct{ pages map[string]*template.Template }
 
 // PageData supplies the base layout and the fields used by each page.
 type PageData struct {
+	SpotlightUnavailable                bool
+	PlanSummary                         model.PlanSummary
+	Page, View                          string
+	Today                               time.Time
 	Title, Error, Redirect, RecordsURL  string
 	MaxUploadBytes                      int64
 	Authenticated, Development, Editing bool
@@ -124,7 +128,7 @@ func PerMile(c *model.CostPerMile) string {
 func NewWithAssets(assetURL func(name string) string) (*Renderer, error) {
 	r := &Renderer{pages: map[string]*template.Template{}}
 	names := []string{"login", "dashboard", "vehicle-form", "vehicle", "record-form", "record", "reminders", "records", "archived", "odometer", "history", "history-print"}
-	common, err := template.New("base.html").Funcs(funcs(assetURL)).ParseFS(files, "templates/base.html", "templates/partials.html")
+	common, err := template.New("base.html").Funcs(funcs(assetURL)).ParseFS(files, "templates/base.html", "templates/partials.html", "templates/scenic.html", "templates/icons.html")
 	if err != nil {
 		return nil, err
 	}
@@ -143,6 +147,29 @@ func NewWithAssets(assetURL func(name string) string) (*Renderer, error) {
 
 func funcs(assetURL func(name string) string) template.FuncMap {
 	return template.FuncMap{
+		"coverCatalog": func() map[string]string {
+			urls := make(map[string]string, len(scenicCatalog))
+			for key, scene := range scenicCatalog {
+				urls[key] = assetURL("scenic/" + scene + ".webp")
+			}
+			return urls
+		},
+		"autoCover": func(v model.Vehicle, editing bool) string {
+			v.Cover = ""
+			if !editing {
+				v.PhotoKey = ""
+			}
+			return coverURL(v, assetURL)
+		},
+		"digits":      model.GroupDigits,
+		"serviceIcon": serviceIcon,
+		"cover":       func(v model.Vehicle) string { return coverURL(v, assetURL) },
+		"initial": func(name string) string {
+			for _, letter := range strings.TrimSpace(name) {
+				return strings.ToUpper(string(letter))
+			}
+			return "?"
+		},
 		"date": func(t time.Time) string { return t.Format("Jan 2, 2006") },
 		"iso":  func(t time.Time) string { return t.Format("2006-01-02") },
 		"money": func(v *int64) string {
@@ -198,6 +225,10 @@ func (r *Renderer) RenderNamed(w io.Writer, page, name string, data any) error {
 	t := r.pages[page]
 	if t == nil {
 		return fmt.Errorf("unknown page %s", page)
+	}
+	if pageData, ok := data.(PageData); ok {
+		pageData.Page = page
+		data = pageData
 	}
 	return t.ExecuteTemplate(w, name, data)
 }
