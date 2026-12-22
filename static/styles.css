@@ -423,12 +423,10 @@ button,
   position: relative;
   max-width: 100%;
 }
-.menu summary,
-.quick-edit summary {
+.menu summary {
   list-style: none;
 }
-.menu summary::-webkit-details-marker,
-.quick-edit summary::-webkit-details-marker {
+.menu summary::-webkit-details-marker {
   display: none;
 }
 .popover {
@@ -463,6 +461,18 @@ button,
 }
 .popover :is(a, .link):hover {
   background: var(--file-bg);
+}
+.popover .vehicle-choice {
+  width: 100%;
+  text-align: left;
+}
+.vehicle-choice[aria-current] {
+  background: var(--file-bg);
+  font-weight: 700;
+}
+.vehicle-choice[aria-current]::after {
+  content: "✓";
+  margin-left: auto;
 }
 .popover .odometer-form {
   padding: 4px;
@@ -632,6 +642,9 @@ main > .fold + .card {
   background: var(--status, var(--muted));
   border-radius: 50%;
 }
+.attention:not(:target):has(.muted):not(:has(.attention-row)) {
+  display: none;
+}
 .attention-row {
   display: flex;
   gap: 12px;
@@ -698,19 +711,8 @@ main > .fold + .card {
 .vehicle-body p {
   margin: 4px 0;
 }
-.vehicle-body .last {
-  color: var(--muted);
-  font-size: 13px;
-}
-.quick-edit,
 .restore-form {
   margin: 12px 18px 16px;
-}
-.quick-edit summary {
-  font-size: 13px;
-}
-.quick-edit[open] form {
-  margin-top: 9px;
 }
 .original,
 .upload-preview {
@@ -2094,7 +2096,13 @@ input[type="date"]::-webkit-datetime-edit {
     align-self: center;
   }
 }
+@media (width > 960px) {
+  .foot .compact-details {
+    display: none;
+  }
+}
 @media (max-width: 960px) {
+  .foot .wide-recalls,
   .hero-cta .secondary {
     display: none;
   }

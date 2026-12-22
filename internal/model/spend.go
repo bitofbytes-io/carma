@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // SpendSummary is what a vehicle's service records cost this year through
@@ -103,4 +105,13 @@ func AddCents(a, b int64) int64 {
 		}
 	}
 	return a + b
+}
+
+// VehicleSpend aggregates owner payments for one vehicle, including archived history.
+type VehicleSpend struct {
+	ID                             uuid.UUID
+	Nickname                       string
+	Archived                       bool
+	Records, PricedRecords         int
+	YearToDateCents, LifetimeCents int64
 }

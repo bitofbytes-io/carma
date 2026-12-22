@@ -13,24 +13,18 @@ import (
 )
 
 func (s *Server) dashboard(response http.ResponseWriter, request *http.Request) {
-	// The garage cards, attention list, and forecast share one household date.
+	// The selected vehicle, attention list, and forecast share one household date.
 	today := s.today()
 	vehicles, err := s.store.ListVehicles(request.Context(), false, today)
 	if err != nil {
 		s.fail(response, err)
 		return
 	}
-	// The garage lists the same active vehicles as the navigation.
-	data := s.pageData(request, "Garage", vehicles)
-	data.Vehicles = vehicles
-	if data.View != "garage" {
-		data.View = ""
-	}
-	if len(vehicles) > 0 {
-		data.Vehicle = vehicles[0]
-		if data.View == "" {
-			s.trySpotlight(request.Context(), &data, today)
-		}
+	data := s.pageData(request, "Home", vehicles)
+	data.View = ""
+	data.Vehicle = data.SelectedVehicle()
+	if data.HasVehicle() {
+		s.trySpotlight(request.Context(), &data, today)
 	}
 	if err = s.loadAttention(request.Context(), &data, today); err != nil {
 		s.fail(response, err)

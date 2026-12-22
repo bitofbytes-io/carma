@@ -2,14 +2,18 @@
 
 ## Scenic
 
-The garage opens on the first active vehicle in nickname order. Use the year
-and make above the title to change vehicles. The account menu includes the
-garage, archived vehicles, and sign out. The bell opens household alerts.
-The four navigation links move below the image on phones.
+Home remembers the vehicle you choose in the menu above the title. Your
+choice follows your account across devices. A link to another vehicle or a
+receipt leaves your choice alone. If your choice is missing or archived,
+Home opens the first active vehicle by nickname. The vehicle menu also lets
+you add a vehicle or restore one from the archive.
 
-- **Garage** shows current mileage, recent service, upcoming work, and links
-  to vehicle details. The pencil opens the mileage form. The full garage
-  retains its vehicle cards, quick updates, recall alerts, and forecast.
+- **Home** shows mileage, recent service and upcoming work for one vehicle.
+  Use the pencil to record a reading. The bell links to reminders and recalls
+  for all active vehicles. Expand the household forecast for the next year.
+- **Records** and **Costs** each have an **All vehicles** option in the
+  vehicle menu. Combined history includes archived vehicles. Costs shows
+  year-to-date and all-time owner payments for each vehicle and in total.
 - **Records** shows the filtered count and total, service details, and receipt
   links. Search uses the last applied filters. Use Apply to change several
   filters or the sort order together. On phones, selecting a row opens the full record.

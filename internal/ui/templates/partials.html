@@ -89,11 +89,11 @@
 </div>
 {{end}}
 
-{{/* Quick mileage update. On the dashboard htmx swaps the whole vehicle card; on the vehicle page it swaps the form. */}}
+{{/* Quick mileage update. On the dashboard htmx swaps the mileage menu; on the vehicle page it swaps the form. */}}
 {{define "odometer-form"}}
 <form class="odometer-form" method="post" action="/vehicles/{{.Vehicle.ID}}/odometer"
   hx-post="/vehicles/{{.Vehicle.ID}}/odometer"
-  hx-target="{{if eq .Return "dashboard"}}#vehicle-card-{{.Vehicle.ID}}{{else}}this{{end}}" hx-swap="outerHTML">
+  hx-target="{{if eq .Return "dashboard"}}closest details{{else}}this{{end}}" hx-swap="outerHTML">
   <input type="hidden" name="return" value="{{.Return}}">{{if .Confirm}}<input type="hidden" name="confirm" value="1">{{end}}
   <input type="number" name="odometer_miles" min="0" step="1" inputmode="numeric" required placeholder="Current mileage"
     value="{{.Value}}" aria-label="Current mileage for {{.Vehicle.Nickname}}">

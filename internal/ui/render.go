@@ -23,6 +23,7 @@ type Renderer struct{ pages map[string]*template.Template }
 
 // PageData supplies the base layout and the fields used by each page.
 type PageData struct {
+	VehicleSpending                     []model.VehicleSpend
 	SpotlightUnavailable                bool
 	PlanSummary                         model.PlanSummary
 	Page, View                          string
@@ -127,7 +128,7 @@ func PerMile(c *model.CostPerMile) string {
 // "styles.css", at assetURL(name).
 func NewWithAssets(assetURL func(name string) string) (*Renderer, error) {
 	r := &Renderer{pages: map[string]*template.Template{}}
-	names := []string{"login", "dashboard", "vehicle-form", "vehicle", "record-form", "record", "reminders", "records", "archived", "odometer", "history", "history-print"}
+	names := []string{"login", "dashboard", "costs", "vehicle-form", "vehicle", "record-form", "record", "reminders", "records", "archived", "odometer", "history", "history-print"}
 	common, err := template.New("base.html").Funcs(funcs(assetURL)).ParseFS(files, "templates/base.html", "templates/partials.html", "templates/scenic.html", "templates/icons.html")
 	if err != nil {
 		return nil, err

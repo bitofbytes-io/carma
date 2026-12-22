@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const userCols = `id, oauth_provider, oauth_subject, email, display_name, avatar_url, created_at, updated_at, last_login_at`
+const userCols = `id, oauth_provider, oauth_subject, email, display_name, avatar_url, created_at, updated_at, last_login_at, last_vehicle_id`
 
 const userUpsertAdvisoryLockID int64 = 0x4341524d41555352 // "CARMAUSR"
 
@@ -19,7 +19,7 @@ func readUser(row pgx.Row, user *model.User) error {
 	return row.Scan(
 		&user.ID, &user.OAuthProvider, &user.OAuthSubject,
 		&user.Email, &user.DisplayName, &user.AvatarURL,
-		&user.CreatedAt, &user.UpdatedAt, &user.LastLoginAt,
+		&user.CreatedAt, &user.UpdatedAt, &user.LastLoginAt, &user.LastVehicleID,
 	)
 }
 
@@ -147,7 +147,7 @@ func (p *Postgres) FindSession(ctx context.Context, tokenHash string) (*model.Se
 		&session.CreatedAt, &session.UserAgent, &session.IPAddress,
 		&user.ID, &user.OAuthProvider, &user.OAuthSubject,
 		&user.Email, &user.DisplayName, &user.AvatarURL,
-		&user.CreatedAt, &user.UpdatedAt, &user.LastLoginAt,
+		&user.CreatedAt, &user.UpdatedAt, &user.LastLoginAt, &user.LastVehicleID,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, nil
@@ -169,4 +169,15 @@ func (p *Postgres) DeleteExpiredSessions(ctx context.Context, now time.Time) (in
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// SelectVehicle changes only the signed-in driver's preference. The dashboard
+// also checks active membership in case the vehicle is archived afterwards.
+func (p *Postgres) SelectVehicle(ctx context.Context, userID, vehicleID uuid.UUID) error {
+	tag, err := p.pool.Exec(ctx, `UPDATE users SET last_vehicle_id=$2
+		WHERE id=$1 AND EXISTS (SELECT 1 FROM vehicles WHERE id=$2 AND archived_at IS NULL)`, userID, vehicleID)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
 }

@@ -1,0 +1,1 @@
+ALTER TABLE users ADD COLUMN last_vehicle_id UUID REFERENCES vehicles(id) ON DELETE SET NULL;

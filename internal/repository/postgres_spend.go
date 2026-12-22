@@ -69,3 +69,29 @@ func (p *Postgres) ServiceCostAverages(ctx context.Context, vehicleIDs []uuid.UU
 	}
 	return averages, rows.Err()
 }
+
+// HouseholdSpend uses the same cost and date definitions as VehicleSpend.
+// Include every vehicle, even when no service has a known cost yet.
+func (p *Postgres) HouseholdSpend(ctx context.Context, today time.Time) ([]model.VehicleSpend, error) {
+	start := time.Date(today.Year(), time.January, 1, 0, 0, 0, 0, time.UTC)
+	rows, err := p.pool.Query(ctx, `SELECT v.id, v.nickname, v.archived_at IS NOT NULL,
+		count(r.id), count(r.cost_cents),
+		LEAST(COALESCE(sum(r.cost_cents) FILTER (WHERE r.occurred_on BETWEEN $1::date AND $2::date),0),$3)::bigint,
+		LEAST(COALESCE(sum(r.cost_cents),0),$3)::bigint
+		FROM vehicles v LEFT JOIN records r ON r.vehicle_id=v.id
+		GROUP BY v.id ORDER BY v.archived_at IS NOT NULL, lower(v.nickname), v.id`,
+		dateOnly(start), dateOnly(today), int64(math.MaxInt64))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []model.VehicleSpend
+	for rows.Next() {
+		var v model.VehicleSpend
+		if err := rows.Scan(&v.ID, &v.Nickname, &v.Archived, &v.Records, &v.PricedRecords, &v.YearToDateCents, &v.LifetimeCents); err != nil {
+			return nil, err
+		}
+		result = append(result, v)
+	}
+	return result, rows.Err()
+}

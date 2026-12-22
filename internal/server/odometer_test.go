@@ -27,7 +27,7 @@ func (f fixture) addReading(t *testing.T, v model.Vehicle, on time.Time, miles i
 	}
 }
 
-func TestOdometerUpdateFromDashboardSwapsCardAndAttention(t *testing.T) {
+func TestOdometerUpdateFromDashboardSwapsMileageAndAttention(t *testing.T) {
 	f := setup(t)
 	v := createVehicle(t, f)
 	oil := serviceTypeNamed(t, f, "Oil change")
@@ -36,7 +36,7 @@ func TestOdometerUpdateFromDashboardSwapsCardAndAttention(t *testing.T) {
 
 	dashboard := f.do(t, http.MethodGet, "/", nil, "")
 	body := dashboard.Body.String()
-	for _, want := range []string{`id="attention"`, `id="vehicle-card-` + v.ID.String() + `"`, `hx-post="/vehicles/` + v.ID.String() + `/odometer"`, `hx-target="#vehicle-card-` + v.ID.String() + `"`, `name="odometer_miles"`, "Nothing needs attention right now"} {
+	for _, want := range []string{`id="attention"`, `class="menu mileage"`, `hx-post="/vehicles/` + v.ID.String() + `/odometer"`, `hx-target="closest details"`, `name="odometer_miles"`, "Nothing needs attention right now"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("dashboard missing %s: %s", want, body)
 		}
@@ -47,7 +47,7 @@ func TestOdometerUpdateFromDashboardSwapsCardAndAttention(t *testing.T) {
 	if response.Code != http.StatusOK || strings.Contains(body, "<html") {
 		t.Fatalf("status=%d body=%s", response.Code, body)
 	}
-	for _, want := range []string{`id="vehicle-card-` + v.ID.String() + `"`, "15200 mi", `hx-swap-oob="innerHTML:#attention"`, "OVERDUE"} {
+	for _, want := range []string{`class="menu mileage"`, "15200 mi", `hx-swap-oob="innerHTML:#attention"`, "OVERDUE"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("htmx response missing %s: %s", want, body)
 		}
@@ -262,7 +262,7 @@ func TestOdometerUpdateFromVehiclePage(t *testing.T) {
 	}
 }
 
-func TestOdometerErrorKeepsCardAtRequestDate(t *testing.T) {
+func TestOdometerErrorKeepsMileageAtRequestDate(t *testing.T) {
 	f := setup(t)
 	v := createVehicleWithOdometer(t, f, "Wagon", "10000")
 	f.recordOn(t, v, serviceTypeNamed(t, f, "Oil change"), f.s.today().AddDate(0, 0, 1), i64p(16000), nil)

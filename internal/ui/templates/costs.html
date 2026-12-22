@@ -1,0 +1,35 @@
+{{define "content"}}
+<section class="card spend">
+  <div class="section-head">
+    <h2>Spending</h2>
+    <a href="/records">All records {{template "icon" "arrow"}}</a>
+  </div>
+  <dl class="spend-totals">
+    <div><dt>{{.SpendYear}} so far</dt><dd>{{cents .Spend.YearToDateCents}}</dd></div>
+    <div><dt>All time</dt><dd>{{cents .Spend.LifetimeCents}}</dd></div>
+    <div><dt>Records with a cost</dt><dd>{{.Spend.PricedRecords}}</dd></div>
+  </dl>
+  {{if .VehicleSpending}}
+    <div class="spend-table-wrap">
+      <table class="spend-table">
+        <thead>
+          <tr><th scope="col">Vehicle</th><th scope="col" class="number">Priced records</th><th scope="col" class="number">{{.SpendYear}}</th><th scope="col" class="number">All time</th></tr>
+        </thead>
+        <tbody>
+          {{range .VehicleSpending}}
+            <tr>
+              <td><a href="/vehicles/{{.ID}}?view=costs">{{.Nickname}} {{template "icon" "arrow"}}</a>{{if .Archived}} <small>Archived</small>{{end}}</td>
+              <td class="number">{{.PricedRecords}} of {{.Records}}</td>
+              <td class="number">{{if .PricedRecords}}{{cents .YearToDateCents}}{{else}}—{{end}}</td>
+              <td class="number">{{if .PricedRecords}}{{cents .LifetimeCents}}{{else}}—{{end}}</td>
+            </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted spend-note">Includes your recorded service costs for active and archived vehicles. Warranty payments and plan prices are separate.</p>
+  {{else}}
+    <p class="empty-row">No vehicles yet. <a href="/vehicles/new">Add a vehicle</a></p>
+  {{end}}
+</section>
+{{end}}

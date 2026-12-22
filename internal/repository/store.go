@@ -35,8 +35,8 @@ type Store interface {
 	// household date asOf; ListVehicles also gives the service type and date
 	// of its last record by then. Records and mileage dated later are left out.
 	ListVehicles(ctx context.Context, archived bool, asOf time.Time) ([]model.Vehicle, error)
+	SelectVehicle(ctx context.Context, userID, vehicleID uuid.UUID) error
 	ListVehicleNames(context.Context) ([]model.Vehicle, error)
-	DashboardVehicle(ctx context.Context, id uuid.UUID, asOf time.Time) (model.Vehicle, error)
 	GetVehicle(ctx context.Context, id uuid.UUID, asOf time.Time) (model.Vehicle, error)
 	// CreateVehicle saves a new vehicle and its starter reminders in one
 	// transaction; each reminder is attached to the vehicle's ID.
@@ -91,6 +91,7 @@ type Store interface {
 	// VehicleSpend totals a vehicle's record costs from January 1 through
 	// today (a calendar date) and for all time, overall and by service type.
 	VehicleSpend(ctx context.Context, vehicleID uuid.UUID, today time.Time) (model.SpendSummary, error)
+	HouseholdSpend(context.Context, time.Time) ([]model.VehicleSpend, error)
 
 	// ServiceCostAverages returns the average cost of each service type's
 	// priced records dated no later than today, for the vehicles; the basis of

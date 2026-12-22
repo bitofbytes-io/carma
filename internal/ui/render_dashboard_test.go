@@ -10,15 +10,13 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestDashboardOdometerFormSitsOutsideCardLink(t *testing.T) {
+func TestDashboardHasOneMileageMenuAndNoVehicleGrid(t *testing.T) {
 	r := newTestRenderer(t)
 	miles := int64(62410)
 	vehicle := model.Vehicle{ID: uuid.New(), Nickname: "Wagon", LatestOdometer: &miles}
-	body := r.renderPage(t, "dashboard", PageData{Authenticated: true, User: &model.User{}, Vehicles: []model.Vehicle{vehicle}})
-	_, card, found := strings.Cut(body, `id="vehicle-card-`+vehicle.ID.String()+`"`)
-	link, form := strings.Index(card, `<a class="vehicle-link"`), strings.Index(card, `<form class="odometer-form"`)
-	if !found || link < 0 || form < link || !strings.Contains(card[link:form], "</a>") {
-		t.Fatalf("mileage form is not after the card link: %s", card)
+	body := r.renderPage(t, "dashboard", PageData{Authenticated: true, User: &model.User{}, Vehicle: vehicle, NavVehicles: []model.Vehicle{vehicle}})
+	if strings.Count(body, `<form class="odometer-form"`) != 1 || strings.Contains(body, "vehicle-grid") || strings.Contains(body, "My garage") {
+		t.Fatal("expected a single mileage form in the header without a vehicle grid")
 	}
 	for _, want := range []string{"62410 mi", `name="return" value="dashboard"`, `aria-label="Current mileage for Wagon"`, `id="attention"`, `id="forecast"`} {
 		if !strings.Contains(body, want) {
@@ -26,9 +24,9 @@ func TestDashboardOdometerFormSitsOutsideCardLink(t *testing.T) {
 		}
 	}
 
-	update := PageData{OdometerForm: OdometerForm{Vehicle: vehicle, Return: "dashboard"}}
+	update := PageData{Vehicle: vehicle, OdometerForm: OdometerForm{Vehicle: vehicle, Return: "dashboard"}}
 	body = r.renderPartial(t, "dashboard", "odometer-update", update)
-	if !strings.Contains(body, `id="vehicle-card-`+vehicle.ID.String()+`"`) || !strings.Contains(body, `<div hx-swap-oob="innerHTML:#attention">`) || !strings.Contains(body, `<div hx-swap-oob="innerHTML:#forecast">`) || strings.Contains(body, "<html") {
+	if !strings.Contains(body, `class="menu mileage"`) || !strings.Contains(body, `<div hx-swap-oob="innerHTML:#attention">`) || !strings.Contains(body, `<div hx-swap-oob="innerHTML:#forecast">`) || strings.Contains(body, "<html") {
 		t.Fatalf("odometer update partial: %s", body)
 	}
 }

@@ -1,12 +1,10 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/bitofbytes-io/carma/internal/middleware"
 	"github.com/bitofbytes-io/carma/internal/model"
@@ -40,7 +38,7 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 			return
 		}
 		form.Error = "Mileage must be a nonnegative whole number."
-		s.odometerFormError(response, request, form, http.StatusBadRequest, today)
+		s.odometerFormError(response, request, form, http.StatusBadRequest)
 		return
 	}
 	// The reading, the refreshed card, and the forecast share one household date.
@@ -56,7 +54,7 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 		form.Vehicle = vehicle
 		form.Confirm = true
 		form.Error = fmt.Sprintf("That's lower than the latest %d mi. Save anyway to keep it in the history; the vehicle stays at %d mi.", *vehicle.LatestOdometer, *vehicle.LatestOdometer)
-		s.odometerFormError(response, request, form, http.StatusConflict, today)
+		s.odometerFormError(response, request, form, http.StatusConflict)
 		return
 	}
 	if err != nil {
@@ -71,20 +69,8 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 		http.Redirect(response, request, "/", http.StatusSeeOther)
 		return
 	}
-	var data ui.PageData
-	if data.OdometerForm.Vehicle, err = s.dashboardVehicle(request.Context(), vehicle, today); err != nil {
-		s.fail(response, err)
-		return
-	}
-	data.OdometerForm.Return = "dashboard"
-	// The garage also shows a summary of its featured vehicle. Refresh it
-	// alongside the card only when the updated reading belongs to that car.
-	if featured := request.Header.Get("X-Carma-Featured"); featured == id.String() {
-		data.Vehicle = data.OdometerForm.Vehicle
-		s.trySpotlight(request.Context(), &data, today)
-	} else if featured != "" {
-		data.View = "featured"
-	}
+	data := ui.PageData{Vehicle: vehicle, OdometerForm: ui.OdometerForm{Vehicle: vehicle, Return: "dashboard"}}
+	s.trySpotlight(request.Context(), &data, today)
 	if err = s.loadAttention(request.Context(), &data, today); err != nil {
 		s.fail(response, err)
 		return
@@ -95,19 +81,13 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 
 // odometerFormError shows a rejected mileage update. htmx only swaps successful
 // responses, so its inline error is sent with 200; other browsers get a page.
-func (s *Server) odometerFormError(response http.ResponseWriter, request *http.Request, form ui.OdometerForm, status int, today time.Time) {
+func (s *Server) odometerFormError(response http.ResponseWriter, request *http.Request, form ui.OdometerForm, status int) {
 	if isHTMX(request) {
 		if form.Return == "vehicle" {
 			s.renderNamed(response, "vehicle", "odometer-form", form)
 			return
 		}
-		vehicle, err := s.dashboardVehicle(request.Context(), form.Vehicle, today)
-		if err != nil {
-			s.fail(response, err)
-			return
-		}
-		form.Vehicle = vehicle
-		s.renderNamed(response, "dashboard", "vehicle-card", form)
+		s.renderNamed(response, "dashboard", "mileage", form)
 		return
 	}
 	data, err := s.base(request, "Update mileage")
@@ -117,14 +97,4 @@ func (s *Server) odometerFormError(response http.ResponseWriter, request *http.R
 	}
 	data.OdometerForm = form
 	s.render(response, status, "odometer", data)
-}
-
-// dashboardVehicle reloads vehicle as the dashboard lists it, with its last
-// record through today, falling back to vehicle when it is not listed there.
-func (s *Server) dashboardVehicle(ctx context.Context, vehicle model.Vehicle, today time.Time) (model.Vehicle, error) {
-	card, err := s.store.DashboardVehicle(ctx, vehicle.ID, today)
-	if errors.Is(err, repository.ErrNotFound) {
-		return vehicle, nil
-	}
-	return card, err
 }

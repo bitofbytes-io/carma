@@ -161,7 +161,6 @@ func TestSpotlightFailureKeepsAlertsAndAcknowledgesMileage(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/vehicles/"+v.ID.String()+"/odometer", strings.NewReader("odometer_miles=16000&return=dashboard"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
-	req.Header.Set("X-Carma-Featured", v.ID.String())
 	w := f.serve(req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "16000 mi") || !strings.Contains(w.Body.String(), "OVERDUE") || !strings.Contains(w.Body.String(), "Summary unavailable") {
 		t.Errorf("missing committed mileage or alerts, status %d", w.Code)
