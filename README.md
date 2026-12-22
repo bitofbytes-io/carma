@@ -104,11 +104,13 @@ alone still allows recall checks and dismissals. Migration 014 guards
 archive operations during rolling updates and is compatible with older
 binaries. Leave it in place while any current sender is running.
 
-Run migrations 015 and 016 before serving Scenic. Keep these additive columns
-during an application rollback. Scenic vehicle and record forms post under
-`/scenic/` so an older replica cannot silently discard new fields. A request
-that reaches an older replica can return 404 during rollout. Reload the form
-after rollout completes and retry. Existing forms still work on newer replicas.
+Run migrations through 018 before deploying this version. Keep the added
+columns during an application rollback to preserve plan payments. Vehicle
+and record forms now post under `/coverage/` so older replicas cannot silently
+discard package fields. If a save returns 404 during rollout, reload the form
+once deployment finishes and retry. New replicas still accept `/scenic/` forms.
+If a record changed to maintenance while an older warranty form was open,
+reload it and check the work type and payment before saving.
 
 `/app/carma-reminders --check-recalls` runs the recall check once for every vehicle
 due one, without sending email.
