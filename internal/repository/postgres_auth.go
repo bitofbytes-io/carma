@@ -23,23 +23,6 @@ func readUser(row pgx.Row, user *model.User) error {
 	)
 }
 
-func scanUser(row pgx.Row) (*model.User, error) {
-	var user model.User
-	err := readUser(row, &user)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	return &user, err
-}
-
-func (p *Postgres) FindUserByOAuth(ctx context.Context, provider, subject string) (*model.User, error) {
-	return scanUser(p.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE oauth_provider=$1 AND oauth_subject=$2`, provider, subject))
-}
-
-func (p *Postgres) FindUserByEmail(ctx context.Context, email string) (*model.User, error) {
-	return scanUser(p.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE lower(email)=lower($1)`, email))
-}
-
 // UpsertUser serializes the short identity-resolution transaction because the
 // same logical user can conflict on either OAuth identity or normalized email.
 func (p *Postgres) UpsertUser(ctx context.Context, user model.User) (model.User, error) {

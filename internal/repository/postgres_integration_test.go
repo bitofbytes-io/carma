@@ -241,7 +241,8 @@ func TestRecordsPostgresIntegration(t *testing.T) {
 }
 
 func TestAuthPostgresIntegration(t *testing.T) {
-	ctx, postgres := newPostgresIntegrationStore(t)
+	ctx, postgres, conn := openPostgresDB(t)
+	const userByOAuth = `SELECT id, email FROM users WHERE oauth_provider=$1 AND oauth_subject=$2`
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	user := func(subject, email, name string) model.User {
 		return model.User{ID: uuid.New(), OAuthProvider: "google", OAuthSubject: subject, Email: email, DisplayName: name, CreatedAt: now, UpdatedAt: now, LastLoginAt: now}
@@ -275,7 +276,8 @@ func TestAuthPostgresIntegration(t *testing.T) {
 		if err != nil || relinked.ID != original.ID || relinked.OAuthSubject != "subject-a2" {
 			t.Fatalf("relinked=%+v err=%v", relinked, err)
 		}
-		if found, err := postgres.FindUserByOAuth(ctx, "google", "old"); err != nil || found != nil {
+		var found model.User
+		if err := conn.QueryRow(ctx, userByOAuth, "google", "old").Scan(&found.ID, &found.Email); !errors.Is(err, pgx.ErrNoRows) {
 			t.Fatalf("old identity still resolves: %+v err=%v", found, err)
 		}
 	})
@@ -289,8 +291,9 @@ func TestAuthPostgresIntegration(t *testing.T) {
 			t.Fatalf("conflict error=%v, want ErrConflict", err)
 		}
 		for _, want := range []model.User{first, second} {
-			found, err := postgres.FindUserByOAuth(ctx, "google", want.OAuthSubject)
-			if err != nil || found == nil || found.ID != want.ID || found.Email != want.Email {
+			var found model.User
+			err := conn.QueryRow(ctx, userByOAuth, want.OAuthProvider, want.OAuthSubject).Scan(&found.ID, &found.Email)
+			if err != nil || found.ID != want.ID || found.Email != want.Email {
 				t.Fatalf("conflict changed user: found=%+v want=%+v err=%v", found, want, err)
 			}
 		}
