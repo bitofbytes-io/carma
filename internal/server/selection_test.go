@@ -27,13 +27,15 @@ func TestHomeSelectionPerDriver(t *testing.T) {
 		}
 	}
 	home("/", "Benz")
-	for _, tc := range []struct{ section, target string }{{"home", "/"}, {"schedule", id + "/reminders"}, {"records", id + "?view=records"}, {"costs", id + "?view=costs"}, {"warranty", id + "?view=warranty"}, {"forecast", id + "?view=forecast"}, {"https://example.com", "/"}} {
+	for _, tc := range []struct{ section, target string }{{"home", id + "?view=home"}, {"schedule", id + "/reminders"}, {"records", id + "?view=records"}, {"costs", id + "?view=costs"}, {"warranty", id + "?view=warranty"}, {"forecast", id + "?view=forecast"}, {"https://example.com", "/"}} {
 		w := f.postForm(t, id+"/select?section="+tc.section, nil, false)
 		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != tc.target {
 			t.Errorf("switch %s: %d %s", tc.section, w.Code, w.Header().Get("Location"))
 		}
 	}
 	home("/", "Ranger")
+	home(id+"?view=home", "Ranger")
+	home("/vehicles/"+first.ID.String()+"?view=home", "Benz")
 	f.getOK(t, "/vehicles/"+first.ID.String())
 	home("/?view=garage", "Ranger")
 	for _, path := range []string{"/records", "/costs"} {

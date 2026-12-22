@@ -65,7 +65,7 @@ func TestOdometerUpdateFromDashboardRefreshesForecast(t *testing.T) {
 	}
 
 	// Both of today's readings contribute to the revised estimate.
-	response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"1200"}, "return": {"dashboard"}}, true)
+	response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"1200"}, "return": {"vehicle"}, "home": {"1"}}, true)
 
 	body := response.Body.String()
 	if response.Code != http.StatusOK || !strings.Contains(body, `hx-swap-oob="innerHTML:#forecast"`) || !strings.Contains(body, oil.Name) || !strings.Contains(body, after) || strings.Contains(body, before) {

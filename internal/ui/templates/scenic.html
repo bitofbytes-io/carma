@@ -159,7 +159,7 @@
 
 
 {{define "mileage"}}
-<details class="menu mileage" {{if .Error}}open{{end}}>
+<details class="menu mileage" {{if eq .Return "dashboard"}}id="home-mileage"{{end}}>
   <summary aria-label="Update mileage" {{with .Vehicle.LatestOdometer}}title="{{.}} mi"{{end}}>{{with .Vehicle.LatestOdometer}}{{digits .}} mi{{else}}Add mileage{{end}} {{template "icon" "pen"}}</summary>
   <div class="popover">{{template "odometer-form" .}}</div>
 </details>

@@ -36,15 +36,15 @@ func TestOdometerUpdateFromDashboardSwapsMileageAndAttention(t *testing.T) {
 
 	dashboard := f.do(t, http.MethodGet, "/", nil, "")
 	body := dashboard.Body.String()
-	for _, want := range []string{`id="attention"`, `class="menu mileage"`, `hx-post="/vehicles/` + v.ID.String() + `/odometer"`, `hx-target="closest details"`, `name="odometer_miles"`, "Nothing needs attention right now"} {
+	for _, want := range []string{`id="attention"`, `class="menu mileage"`, `hx-post="/vehicles/` + v.ID.String() + `/odometer"`, `hx-target="this"`, `name="home" value="1"`, `name="odometer_miles"`, "Nothing needs attention right now"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("dashboard missing %s: %s", want, body)
 		}
 	}
 
-	response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"15200"}, "return": {"dashboard"}}, true)
+	response := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"15200"}, "return": {"vehicle"}, "home": {"1"}}, true)
 	body = response.Body.String()
-	if response.Code != http.StatusOK || strings.Contains(body, "<html") {
+	if response.Code != http.StatusOK || response.Header().Get("HX-Retarget") != "#home-mileage" || strings.Contains(body, "<html") {
 		t.Fatalf("status=%d body=%s", response.Code, body)
 	}
 	for _, want := range []string{`class="menu mileage"`, "15200 mi", `hx-swap-oob="innerHTML:#attention"`, "OVERDUE"} {
@@ -272,9 +272,35 @@ func TestOdometerErrorKeepsMileageAtRequestDate(t *testing.T) {
 		now = now.AddDate(0, 0, 1)
 		return current
 	}
-	w := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"oops"}}, true)
+	w := postOdometer(t, f, v.ID, url.Values{"odometer_miles": {"9500"}, "return": {"vehicle"}, "home": {"1"}}, true)
 	body := w.Body.String()
-	if w.Code != http.StatusOK || !strings.Contains(body, "10000 mi") || !strings.Contains(body, "Mileage must be") || strings.Contains(body, "16000 mi") {
+	if w.Code != http.StatusOK || !strings.Contains(body, "lower than the latest 10000 mi") || !strings.Contains(body, `name="home" value="1"`) || strings.Contains(body, "16000 mi") {
 		t.Fatalf("dashboard error crossed the date boundary: %d %s", w.Code, body)
+	}
+}
+
+func TestLegacyCardUpdateDoesNotSwapAnotherVehicleIntoHome(t *testing.T) {
+	f := setup(t)
+	first := createVehicleWithOdometer(t, f, "Benz", "150")
+	other := createVehicleWithOdometer(t, f, "Ranger", "1400")
+	post := func(miles string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/vehicles/"+other.ID.String()+"/odometer", strings.NewReader("return=dashboard&odometer_miles="+miles))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("HX-Request", "true")
+		r.Header.Set("X-Carma-Featured", first.ID.String())
+		r.Header.Set("HX-Target", "vehicle-card-"+other.ID.String())
+		return f.serve(r)
+	}
+	w := post("1350")
+	if w.Header().Get("HX-Retarget") != "#vehicle-card-"+other.ID.String()+" .odometer-form" || !strings.Contains(w.Body.String(), "Save anyway") || strings.Contains(w.Body.String(), "#featured") {
+		t.Fatal("legacy confirmation should only update the submitting form")
+	}
+	w = post("1459")
+	if w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != "/" || w.Body.Len() != 0 {
+		t.Fatal("legacy success should navigate instead of swapping a mismatched summary")
+	}
+	got, err := f.store.GetVehicle(t.Context(), other.ID, f.s.today())
+	if err != nil || got.LatestOdometer == nil || *got.LatestOdometer != 1459 {
+		t.Fatal("reading was not saved on the correct vehicle")
 	}
 }

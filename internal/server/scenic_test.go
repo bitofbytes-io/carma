@@ -158,7 +158,7 @@ func TestSpotlightFailureKeepsAlertsAndAcknowledgesMileage(t *testing.T) {
 	if !strings.Contains(body, "OVERDUE") || !strings.Contains(body, "Summary unavailable") {
 		t.Error("missing alerts or summary fallback")
 	}
-	req := httptest.NewRequest(http.MethodPost, "/vehicles/"+v.ID.String()+"/odometer", strings.NewReader("odometer_miles=16000&return=dashboard"))
+	req := httptest.NewRequest(http.MethodPost, "/vehicles/"+v.ID.String()+"/odometer", strings.NewReader("odometer_miles=16000&return=vehicle&home=1"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
 	w := f.serve(req)

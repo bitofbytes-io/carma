@@ -18,7 +18,7 @@ func TestDashboardHasOneMileageMenuAndNoVehicleGrid(t *testing.T) {
 	if strings.Count(body, `<form class="odometer-form"`) != 1 || strings.Contains(body, "vehicle-grid") || strings.Contains(body, "My garage") {
 		t.Fatal("expected a single mileage form in the header without a vehicle grid")
 	}
-	for _, want := range []string{"62410 mi", `name="return" value="dashboard"`, `aria-label="Current mileage for Wagon"`, `id="attention"`, `id="forecast"`} {
+	for _, want := range []string{"62410 mi", `name="return" value="vehicle"`, `name="home" value="1"`, `id="home-mileage"`, `aria-label="Current mileage for Wagon"`, `id="attention"`, `id="forecast"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("dashboard missing %s", want)
 		}

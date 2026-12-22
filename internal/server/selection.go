@@ -24,6 +24,9 @@ func (s *Server) selectVehicle(w http.ResponseWriter, r *http.Request) {
 	target := "/"
 	base := "/vehicles/" + id.String()
 	switch r.URL.Query().Get("section") {
+	case "home":
+		// The vehicle path also opens the chosen car on an older replica.
+		target = base + "?view=home"
 	case "schedule":
 		target = base + "/reminders"
 	case "records":

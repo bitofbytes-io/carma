@@ -26,9 +26,11 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 		http.Error(response, "Invalid form", http.StatusBadRequest)
 		return
 	}
-	form := ui.OdometerForm{Return: "dashboard", Value: strings.TrimSpace(request.FormValue("odometer_miles"))}
-	if request.FormValue("return") == "vehicle" {
-		form.Return = "vehicle"
+	// The Home menu uses the existing vehicle form contract on older replicas.
+	// A legacy dashboard form, however, targets a now-removed vehicle card.
+	form := ui.OdometerForm{Return: "vehicle", Value: strings.TrimSpace(request.FormValue("odometer_miles"))}
+	if request.PostForm.Get("return") == "vehicle" && request.PostForm.Get("home") == "1" {
+		form.Return = "dashboard"
 	}
 	now, today := s.nowAndToday()
 	miles, err := model.ParseOdometerMiles(form.Value)
@@ -41,7 +43,7 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 		s.odometerFormError(response, request, form, http.StatusBadRequest)
 		return
 	}
-	// The reading, the refreshed card, and the forecast share one household date.
+	// The reading, summary and forecast share one household date.
 	vehicle, err := s.store.AddOdometerReading(request.Context(), model.OdometerReading{
 		ID:            uuid.New(),
 		VehicleID:     id,
@@ -62,20 +64,25 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 		return
 	}
 	if form.Return == "vehicle" {
-		redirectAfterPost(response, request, "/vehicles/"+id.String())
+		target := "/"
+		if request.PostForm.Get("return") == "vehicle" {
+			target = "/vehicles/" + id.String()
+		}
+		redirectAfterPost(response, request, target)
 		return
 	}
 	if !isHTMX(request) {
-		http.Redirect(response, request, "/", http.StatusSeeOther)
+		redirectAfterPost(response, request, "/vehicles/"+id.String()+"?view=home")
 		return
 	}
 	data := ui.PageData{Vehicle: vehicle, OdometerForm: ui.OdometerForm{Vehicle: vehicle, Return: "dashboard"}}
 	s.trySpotlight(request.Context(), &data, today)
 	if err = s.loadAttention(request.Context(), &data, today); err != nil {
-		s.fail(response, err)
+		// The reading committed. Refresh instead of inviting a duplicate POST.
+		redirectAfterPost(response, request, "/vehicles/"+id.String()+"?view=home")
 		return
 	}
-
+	response.Header().Set("HX-Retarget", "#home-mileage")
 	s.renderNamed(response, "dashboard", "odometer-update", data)
 }
 
@@ -83,11 +90,11 @@ func (s *Server) addOdometerReading(response http.ResponseWriter, request *http.
 // responses, so its inline error is sent with 200; other browsers get a page.
 func (s *Server) odometerFormError(response http.ResponseWriter, request *http.Request, form ui.OdometerForm, status int) {
 	if isHTMX(request) {
-		if form.Return == "vehicle" {
-			s.renderNamed(response, "vehicle", "odometer-form", form)
-			return
+		if request.PostForm.Get("return") == "dashboard" {
+			// Keep the legacy card intact and replace just its inline form.
+			response.Header().Set("HX-Retarget", "#vehicle-card-"+form.Vehicle.ID.String()+" .odometer-form")
 		}
-		s.renderNamed(response, "dashboard", "mileage", form)
+		s.renderNamed(response, "vehicle", "odometer-form", form)
 		return
 	}
 	data, err := s.base(request, "Update mileage")
