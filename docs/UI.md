@@ -38,8 +38,20 @@ A 3:1 image with the car on the right leaves space for the title.
 
 ### Plan comparisons
 
-In **Edit vehicle**, enter the purchase price and optional start and end dates
-for each plan. A blank date leaves that boundary open. The extended warranty
+In **Edit vehicle**, each plan has its own purchase price, start date, end
+date and mileage limit. A blank limit leaves that boundary open. Enter
+the last covered odometer reading. For example, 60,000 mi means coverage
+through 60,000 on the dash. Coverage ends when either the end date or
+mileage limit passes. The final day and the final mile both count.
+
+**Costs → Plans** uses the vehicle’s latest known odometer for current
+status and remaining miles. Without a reading, mileage is unknown. Savings
+use each service’s own date and odometer so expiration preserves earlier
+savings. If the plan has a mileage limit and a record lacks mileage, the
+comparison is marked partial. Expand **Add service mileage** to edit the
+excluded records. They still count toward ordinary spending.
+
+The extended warranty
 covers repair records. The maintenance package covers maintenance records.
 Choose the work type separately from the service type. For a mixed visit,
 log two records and divide the bill between them. The owner cost includes

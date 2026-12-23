@@ -22,7 +22,9 @@ func (s *Server) vehicleFormError(response http.ResponseWriter, request *http.Re
 	data.Editing = editing
 	data.Vehicle = vehicle
 	data.Error = validation
-	// Redisplay invalid prices so a retry cannot silently clear them.
+	// Redisplay invalid limits and prices so a retry cannot silently clear them.
+	data.InvalidPlanMiles = request.PostFormValue("plan_miles")
+	data.InvalidMaintenanceMiles = request.PostFormValue("maintenance_miles")
 	if vehicle.Plan.Price == nil {
 		data.InvalidPlanPrice = request.PostFormValue("plan_price")
 	}
@@ -130,6 +132,9 @@ func vehicleFromForm(request *http.Request) (model.Vehicle, string) {
 				msg = item.label + " price must be a non-negative amount with at most two decimals."
 			}
 		}
+		if item.plan.UntilMiles, err = planMileage(request.PostFormValue(item.prefix + "_miles")); err != nil && msg == "" {
+			msg = item.label + " mileage limit must be a non-negative whole number."
+		}
 		for field, target := range map[string]**time.Time{"_start": &item.plan.Start, "_end": &item.plan.End} {
 			if raw := request.PostFormValue(item.prefix + field); raw != "" {
 				d, err := time.Parse(time.DateOnly, raw)
@@ -145,4 +150,18 @@ func vehicleFromForm(request *http.Request) (model.Vehicle, string) {
 		}
 	}
 	return vehicle, msg
+}
+
+// Accept a plain odometer reading or conventional thousands separators.
+// Misplaced commas can otherwise turn a decimal into a much larger limit.
+func planMileage(raw string) (*int64, error) {
+	raw = strings.TrimSpace(raw)
+	miles, err := optionalMileage(raw)
+	if err != nil || miles == nil {
+		return nil, err
+	}
+	if strings.Contains(raw, ",") && raw != model.GroupDigits(*miles) {
+		return nil, model.ErrInvalidOdometer
+	}
+	return miles, nil
 }

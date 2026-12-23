@@ -33,11 +33,43 @@ func (r Record) CoveredAmount() *int64 {
 // ExtendedPlan tracks one policy, separate from a repair's warranty limits.
 type ExtendedPlan struct {
 	Price      *int64
+	UntilMiles *int64 // Last covered odometer reading, not distance since purchase.
 	Start, End *time.Time
 }
 
 func (p ExtendedPlan) Configured() bool {
-	return p.Price != nil || p.Start != nil || p.End != nil
+	return p.Price != nil || p.Start != nil || p.End != nil || p.UntilMiles != nil
+}
+
+type PlanStatus struct {
+	Label     string
+	Expired   bool
+	MilesLeft *int64
+}
+
+// The last day and the last mile are both covered, as for shop warranties.
+func (p ExtendedPlan) expired(on time.Time, mileage *int64) bool {
+	return (p.End != nil && dateAfter(on, *p.End)) ||
+		(p.UntilMiles != nil && mileage != nil && *mileage > *p.UntilMiles)
+}
+
+// Status describes current coverage. An unknown odometer cannot establish
+// that a mileage-limited plan is still active.
+func (p ExtendedPlan) Status(today time.Time, mileage *int64) PlanStatus {
+	switch {
+	case p.expired(today, mileage):
+		return PlanStatus{Label: "Expired", Expired: true}
+	case p.Start != nil && dateAfter(*p.Start, today):
+		return PlanStatus{Label: "Not started"}
+	case p.UntilMiles != nil && mileage == nil:
+		return PlanStatus{Label: "Mileage unknown"}
+	case p.UntilMiles != nil:
+		return PlanStatus{Label: "Active", MilesLeft: new(*p.UntilMiles - *mileage)}
+	case p.End != nil:
+		return PlanStatus{Label: "Active"}
+	default:
+		return PlanStatus{}
+	}
 }
 
 type PlanYear struct {
@@ -51,6 +83,7 @@ type PlanYear struct {
 type PlanSummary struct {
 	PlanYear
 	Years                      []PlanYear
+	MissingMileage             []Record // Otherwise eligible records awaiting a service odometer.
 	OwnerWithPlan, WithoutPlan *int64
 }
 
@@ -66,7 +99,12 @@ func (p ExtendedPlan) ComparePlan(workType string, records []Record, today time.
 		if r.WorkType != workType && !legacyWarranty {
 			continue
 		}
-		if dateAfter(r.OccurredOn, today) || (p.Start != nil && dateAfter(*p.Start, r.OccurredOn)) || (p.End != nil && dateAfter(r.OccurredOn, *p.End)) {
+		if dateAfter(r.OccurredOn, today) || (p.Start != nil && dateAfter(*p.Start, r.OccurredOn)) || p.expired(r.OccurredOn, r.OdometerMiles) {
+			continue
+		}
+		// Today's odometer is not evidence of mileage at an earlier service.
+		if p.UntilMiles != nil && r.OdometerMiles == nil {
+			summary.MissingMileage = append(summary.MissingMileage, r)
 			continue
 		}
 		y := r.OccurredOn.Year()

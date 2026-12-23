@@ -36,7 +36,13 @@
         <section class="panel">
           <div class="section-head"><h2>Plan savings</h2><a href="?view=warranty">Compare plans {{template "icon" "arrow"}}</a></div>
           <dl class="facts">{{range .Plans}}
-            <div><dt>{{.Name}}</dt><dd>{{if .Plan.Price}}{{money .Summary.RunningNet}}{{else}}<a href="/vehicles/{{$.Vehicle.ID}}/edit#{{.Anchor}}">Add price</a>{{end}}</dd></div>
+            <div>
+              <dt>{{.Name}}
+                {{if .Status.Label}}<br><small>{{.Status.Label}}{{with .Status.MilesLeft}} · {{digits .}} mi left{{end}}</small>{{end}}
+                {{if .Summary.MissingMileage}}<br><small>Partial savings · missing mileage</small>{{end}}
+              </dt>
+              <dd>{{if .Plan.Price}}{{money .Summary.RunningNet}}{{else}}<a href="/vehicles/{{$.Vehicle.ID}}/edit#{{.Anchor}}">Add price</a>{{end}}</dd>
+            </div>
           {{end}}</dl>
           <small>Each total subtracts the purchase price from the amount covered.</small>
         </section>
@@ -105,9 +111,16 @@
     {{$p := .Plan}}{{$s := .Summary}}
     <section class="panel plan-report">
       <div class="section-head"><h2>{{.Name}}</h2><a href="/vehicles/{{$.Vehicle.ID}}/edit#{{.Anchor}}">{{if $p.Configured}}Edit plan{{else}}Add plan{{end}} {{template "icon" "pen"}}</a></div>
-      <small>{{if eq .WorkType "repair"}}Repairs{{else}}Maintenance{{end}}{{with $p.Start}} from {{date .}}{{end}}{{with $p.End}} through {{date .}}{{end}}</small>
+      {{if .Status.Label}}
+        <div class="plan-status">
+          <span class="status{{if .Status.Expired}} overdue{{else if ne .Status.Label "Active"}} ok{{end}}">{{.Status.Label}}</span>
+          {{with .Status.MilesLeft}}<strong>{{digits .}} mi left</strong>{{end}}
+          {{if $p.UntilMiles}}{{with $.Vehicle.LatestOdometer}}<small>{{digits .}} mi on odometer</small>{{end}}{{end}}
+        </div>
+      {{end}}
+      <small>{{if eq .WorkType "repair"}}Repairs{{else}}Maintenance{{end}}{{with $p.Start}} from {{date .}}{{end}}{{if or $p.End $p.UntilMiles}} through {{with $p.End}}{{date .}}{{end}}{{if and $p.End $p.UntilMiles}} or {{end}}{{with $p.UntilMiles}}{{digits .}} mi{{end}}{{if and $p.End $p.UntilMiles}}, whichever comes first{{end}}{{end}}</small>
       <dl class="facts">
-        <div class="net"><dt>Net savings</dt><dd>{{money $s.RunningNet}}</dd></div>
+        <div class="net"><dt>Net savings{{if $s.MissingMileage}} (partial){{end}}</dt><dd>{{money $s.RunningNet}}</dd></div>
         <div><dt>Plan price</dt><dd>{{money $p.Price}}</dd></div>
         <div><dt>{{.Payer}} paid</dt><dd>{{cents $s.Paid}}</dd></div>
         <div><dt>You paid for service</dt><dd>{{cents $s.Owner}}{{if $s.MissingCosts}} (partial){{end}}</dd></div>
@@ -115,6 +128,13 @@
         <div><dt>Without plan, estimated</dt><dd>{{money $s.WithoutPlan}}</dd></div>
       </dl>
       {{if not $p.Price}}<p class="muted">Enter the one-time price to see net savings.</p>{{end}}
+      {{with $s.MissingMileage}}
+        <details class="plan-missing">
+          <summary>Add service mileage ({{len .}})</summary>
+          <p>These records are excluded from this comparison until you enter the odometer reading at service.</p>
+          {{range .}}<a href="/records/{{.ID}}/edit">{{date .OccurredOn}} · {{.ServiceTypeName}} {{template "icon" "pen"}}</a>{{end}}
+        </details>
+      {{end}}
       {{if $s.MissingCosts}}<p role="status">Missing costs on {{$s.MissingCosts}} record(s). Enter $0 for fully covered work.</p>{{end}}
       {{if $s.Years}}
         <div class="spend-table-wrap">
@@ -125,7 +145,7 @@
             {{end}}</tbody>
           </table>
         </div>
-      {{else}}<p class="empty-row">No matching services in this period yet.</p>{{end}}
+      {{else if not $s.MissingMileage}}<p class="empty-row">No services within these limits yet.</p>{{end}}
       <div class="section-head foot">
         <a href="?view=records&amp;work={{.WorkType}}">All {{if eq .WorkType "repair"}}repairs{{else}}maintenance{{end}} {{template "icon" "arrow"}}</a>
         <a class="secondary" href="/vehicles/{{$.Vehicle.ID}}/records/new?work={{.WorkType}}">{{template "icon" "plus"}}Log {{.WorkType}}</a>
@@ -134,7 +154,7 @@
   {{end}}
 </div>
 {{if .Unclassified}}<p><a href="?view=records&amp;work=unclassified">Review unclassified records ({{.Unclassified}})</a>. Only those with a logged warranty payment count toward the warranty comparison until you choose a work type.</p>{{end}}
-<p class="muted">Each plan includes matching work through today within its coverage dates. Net savings subtract the plan price once from payments. A negative amount shows what’s left to break even. Without a plan, you’d pay your share plus the amount covered.</p>
+<p class="muted">Each plan includes matching work through today within its dates and mileage limit. Net savings subtract the plan price once from payments. A negative amount shows what’s left to break even. Without a plan, you’d pay your share plus the amount covered.</p>
 {{end}}
 
 {{define "spend-section"}}

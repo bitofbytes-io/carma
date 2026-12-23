@@ -36,6 +36,7 @@ type Vehicle struct {
 	// rather than treating an omitted field as an explicit clear.
 	KeepCover, KeepPlanPrice, KeepPlanStart, KeepPlanEnd           bool
 	KeepMaintenancePrice, KeepMaintenanceStart, KeepMaintenanceEnd bool
+	KeepPlanMiles, KeepMaintenanceMiles                            bool
 }
 type ServiceType struct {
 	ID        uuid.UUID

@@ -32,8 +32,8 @@ func TestScenicCoverAndWarrantyRoundTrip(t *testing.T) {
 			}
 		}
 	}
-	check("/vehicles/new", `action="/coverage/vehicles"`)
-	check(path+"/edit", `action="/coverage`+path+`"`)
+	check("/vehicles/new", `action="/coverage/v2/vehicles"`)
+	check(path+"/edit", `action="/coverage/v2`+path+`"`)
 	check("/", "/static/scenic/ranger.webp", "Truck", "Log service")
 	check(path+"?view=details", "/static/scenic/ranger.webp", path+"/photo")
 	fields["cover"] = "coast"
