@@ -99,10 +99,12 @@ WHERE d.sent_at IS NULL;
 
 The query excludes confirmed sends and explicit baselines. Preserve the
 notification history and weekly reservations. Drain senders and stop
-writes before rolling back the web app and sender together. Disabling email
-alone still allows recall checks and dismissals. Migration 014 guards
-archive operations during rolling updates and is compatible with older
-binaries. Leave it in place while any current sender is running.
+writes before rolling back the web app and sender together. While this
+sender runs, all replicas must use `b2d10be` or later so dismissals lock
+the vehicle first. Disabling email alone still allows recall checks and
+dismissals. Migration 014 guards archive operations during rolling updates
+and is compatible with older binaries. Leave it in place while any current
+sender is running.
 
 Run migrations through 018 before deploying this version. Keep the added
 columns during an application rollback to preserve plan payments. Vehicle
@@ -192,12 +194,12 @@ The leader jobs (asset cleanup, reminder email, the weekly digest, and the recal
 check) each hold their advisory lock on a connection of their own, outside the
 `DATABASE_URL` pool, for the whole run, while their queries go through the pool.
 A replica that wins all four locks opens four extra connections. The digest
-uses its existing lock connection to protect the recalled vehicles and
-campaigns during SMTP handoff. The `pgxpool_*` metrics exclude these
+uses its existing lock connection to hold `KEY SHARE` only on the affected
+vehicle rows during SMTP handoff. The `pgxpool_*` metrics exclude these
 connections. The pool needs no slots set aside for locks.
 After 30 minutes the scheduler cancels the
 job context and logs `background job timed out` once the job returns.
-Allow additional time for digest cleanup. Releasing recall row locks
+Allow additional time for digest cleanup. Releasing vehicle row locks
 can take up to two seconds. Two confirmation attempts can take five seconds
 each, followed by up to five seconds to release the leader lock.
 

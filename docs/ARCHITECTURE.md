@@ -176,15 +176,13 @@ due soon, but only an actual reading makes it overdue, so email is unaffected.
   leaving newly verified recalls eligible in a later week.
   The reservation transaction locks the vehicle rows, rechecks the list
   and commits the `reminder_digests` row before SMTP. The digest reuses
-  its leader connection to hold `KEY SHARE` on the affected vehicles and
-  `SHARE` on their recall rows through handoff. This blocks corrections and
-  direct dismissals from older replicas during a rolling update. Migration
-  014 upgrades the lock for an active-to-archived transition, including
-  a plain update by an older archive handler. Mileage and service writes
-  use `NO KEY UPDATE` and can proceed. New handlers
-  release their pool slots between attempts to obtain a stronger lock.
-  A lost leader connection can release the row locks early. Senders from
-  older releases retain their previous behavior until drained.
+  its leader connection to hold `KEY SHARE` only on the affected vehicle
+  rows through handoff. Corrections, archiving, dismissals and refreshes
+  call `beginRecallWrite` to acquire `FOR UPDATE` on the vehicle first.
+  They release their pool slots between retries until the digest unlocks.
+  Migration 014 also upgrades the lock for a plain update that archives
+  an active vehicle. Mileage and service writes use `NO KEY UPDATE` and
+  can proceed. A lost leader connection can release the row locks early.
   A changed list rolls back the reservation and triggers one rebuild.
   A second change defers the entire digest to the next run, keeping the
   weekly slot available for maintenance and the changing recall entries.

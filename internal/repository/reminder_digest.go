@@ -159,13 +159,11 @@ func holdRecallVehicles(ctx context.Context, leader *pgx.Conn, ids []uuid.UUID) 
 		defer cancel()
 		_ = tx.Rollback(closeCtx)
 	}
-	// KEY SHARE allows mileage and service writes (NO KEY UPDATE) but
-	// blocks vehicle corrections (UPDATE). Protect the recall rows too:
-	// older replicas can dismiss a campaign without locking its vehicle.
+	// KEY SHARE blocks the FOR UPDATE lock in beginRecallWrite while
+	// allowing mileage and service writes to take NO KEY UPDATE.
 	_, err = tx.Exec(ctx, `SELECT v.id FROM vehicles v
-		JOIN vehicle_recalls r ON r.vehicle_id=v.id
-		WHERE v.id=ANY($1::uuid[]) ORDER BY v.id,r.campaign_number
-		FOR KEY SHARE OF v NOWAIT FOR SHARE OF r NOWAIT`, ids)
+		WHERE v.id=ANY($1::uuid[]) ORDER BY v.id
+		FOR KEY SHARE OF v NOWAIT`, ids)
 	if err != nil {
 		unlock()
 		var lockErr *pgconn.PgError
