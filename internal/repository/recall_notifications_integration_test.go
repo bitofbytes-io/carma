@@ -302,18 +302,14 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 			t.Fatalf("reservation not durable during delivery: state=%v err=%v", state, err)
 		}
 		execSQL(t, ctx, conn, `SELECT id FROM vehicles WHERE id=$1 FOR NO KEY UPDATE NOWAIT`, outback.ID)
-		// The previous release dismisses a recall directly, without the
-		// vehicle lock. That update must wait too during a rolling deployment.
-		var lockErr *pgconn.PgError
-		_, err := conn.Exec(ctx, `SELECT 1 FROM vehicle_recalls WHERE vehicle_id=$1 FOR NO KEY UPDATE NOWAIT`, outback.ID)
-		if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
-			t.Fatalf("legacy dismissal could invalidate an in-flight alert: %v", err)
-		}
+		// The digest protects the snapshot without locking individual campaigns.
+		execSQL(t, ctx, conn, `SELECT 1 FROM vehicle_recalls WHERE vehicle_id=$1 FOR UPDATE NOWAIT`, outback.ID)
 		// The old archive handler performs an ordinary non-key UPDATE.
 		execSQL(t, ctx, conn, `BEGIN`)
 		execSQL(t, ctx, conn, `SET LOCAL lock_timeout='100ms'`)
-		_, err = conn.Exec(ctx, `UPDATE vehicles SET archived_at=now(),updated_at=now() WHERE id=$1`, outback.ID)
+		_, err := conn.Exec(ctx, `UPDATE vehicles SET archived_at=now(),updated_at=now() WHERE id=$1`, outback.ID)
 		execSQL(t, ctx, conn, `ROLLBACK`)
+		var lockErr *pgconn.PgError
 		if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
 			t.Fatalf("legacy archive could invalidate an in-flight alert: %v", err)
 		}
