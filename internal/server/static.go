@@ -85,10 +85,21 @@ func (a *staticAssets) URL(name string) string {
 	return "/static/" + name
 }
 
-func (a *staticAssets) ServeHTTP(response http.ResponseWriter, request *http.Request) {
+func (a *staticAssets) setCacheHeaders(response http.ResponseWriter, name string) {
 	response.Header().Set("Cache-Control", "no-cache")
-	if version, _ := a.version(strings.TrimPrefix(request.URL.Path, "/static/")); version != "" {
+	if version, _ := a.version(name); version != "" {
 		response.Header().Set("ETag", `"`+version+`"`)
 	}
+}
+
+func (a *staticAssets) icon(name string) http.HandlerFunc {
+	return func(response http.ResponseWriter, request *http.Request) {
+		a.setCacheHeaders(response, name)
+		http.ServeFileFS(response, request, a.fsys, name)
+	}
+}
+
+func (a *staticAssets) ServeHTTP(response http.ResponseWriter, request *http.Request) {
+	a.setCacheHeaders(response, strings.TrimPrefix(request.URL.Path, "/static/"))
 	a.files.ServeHTTP(response, request)
 }

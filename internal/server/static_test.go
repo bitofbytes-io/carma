@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,7 +10,46 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/bitofbytes-io/carma/internal/config"
 )
+
+func TestPublicIconAliases(t *testing.T) {
+	t.Chdir("../..")
+	srv, err := New(&config.Config{}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := srv.Router()
+	for _, name := range []string{"favicon.ico", "apple-touch-icon.png"} {
+		t.Run(name, func(t *testing.T) {
+			get := func(method, path, etag string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(method, path, nil)
+				if etag != "" {
+					req.Header.Set("If-None-Match", etag)
+				}
+				resp := httptest.NewRecorder()
+				router.ServeHTTP(resp, req)
+				return resp
+			}
+			asset := get("GET", srv.static.URL(name), "")
+			icon := get("GET", "/"+name, "")
+			if asset.Code != http.StatusOK || icon.Code != http.StatusOK || icon.Body.Len() == 0 || !bytes.Equal(icon.Body.Bytes(), asset.Body.Bytes()) {
+				t.Fatal("root icon did not serve the versioned asset")
+			}
+			etag := icon.Header().Get("ETag")
+			if etag == "" || etag != asset.Header().Get("ETag") || icon.Header().Get("Cache-Control") != "no-cache" {
+				t.Fatal("root icon did not inherit static cache headers")
+			}
+			if got := get("GET", "/"+name, etag); got.Code != http.StatusNotModified {
+				t.Errorf("revalidation status = %d, want 304", got.Code)
+			}
+			if head := get("HEAD", "/"+name, ""); head.Code != http.StatusOK || head.Body.Len() != 0 {
+				t.Errorf("HEAD returned %d with %d bytes", head.Code, head.Body.Len())
+			}
+		})
+	}
+}
 
 func TestStaticAssetsVersionURLsAndRequireRevalidation(t *testing.T) {
 	files := fstest.MapFS{"styles.css": {Data: []byte(".hero-actions>*{text-align:center}")}}
