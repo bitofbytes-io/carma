@@ -284,20 +284,20 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 	if !digest.Recalls[0].ParkIt || digest.Recalls[0].VehicleVIN != outback.VIN {
 		t.Fatalf("outdated recall after refresh: %+v", digest.Recalls[0])
 	}
-	session, err := store.TryReminderDigestLock(ctx)
-	if err != nil || session == nil {
-		t.Fatalf("digest lock unavailable: %v", err)
-	}
-	defer func() { _ = session.Unlock(ctx) }()
-	reservation, err := session.Reserve(ctx, digest)
-	if err != nil || reservation == nil {
-		t.Fatalf("fresh reservation failed: %v", err)
-	}
-	// Corrections must wait for SMTP without tying up a pool slot or the
-	// vehicle row. A second acquisition proves the first attempt let go.
-	done := make(chan error, 1)
-	func() {
-		defer reservation.Unlock()
+
+	// Exercise each writer under its own reservation so a second pool
+	// acquisition proves that writer released its slot and retried.
+	checkBlockedWrite := func(name string, write func() error) {
+		t.Helper()
+		session, err := store.TryReminderDigestLock(ctx)
+		if err != nil || session == nil {
+			t.Fatalf("digest lock unavailable: %v", err)
+		}
+		defer func() { _ = session.Unlock(ctx) }()
+		reservation, err := session.Reserve(ctx, digest)
+		if err != nil || reservation == nil {
+			t.Fatalf("fresh reservation failed: %v", err)
+		}
 		if state, err := store.ReminderDigestState(ctx, monday); err != nil || state != repository.DigestReserved {
 			t.Fatalf("reservation not durable during delivery: state=%v err=%v", state, err)
 		}
@@ -307,37 +307,49 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 		// The old archive handler performs an ordinary non-key UPDATE.
 		execSQL(t, ctx, conn, `BEGIN`)
 		execSQL(t, ctx, conn, `SET LOCAL lock_timeout='100ms'`)
-		_, err := conn.Exec(ctx, `UPDATE vehicles SET archived_at=now(),updated_at=now() WHERE id=$1`, outback.ID)
+		_, err = conn.Exec(ctx, `UPDATE vehicles SET archived_at=now(),updated_at=now() WHERE id=$1`, outback.ID)
 		execSQL(t, ctx, conn, `ROLLBACK`)
 		var lockErr *pgconn.PgError
 		if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
 			t.Fatalf("legacy archive could invalidate an in-flight alert: %v", err)
 		}
+
+		done := make(chan error, 1)
 		before := store.PoolStat().AcquireCount()
-		go func() {
-			_, _, err := store.UpdateVehicle(ctx, outback, testToday)
-			done <- err
-		}()
+		go func() { done <- write() }()
 		deadline := time.After(3 * time.Second)
 		for store.PoolStat().AcquireCount() < before+2 {
 			select {
 			case err := <-done:
-				t.Fatalf("correction bypassed delivery lock: %v", err)
+				t.Fatalf("%s bypassed delivery lock: %v", name, err)
 			case <-deadline:
-				t.Fatal("correction held a pool slot while waiting for SMTP")
+				t.Fatalf("%s held a pool slot while waiting for SMTP", name)
 			case <-time.After(5 * time.Millisecond):
 			}
 		}
-	}()
-	if err := session.Unlock(ctx); err != nil {
-		t.Fatal(err)
+		if rows, err := store.ListUnnotifiedRecalls(ctx); err != nil || len(rows) != 1 {
+			t.Fatalf("recalls during %s = %+v err=%v", name, rows, err)
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("%s finished before unlock: %v", name, err)
+		default:
+		}
+		reservation.Unlock()
+		if err := <-done; err != nil {
+			t.Fatalf("%s after unlock: %v", name, err)
+		}
+		if err := session.Unlock(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ReleaseReminderDigest(ctx, digest.ID); err != nil {
-		t.Fatal(err)
-	}
+	checkBlockedWrite("correction", func() error {
+		_, _, err := store.UpdateVehicle(ctx, outback, testToday)
+		return err
+	})
 
 	// An archive in progress must finish before eligibility is rechecked.
 	execSQL(t, ctx, conn, `BEGIN`)
@@ -349,9 +361,9 @@ func TestDigestRejectsChangedRecallSnapshot(t *testing.T) {
 	if err := store.RestoreVehicle(ctx, outback.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetRecallDismissed(ctx, outback.ID, alert.CampaignNumber, &monday); err != nil {
-		t.Fatal(err)
-	}
+	checkBlockedWrite("dismissal", func() error {
+		return store.SetRecallDismissed(ctx, outback.ID, alert.CampaignNumber, &monday)
+	})
 	if err := rejectStale(); err != nil {
 		t.Fatal(err)
 	}
