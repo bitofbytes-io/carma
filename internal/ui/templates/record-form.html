@@ -27,6 +27,7 @@
   <label>
     Odometer (mi)
     <input type="number" inputmode="numeric" min="0" name="odometer" value="{{if .Record.OdometerMiles}}{{.Record.OdometerMiles}}{{end}}">
+    {{if or .Vehicle.Plan.UntilMiles .Vehicle.Maintenance.UntilMiles}}<small>Enter mileage at service to include this record in a plan with a mileage limit.</small>{{end}}
   </label>
   <label>
     Vendor <input name="vendor" list="vendor-list" autocomplete="off" value="{{.Record.Vendor}}">

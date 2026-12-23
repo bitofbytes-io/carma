@@ -25,6 +25,7 @@ type PlanReport struct {
 	Name, Anchor, WorkType, Payer string
 	Plan                          model.ExtendedPlan
 	Summary                       model.PlanSummary
+	Status                        model.PlanStatus
 }
 
 // PageData supplies the base layout and the fields used by each page.
@@ -55,6 +56,7 @@ type PageData struct {
 	ReminderInput                                             url.Values
 	InvalidVehicleMileage                                     string
 	InvalidPlanPrice, InvalidMaintenancePrice, InvalidPayment string
+	InvalidPlanMiles, InvalidMaintenanceMiles                 string
 	LegacyVehicleEdit                                         bool
 	Params                                                    url.Values
 	OdometerForm                                              OdometerForm

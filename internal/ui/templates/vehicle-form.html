@@ -5,7 +5,7 @@
     <div class="error">{{.Error}}</div>
   {{end}}
   <form method="post" enctype="multipart/form-data"
-    action="/coverage{{if .Editing}}/vehicles/{{.Vehicle.ID}}{{else}}/vehicles{{end}}" class="form-grid">
+    action="/coverage/v2{{if .Editing}}/vehicles/{{.Vehicle.ID}}{{else}}/vehicles{{end}}" class="form-grid">
     <label>Nickname <input name="nickname" required value="{{.Vehicle.Nickname}}"></label>
     {{template "vehicle-identity" .}}
     {{if and .Editing (not .LegacyVehicleEdit)}}<input type="hidden" name="original_odometer" value="{{with .Vehicle.LatestOdometer}}{{.}}{{end}}">{{end}}
@@ -56,9 +56,13 @@
     </fieldset>
     <fieldset class="full form-grid" id="plan">
       <legend>Extended warranty</legend>
-      <label class="full">Plan price
+      <label>Plan price
         <input name="plan_price" inputmode="decimal" value="{{with .Vehicle.Plan.Price}}{{cents .}}{{else}}{{.InvalidPlanPrice}}{{end}}" placeholder="Optional">
         <small>Enter the full price once. Log warranty payments on repair records.</small>
+      </label>
+      <label>Mileage limit (mi)
+        <input name="plan_miles" inputmode="numeric" value="{{with .Vehicle.Plan.UntilMiles}}{{.}}{{else}}{{.InvalidPlanMiles}}{{end}}" placeholder="e.g. 100,000">
+        <small>Last covered odometer reading. Coverage ends at the date or mileage limit, whichever comes first.</small>
       </label>
       <label>Coverage starts<input type="date" name="plan_start" value="{{with .Vehicle.Plan.Start}}{{iso .}}{{end}}"></label>
       <label>Coverage ends<input type="date" name="plan_end" value="{{with .Vehicle.Plan.End}}{{iso .}}{{end}}"></label>
@@ -66,9 +70,13 @@
 
     <fieldset class="full form-grid" id="maintenance">
       <legend>Maintenance package</legend>
-      <label class="full">Package price
+      <label>Package price
         <input name="maintenance_price" inputmode="decimal" value="{{with .Vehicle.Maintenance.Price}}{{cents .}}{{else}}{{.InvalidMaintenancePrice}}{{end}}" placeholder="Optional">
         <small>Enter the prepaid price once. Log the value of each covered service on a maintenance record.</small>
+      </label>
+      <label>Mileage limit (mi)
+        <input name="maintenance_miles" inputmode="numeric" value="{{with .Vehicle.Maintenance.UntilMiles}}{{.}}{{else}}{{.InvalidMaintenanceMiles}}{{end}}" placeholder="e.g. 60,000">
+        <small>Last covered odometer reading. Coverage ends at the date or mileage limit, whichever comes first.</small>
       </label>
       <label>Coverage starts<input type="date" name="maintenance_start" value="{{with .Vehicle.Maintenance.Start}}{{iso .}}{{end}}"></label>
       <label>Coverage ends<input type="date" name="maintenance_end" value="{{with .Vehicle.Maintenance.End}}{{iso .}}{{end}}"></label>

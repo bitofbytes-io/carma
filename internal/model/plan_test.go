@@ -71,3 +71,72 @@ func TestMaintenanceAndRepairsAreIndependent(t *testing.T) {
 		t.Fatalf("warranty: %+v", r)
 	}
 }
+
+func TestPlanStatusUsesFirstLimit(t *testing.T) {
+	end := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
+	before := end.AddDate(0, 0, -1)
+	after := end.AddDate(0, 0, 1)
+	plan := ExtendedPlan{End: &end, UntilMiles: new(int64(60000))}
+	for _, tc := range []struct {
+		name  string
+		on    time.Time
+		miles *int64
+		label string
+		left  *int64
+	}{
+		{"below", before, new(int64(50150)), "Active", new(int64(9850))},
+		{"both boundaries", time.Date(2026, 7, 31, 23, 59, 0, 0, time.FixedZone("west", -7*3600)), new(int64(60000)), "Active", new(int64(0))},
+		{"mileage first", before, new(int64(60001)), "Expired", nil},
+		{"date first", after, new(int64(50000)), "Expired", nil},
+		{"no odometer", before, nil, "Mileage unknown", nil},
+		{"past date without odometer", after, nil, "Expired", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := plan.Status(tc.on, tc.miles)
+			if got.Label != tc.label || got.Expired != (tc.label == "Expired") || (got.MilesLeft == nil) != (tc.left == nil) || tc.left != nil && *got.MilesLeft != *tc.left {
+				t.Fatalf("status %+v", got)
+			}
+		})
+	}
+	mileageOnly := ExtendedPlan{UntilMiles: new(int64(0))}
+	if !mileageOnly.Configured() || !mileageOnly.Status(before, new(int64(1))).Expired {
+		t.Error("mileage-only coverage ignored")
+	}
+	if got := (ExtendedPlan{Start: &end}).Status(before, nil); got.Label != "Not started" {
+		t.Errorf("future plan %+v", got)
+	}
+}
+
+func TestPlanSavingsUseMileageAtService(t *testing.T) {
+	end := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
+	before, after := end.AddDate(0, 0, -1), end.AddDate(0, 0, 1)
+	plan := ExtendedPlan{Price: new(int64(300)), End: &end, UntilMiles: new(int64(60000))}
+	for _, work := range []string{WorkRepair, WorkMaintenance} {
+		t.Run(work, func(t *testing.T) {
+			service := func(on time.Time, miles *int64, paid int64) Record {
+				r := Record{WorkType: work, OccurredOn: on, OdometerMiles: miles, CostCents: new(int64(50))}
+				if work == WorkMaintenance {
+					r.MaintenancePaidCents = &paid
+				} else {
+					r.PlanPaidCents = &paid
+				}
+				return r
+			}
+			records := []Record{
+				service(before, new(int64(60001)), 4000),
+				service(after, new(int64(59999)), 8000),
+				service(end, new(int64(60000)), 500),
+				service(before, nil, 900),
+				service(after, nil, 1000),
+			}
+			got := plan.ComparePlan(work, records, after)
+			if got.Paid != 500 || got.Owner != 50 || *got.RunningNet != 200 || *got.WithoutPlan != 550 || len(got.Years) != 1 || got.Years[0].Paid != 500 || len(got.MissingMileage) != 1 || *got.MissingMileage[0].CoveredAmount() != 900 {
+				t.Fatalf("limited %+v", got)
+			}
+			dateOnly := ExtendedPlan{End: &end}
+			if got := dateOnly.ComparePlan(work, records, after); got.Paid != 5400 || len(got.MissingMileage) != 0 {
+				t.Fatalf("date only %+v", got)
+			}
+		})
+	}
+}

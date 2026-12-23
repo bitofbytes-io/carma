@@ -87,6 +87,7 @@ func (s *Server) vehicle(response http.ResponseWriter, request *http.Request) {
 		}
 		for i := range data.Plans {
 			p := &data.Plans[i]
+			p.Status = p.Plan.Status(today, vehicle.LatestOdometer)
 			p.Summary = p.Plan.ComparePlan(p.WorkType, data.Records, today)
 		}
 		for _, r := range data.Records {

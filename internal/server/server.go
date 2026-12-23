@@ -109,6 +109,8 @@ func (s *Server) Router() http.Handler {
 		router.Post("/vehicles/vin-decode", s.decodeVIN)
 		// Older replicas must reject new forms instead of silently discarding
 		// coverage fields. Keep earlier routes for already-open forms.
+		router.Post("/coverage/v2/vehicles", s.createVehicle)
+		router.Post("/coverage/v2/vehicles/{vehicleID}", s.updateVehicle)
 		router.Post("/coverage/vehicles", s.createVehicle)
 		router.Post("/coverage/vehicles/{vehicleID}", s.updateVehicle)
 		router.Post("/coverage/vehicles/{vehicleID}/records", s.createRecord)

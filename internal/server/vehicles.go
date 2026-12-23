@@ -108,6 +108,14 @@ func (s *Server) updateVehicle(response http.ResponseWriter, request *http.Reque
 	vehicle.ID = old.ID
 	// Copied values are for redisplaying validation errors only. The database
 	// keeps the latest values for omitted fields when applying the edit.
+	vehicle.KeepPlanMiles = !request.PostForm.Has("plan_miles")
+	vehicle.KeepMaintenanceMiles = !request.PostForm.Has("maintenance_miles")
+	if vehicle.KeepPlanMiles {
+		vehicle.Plan.UntilMiles = old.Plan.UntilMiles
+	}
+	if vehicle.KeepMaintenanceMiles {
+		vehicle.Maintenance.UntilMiles = old.Maintenance.UntilMiles
+	}
 	vehicle.KeepPlanPrice = !request.PostForm.Has("plan_price")
 	vehicle.KeepPlanStart = !request.PostForm.Has("plan_start")
 	vehicle.KeepPlanEnd = !request.PostForm.Has("plan_end")

@@ -2427,3 +2427,24 @@ input[type="date"]::-webkit-datetime-edit {
 .plan-report .facts dd {
   overflow-wrap: anywhere;
 }
+.plan-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 12px 0 8px;
+  font-size: 13px;
+}
+.plan-missing {
+  margin: 14px 0;
+  font-size: 13px;
+}
+.plan-missing summary {
+  color: var(--soon);
+  cursor: pointer;
+}
+.plan-missing a {
+  display: block;
+  padding: 10px 0;
+  border-top: var(--rule);
+}
