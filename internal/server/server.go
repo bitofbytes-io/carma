@@ -87,6 +87,12 @@ func (s *Server) Router() http.Handler {
 	// Metrics wraps Recoverer so recovered panics are counted as 500s.
 	router.Use(middleware.SecurityHeaders, chimw.RequestID, s.metrics.Middleware, chimw.Recoverer, http.NewCrossOriginProtection().Handler)
 	router.Handle("/static/*", s.static)
+	// Browsers also request these icons directly, before reading the page head.
+	for _, name := range []string{"favicon.ico", "apple-touch-icon.png"} {
+		icon := s.static.icon(name)
+		router.Get("/"+name, icon)
+		router.Head("/"+name, icon)
+	}
 	router.Get("/health", func(response http.ResponseWriter, _ *http.Request) {
 		response.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		response.WriteHeader(http.StatusOK)
