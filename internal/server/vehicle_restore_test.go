@@ -21,8 +21,8 @@ func TestRestoreVehicleReturnsArchivedVehicleToGarageWithHistory(t *testing.T) {
 	if err != nil || len(remindersBefore) != 1 || remindersBefore[0].ID != seeded.ID {
 		t.Fatalf("reminders=%v err=%v, want only %s", remindersBefore, err, seeded.ID)
 	}
-	if w := f.do(t, "POST", "/vehicles/"+v.ID.String()+"/archive", nil, ""); w.Code != http.StatusSeeOther {
-		t.Fatalf("archive: %d", w.Code)
+	if w := f.do(t, "POST", "/vehicles/"+v.ID.String()+"/archive", nil, ""); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
+		t.Fatalf("archive: %d location=%q", w.Code, w.Header().Get("Location"))
 	}
 
 	restoreAction := `action="/vehicles/` + v.ID.String() + `/restore"`
@@ -84,11 +84,14 @@ func TestRestoreVehicleHTMXRedirectsAndIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestRestoreVehicleUnknownOrMalformedIDIsNotFound(t *testing.T) {
+func TestArchiveAndRestoreVehicleUnknownOrMalformedIDIsNotFound(t *testing.T) {
 	f := setup(t)
-	for _, id := range []string{uuid.NewString(), "not-a-uuid"} {
-		if w := f.do(t, "POST", "/vehicles/"+id+"/restore", nil, ""); w.Code != http.StatusNotFound {
-			t.Fatalf("restore %s: %d", id, w.Code)
+	for _, action := range []string{"archive", "restore"} {
+		for _, id := range []string{uuid.NewString(), "not-a-uuid"} {
+			path := "/vehicles/" + id + "/" + action
+			if w := f.do(t, "POST", path, nil, ""); w.Code != http.StatusNotFound {
+				t.Errorf("POST %s: %d", path, w.Code)
+			}
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -194,30 +195,19 @@ func (s *Server) updateVehicle(response http.ResponseWriter, request *http.Reque
 	http.Redirect(response, request, "/vehicles/"+vehicle.ID.String(), http.StatusSeeOther)
 }
 
-func (s *Server) archiveVehicle(response http.ResponseWriter, request *http.Request) {
-	id, err := uuid.Parse(chi.URLParam(request, "vehicleID"))
-	if err != nil {
-		http.NotFound(response, request)
-		return
+func (s *Server) setVehicleArchived(update func(repository.Store, context.Context, uuid.UUID) error) http.HandlerFunc {
+	return func(response http.ResponseWriter, request *http.Request) {
+		id, err := uuid.Parse(chi.URLParam(request, "vehicleID"))
+		if err != nil {
+			http.NotFound(response, request)
+			return
+		}
+		if err := update(s.store, request.Context(), id); err != nil {
+			s.notFound(response, err)
+			return
+		}
+		redirectAfterPost(response, request, "/")
 	}
-	if err = s.store.ArchiveVehicle(request.Context(), id); err != nil {
-		s.notFound(response, err)
-		return
-	}
-	redirectAfterPost(response, request, "/")
-}
-
-func (s *Server) restoreVehicle(response http.ResponseWriter, request *http.Request) {
-	id, err := uuid.Parse(chi.URLParam(request, "vehicleID"))
-	if err != nil {
-		http.NotFound(response, request)
-		return
-	}
-	if err = s.store.RestoreVehicle(request.Context(), id); err != nil {
-		s.notFound(response, err)
-		return
-	}
-	redirectAfterPost(response, request, "/")
 }
 
 func (s *Server) getVehicle(request *http.Request, today time.Time) (model.Vehicle, error) {
