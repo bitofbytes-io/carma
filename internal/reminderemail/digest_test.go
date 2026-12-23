@@ -26,43 +26,10 @@ type recallKey struct {
 	campaign  string
 }
 
-type fakeDigestStore struct {
-	reminders []model.Reminder
-	points    []model.MileagePoint
-	emails    []string
-	recalls   []model.Recall
-	// notified records only confirmed deliveries.
-	notified      map[recallKey]bool
-	digests       []fakeDigest
-	lockAvailable bool
-	lockCalls     int
-	unlockCalls   int
-	auditFailures int
-	// releaseDeadline is the deadline of the last release call's context.
-	releaseDeadline time.Time
-	// claimOnCheck makes the week look unclaimed to the first check and
-	// claimed on reservation, as if another writer raced it.
-	claimOnCheck         bool
-	dismissBeforeReserve int
-	// remindersAsOf, when set, loads the reminders as of the requested date.
-	remindersAsOf func(time.Time) []model.Reminder
-	listedAsOf    []time.Time
-}
-
-func (f *fakeDigestStore) ListRemindersAsOf(_ context.Context, _ *uuid.UUID, _ bool, asOf time.Time) ([]model.Reminder, error) {
-	f.listedAsOf = append(f.listedAsOf, asOf)
-	if f.remindersAsOf != nil {
-		return f.remindersAsOf(asOf), nil
-	}
-	return append([]model.Reminder(nil), f.reminders...), nil
-}
-func (f *fakeDigestStore) ListMileagePoints(context.Context, []uuid.UUID, time.Time) ([]model.MileagePoint, error) {
+func (f *fakeStore) ListMileagePoints(context.Context, []uuid.UUID, time.Time) ([]model.MileagePoint, error) {
 	return append([]model.MileagePoint(nil), f.points...), nil
 }
-func (f *fakeDigestStore) ListReminderRecipientEmails(context.Context) ([]string, error) {
-	return append([]string(nil), f.emails...), nil
-}
-func (f *fakeDigestStore) ListUnnotifiedRecalls(context.Context) ([]model.Recall, error) {
+func (f *fakeStore) ListUnnotifiedRecalls(context.Context) ([]model.Recall, error) {
 	var recalls []model.Recall
 	for _, recall := range f.recalls {
 		if !f.notified[recallKey{recall.VehicleID, recall.CampaignNumber}] {
@@ -71,7 +38,7 @@ func (f *fakeDigestStore) ListUnnotifiedRecalls(context.Context) ([]model.Recall
 	}
 	return recalls, nil
 }
-func (f *fakeDigestStore) ReminderDigestState(_ context.Context, weekStart time.Time) (repository.DigestState, error) {
+func (f *fakeStore) ReminderDigestState(_ context.Context, weekStart time.Time) (repository.DigestState, error) {
 	for _, d := range f.digests {
 		if d.WeekStart.Equal(weekStart) {
 			if d.MessageID != "" {
@@ -82,7 +49,7 @@ func (f *fakeDigestStore) ReminderDigestState(_ context.Context, weekStart time.
 	}
 	return repository.DigestUnclaimed, nil
 }
-func (f *fakeDigestStore) ReserveReminderDigest(ctx context.Context, digest model.ReminderDigest) (*repository.DigestReservation, error) {
+func (f *fakeStore) ReserveReminderDigest(ctx context.Context, digest model.ReminderDigest) (*repository.DigestReservation, error) {
 	if f.dismissBeforeReserve > 0 {
 		f.dismissBeforeReserve--
 		f.recalls = f.recalls[1:]
@@ -98,7 +65,7 @@ func (f *fakeDigestStore) ReserveReminderDigest(ctx context.Context, digest mode
 	f.digests = append(f.digests, fakeDigest{ReminderDigest: digest})
 	return &repository.DigestReservation{ReminderDigest: digest, Unlock: func() {}}, nil
 }
-func (f *fakeDigestStore) CompleteReminderDigest(ctx context.Context, digest model.ReminderDigest, messageID string, _ time.Time) error {
+func (f *fakeStore) CompleteReminderDigest(ctx context.Context, digest model.ReminderDigest, messageID string, _ time.Time) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -120,12 +87,12 @@ func (f *fakeDigestStore) CompleteReminderDigest(ctx context.Context, digest mod
 	}
 	return errors.New("no reservation")
 }
-func (f *fakeDigestStore) ReleaseReminderDigest(ctx context.Context, id uuid.UUID) error {
+func (f *fakeStore) ReleaseReminderDigest(ctx context.Context, id uuid.UUID) error {
 	f.releaseDeadline, _ = ctx.Deadline()
 	f.digests = slices.DeleteFunc(f.digests, func(digest fakeDigest) bool { return digest.ID == id && digest.MessageID == "" })
 	return nil
 }
-func (f *fakeDigestStore) TryReminderDigestLock(context.Context) (*repository.DigestSession, error) {
+func (f *fakeStore) TryReminderDigestLock(context.Context) (*repository.DigestSession, error) {
 	f.lockCalls++
 	if !f.lockAvailable {
 		return nil, nil
@@ -136,7 +103,7 @@ func (f *fakeDigestStore) TryReminderDigestLock(context.Context) (*repository.Di
 	}, nil
 }
 
-func newTestDigestRunner(store *fakeDigestStore, sender mailer.Sender, now time.Time) *DigestRunner {
+func newTestDigestRunner(store *fakeStore, sender mailer.Sender, now time.Time) *DigestRunner {
 	runner := NewDigestRunner(store, sender, "https://carma.bitofbytes.io/", nil, time.UTC, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	runner.now = func() time.Time { return now }
 	return runner
@@ -145,11 +112,11 @@ func newTestDigestRunner(store *fakeDigestStore, sender mailer.Sender, now time.
 // digestFixture returns reminders on Wednesday, March 18, 2026: an overdue and
 // a due-soon reminder on the Roadster, a mileage reminder on the Truck that is
 // due soon only by projection, and one that is fine.
-func digestFixture(now time.Time) (*fakeDigestStore, uuid.UUID, uuid.UUID) {
+func digestFixture(now time.Time) (*fakeStore, uuid.UUID, uuid.UUID) {
 	roadster, truck := uuid.New(), uuid.New()
 	month, year := 1, 12
 	interval, start, latest := int64(5000), int64(1000), int64(5000)
-	store := &fakeDigestStore{lockAvailable: true, emails: []string{"user@example.com"}, reminders: []model.Reminder{
+	store := &fakeStore{lockAvailable: true, emails: []string{"user@example.com"}, reminders: []model.Reminder{
 		{ID: uuid.New(), VehicleID: roadster, VehicleName: "Roadster", ServiceTypeName: "Wipers", IntervalMonths: &month, Enabled: true, CreatedAt: now.AddDate(0, 0, -20)},
 		{ID: uuid.New(), VehicleID: roadster, VehicleName: "Roadster", ServiceTypeName: "Oil change", IntervalMonths: &month, Enabled: true, CreatedAt: now.AddDate(0, -2, 0)},
 		{ID: uuid.New(), VehicleID: roadster, VehicleName: "Roadster", ServiceTypeName: "Registration", IntervalMonths: &year, Enabled: true, CreatedAt: now.AddDate(0, -1, 0)},
@@ -221,7 +188,7 @@ func TestDigestSendsOncePerWeekGroupedByVehicle(t *testing.T) {
 func TestDigestLoadsRemindersAsOfToday(t *testing.T) {
 	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
 	today := time.Date(2026, time.March, 18, 0, 0, 0, 0, time.UTC)
-	store := &fakeDigestStore{lockAvailable: true, emails: []string{"user@example.com"}}
+	store := &fakeStore{lockAvailable: true, emails: []string{"user@example.com"}}
 	store.remindersAsOf = func(asOf time.Time) []model.Reminder {
 		return []model.Reminder{futureMileageReminder(today, asOf)}
 	}
@@ -324,7 +291,7 @@ func TestDigestIncludesReminderWhoseSnoozeHasPassed(t *testing.T) {
 func TestDigestSkipsEmptyWeekWithoutRecordingIt(t *testing.T) {
 	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
 	month := 6
-	store := &fakeDigestStore{lockAvailable: true, emails: []string{"user@example.com"}, reminders: []model.Reminder{
+	store := &fakeStore{lockAvailable: true, emails: []string{"user@example.com"}, reminders: []model.Reminder{
 		{ID: uuid.New(), VehicleID: uuid.New(), IntervalMonths: &month, Enabled: true, CreatedAt: now},
 	}}
 	sender := &fakeSender{}
@@ -492,7 +459,7 @@ func recallFixture(roadster, truck uuid.UUID) []model.Recall {
 func TestDigestAnnouncesEachNewRecallOnce(t *testing.T) {
 	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
 	roadster, truck := uuid.New(), uuid.New()
-	store := &fakeDigestStore{lockAvailable: true, emails: []string{"user@example.com"}, recalls: recallFixture(roadster, truck)}
+	store := &fakeStore{lockAvailable: true, emails: []string{"user@example.com"}, recalls: recallFixture(roadster, truck)}
 	sender := &fakeSender{}
 	runner := newTestDigestRunner(store, sender, now)
 
@@ -581,7 +548,7 @@ func TestDigestSendFailureReleasesWeekAndRecallsForRetry(t *testing.T) {
 
 func TestDigestDryRunDoesNotMarkRecalls(t *testing.T) {
 	now := time.Date(2026, time.March, 18, 12, 0, 0, 0, time.UTC)
-	store := &fakeDigestStore{lockAvailable: true, emails: []string{"user@example.com"}, recalls: recallFixture(uuid.New(), uuid.New())}
+	store := &fakeStore{lockAvailable: true, emails: []string{"user@example.com"}, recalls: recallFixture(uuid.New(), uuid.New())}
 	report, err := newTestDigestRunner(store, &fakeSender{}, now).Run(context.Background(), DigestOptions{DryRun: true})
 	if err != nil || report.Message == nil || report.NewRecalls != 3 || len(store.notified) != 0 || len(store.digests) != 0 {
 		t.Fatalf("report=%+v err=%v notified=%v", report, err, store.notified)
