@@ -302,13 +302,6 @@ Prometheus scrapes it over the private overlay network. The listener exports:
 - **Export** - filtered CSV and XLSX of any records view, including work type,
   plan payments, and shop warranty limits.
 
-## How it will be built
-
-Go monolith + HTMX (the dined pattern), single Docker image, Postgres on bahamut,
-receipts on an NFS volume, deployed to the crystal1 Docker Swarm by the standard
-GitHub Actions → Tailscale registry → bare-repo post-receive pipeline. Stack file,
-Traefik route, and deploy hook will live in `home_swarm` as usual.
-
 ## Documentation
 
 | Doc | Contents |
@@ -318,11 +311,3 @@ Traefik route, and deploy hook will live in `home_swarm` as usual.
 | [docs/INFRA.md](docs/INFRA.md) | Naming, stack/Traefik/hook definitions for home_swarm, one-time bootstrap checklist |
 | [docs/UI.md](docs/UI.md) | User flows, screen wireframes, HTMX interaction notes |
 | [docs/mockups/](docs/mockups/) | Visual mockups of the key screens |
-
-## Original design concepts
-
-The original wireframes below predate the [Scenic interface](docs/UI.md#scenic).
-
-![Garage dashboard](docs/mockups/01-garage-dashboard.png)
-
-![Vehicle detail](docs/mockups/02-vehicle-detail.png)
