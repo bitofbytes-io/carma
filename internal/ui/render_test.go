@@ -20,7 +20,7 @@ func newTestRenderer(t *testing.T) *Renderer {
 func (r *Renderer) renderPage(t *testing.T, page string, data PageData) string {
 	t.Helper()
 	var body strings.Builder
-	if err := r.Render(&body, page, data); err != nil {
+	if err := r.RenderNamed(&body, page, "base", data); err != nil {
 		t.Fatalf("render %s: %v", page, err)
 	}
 	return body.String()
