@@ -227,10 +227,6 @@ func funcs(assetURL func(name string) string) template.FuncMap {
 	}
 }
 
-func (r *Renderer) Render(w io.Writer, page string, data PageData) error {
-	return r.RenderNamed(w, page, "base", data)
-}
-
 // RenderNamed also serves partials that take a narrower value, such as OdometerForm.
 func (r *Renderer) RenderNamed(w io.Writer, page, name string, data any) error {
 	t := r.pages[page]
