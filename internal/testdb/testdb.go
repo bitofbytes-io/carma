@@ -21,12 +21,7 @@ import (
 // EnvVar names the PostgreSQL URL that database-backed tests run against.
 const EnvVar = "CARMA_TEST_DATABASE_URL"
 
-// UnmigratedURL returns a database URL scoped to a new, empty schema.
-// The schema is dropped when the test ends.
-//
-// Without CARMA_TEST_DATABASE_URL the test is skipped locally, but fails when
-// CI is set, so CI can never pass without running the database-backed tests.
-func UnmigratedURL(t testing.TB) string {
+func databaseURL(t testing.TB) string {
 	t.Helper()
 	baseURL := os.Getenv(EnvVar)
 	if baseURL == "" {
@@ -35,6 +30,34 @@ func UnmigratedURL(t testing.TB) string {
 		}
 		t.Skipf("set %s (for example via `make test-integration`) to run PostgreSQL-backed tests", EnvVar)
 	}
+	return baseURL
+}
+
+// SerializeRecallChecks keeps tests in different packages from competing for
+// the database-wide recall lock. PostgreSQL's two-key advisory locks are
+// separate from the application's single-key locks.
+func SerializeRecallChecks(t testing.TB) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, databaseURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext('carma tests'), hashtext('recall check'))`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// UnmigratedURL returns a database URL scoped to a new, empty schema.
+// The schema is dropped when the test ends.
+//
+// Without CARMA_TEST_DATABASE_URL the test is skipped locally, but fails when
+// CI is set, so CI can never pass without running the database-backed tests.
+func UnmigratedURL(t testing.TB) string {
+	t.Helper()
+	baseURL := databaseURL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	admin, err := pgx.Connect(ctx, baseURL)
