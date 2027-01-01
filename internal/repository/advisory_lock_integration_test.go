@@ -23,6 +23,7 @@ import (
 // slots every later query waited forever and no lock was ever released.
 func TestLeaderLocksLeavePoolForQueries(t *testing.T) {
 	scopedURL := testdb.URL(t)
+	testdb.SerializeRecallChecks(t)
 	store := newStoreWithPoolSize(t, scopedURL, 4)
 	locks := []struct {
 		name string

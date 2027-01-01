@@ -129,6 +129,7 @@ func TestRecallsPostgresIntegration(t *testing.T) {
 		t.Fatalf("recalls after an empty check = %+v err=%v", all, err)
 	}
 
+	testdb.SerializeRecallChecks(t)
 	unlock, acquired, err := store.TryRecallCheckLock(ctx)
 	if err != nil || !acquired {
 		t.Fatalf("acquired=%v err=%v", acquired, err)

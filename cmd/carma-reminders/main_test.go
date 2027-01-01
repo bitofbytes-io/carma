@@ -25,11 +25,12 @@ func TestRunWithReminderEmailDisabled(t *testing.T) {
 
 	t.Run("check recalls", func(t *testing.T) {
 		t.Setenv("DATABASE_URL", testdb.URL(t))
+		testdb.SerializeRecallChecks(t)
 		var output strings.Builder
 		if err := run([]string{"--check-recalls"}, &output); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(output.String(), "checked=0 failed=0 new=0 ") {
+		if output.String() != "checked=0 failed=0 new=0 lock_contended=false\n" {
 			t.Fatalf("recall report = %q", output.String())
 		}
 	})
