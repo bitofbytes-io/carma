@@ -38,25 +38,19 @@ func run(args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	if options.CheckRecalls {
-		// The recall check sends no email, so it runs with email disabled too.
-		store, err := repository.NewPostgres(ctx, cfg.DatabaseURL)
-		if err != nil {
-			return err
-		}
-		defer store.Close()
-		return runRecallCheck(ctx, recallcheck.NewRunner(store, nhtsa.NewClient(), slog.Default()), output)
-	}
-	if !cfg.ReminderEmail.Enabled {
+	if !options.CheckRecalls && !cfg.ReminderEmail.Enabled {
 		return errors.New("reminder email is disabled")
 	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
 	store, err := repository.NewPostgres(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
+	if options.CheckRecalls {
+		return runRecallCheck(ctx, recallcheck.NewRunner(store, nhtsa.NewClient(), slog.Default()), output)
+	}
 	sender, err := mailer.FromConfig(cfg.ReminderEmail)
 	if err != nil {
 		return err

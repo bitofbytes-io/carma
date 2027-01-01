@@ -1,13 +1,39 @@
 package main
 
 import (
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/bitofbytes-io/carma/internal/reminderemail"
+	"github.com/bitofbytes-io/carma/internal/testdb"
 
 	"github.com/google/uuid"
 )
+
+func TestRunWithReminderEmailDisabled(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("AUTH_MODE", "development")
+	t.Setenv("REMINDER_EMAIL_ENABLED", "false")
+	t.Setenv("DATABASE_URL", "invalid")
+
+	for _, args := range [][]string{nil, {"--digest"}} {
+		if err := run(args, io.Discard); err == nil || err.Error() != "reminder email is disabled" {
+			t.Fatalf("run(%v) error = %v", args, err)
+		}
+	}
+
+	t.Run("check recalls", func(t *testing.T) {
+		t.Setenv("DATABASE_URL", testdb.URL(t))
+		var output strings.Builder
+		if err := run([]string{"--check-recalls"}, &output); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(output.String(), "checked=0 failed=0 new=0 ") {
+			t.Fatalf("recall report = %q", output.String())
+		}
+	})
+}
 
 func TestParseOptionsDryRunAndTarget(t *testing.T) {
 	id := uuid.New()
