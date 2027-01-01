@@ -166,7 +166,7 @@ func TestCreateVehicleWithRemindersIsAtomicPostgresIntegration(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	months := 6
 	starting := int64(1200)
-	vehicle := model.Vehicle{ID: uuid.New(), Nickname: "Starter", CurrentOdometer: &starting, CreatedAt: now, UpdatedAt: now}
+	vehicle := model.Vehicle{ID: uuid.New(), Nickname: "Starter", CurrentOdometer: &starting, CurrentOdometerOn: &testToday, CreatedAt: now, UpdatedAt: now}
 	valid := model.Reminder{ID: uuid.New(), ServiceTypeID: types[0].ID, IntervalMonths: &months, StartingOdometer: &starting, Enabled: true, CreatedAt: now, UpdatedAt: now}
 	invalid := valid
 	invalid.ID, invalid.ServiceTypeID = uuid.New(), uuid.New()
@@ -180,6 +180,12 @@ func TestCreateVehicleWithRemindersIsAtomicPostgresIntegration(t *testing.T) {
 	created, err := store.CreateVehicle(ctx, vehicle, []model.Reminder{valid})
 	if err != nil || created.ID != vehicle.ID {
 		t.Fatalf("created=%+v err=%v", created, err)
+	}
+	if !sameInt64(created.CurrentOdometer, &starting) || !sameInt64(created.LatestOdometer, &starting) || created.LatestOdometer == created.CurrentOdometer {
+		t.Fatalf("expected independent current and latest odometers of %d, got %+v", starting, created)
+	}
+	if created.CurrentOdometerOn == nil || !created.CurrentOdometerOn.Equal(testToday) {
+		t.Fatalf("created odometer date = %v, want %v", created.CurrentOdometerOn, testToday)
 	}
 	rows, err := store.ListRemindersAsOf(ctx, &vehicle.ID, true, testToday)
 	if err != nil || len(rows) != 1 || rows[0].VehicleID != vehicle.ID || rows[0].StartingOdometer == nil || *rows[0].StartingOdometer != 1200 {
